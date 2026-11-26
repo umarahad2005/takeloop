@@ -24,7 +24,7 @@ const store = {
 const timeOf = t => new Date(t).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 const dayTime = t => { const d = new Date(t), today = new Date(); return d.toDateString() === today.toDateString() ? 'today ' + timeOf(t) : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' + timeOf(t); };
 
-// #/files/<id>/finish opens the Finish film dialog at once (hub_finish with dryRun:false asks for it)
+// #/files/<id>/finish opens the Finish film dialog at once (tl_finish with dryRun:false asks for it)
 export async function filesPage(page, id, then) {
   const p = await api('/api/project/' + encodeURIComponent(id) + '?lite=1');
   const fmt = p.render?.w && p.render?.h ? (p.render.w > p.render.h ? '16:9' : p.render.w < p.render.h ? '9:16' : '1:1') : null;

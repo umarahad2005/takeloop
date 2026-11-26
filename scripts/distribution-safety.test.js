@@ -20,5 +20,5 @@ test('the source distribution contains no compiled executable helpers or applica
     }
   }
   walk(root);
-  assert.deepEqual(bad, [], 'VideoHub ships source and uses installed Node/browser/ffmpeg executables; do not ship compiled helpers');
+  assert.deepEqual(bad, [], 'TakeLoop ships source and uses installed Node/browser/ffmpeg executables; do not ship compiled helpers');
 });

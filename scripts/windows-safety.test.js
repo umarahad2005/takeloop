@@ -45,7 +45,7 @@ test('PowerShell compatibility wrappers only forward lifecycle actions while res
 
 test('legacy retirement lists the old helper, its build leftovers and (only on request) the old launchers', () => {
   assert.equal(parseOptions(['retire-legacy', '--target', 'X', '--launchers']).launchers, true);
-  const install = path.join(path.sep, 'VideoHub'), guard = path.join(install, 'guard');
+  const install = path.join(path.sep, 'TakeLoop'), guard = path.join(install, 'guard');
   const plain = legacyFiles(install, { list: () => ['VideoHubAgent.exe', 'VideoHubAgent.old.exe', 'notes.txt'] });
   assert.deepEqual(plain.helpers, ['VideoHubAgent.exe', 'RenderGuard.exe', 'VideoHubAgent.old.exe'].map(n => path.join(guard, n)));
   assert.deepEqual(plain.extras, ['RenderGuard.cs', 'build.ps1', 'tests'].map(n => path.join(guard, n)));
@@ -53,7 +53,7 @@ test('legacy retirement lists the old helper, its build leftovers and (only on r
 });
 
 test('legacy retirement only recycles and refuses a partial Recycle Bin result', async () => {
-  const install = path.join(path.sep, 'VideoHub'), present = new Set([path.join(install, 'guard', 'VideoHubAgent.exe'), path.join(install, 'open.vbs')]);
+  const install = path.join(path.sep, 'TakeLoop'), present = new Set([path.join(install, 'guard', 'VideoHubAgent.exe'), path.join(install, 'open.vbs')]);
   const trashed = [], platform = { processList: async () => [], trash: async files => { trashed.push(...files); return files.map(f => ({ path: f, ok: true })); }, cleanupLegacyAutostart: async () => {} };
   await retireLegacyAgent({ install, platform, stopPid: () => assert.fail('nothing runs'), delay: async () => {}, launchers: true, exists: f => present.has(f), list: () => [], validatePaths: () => {} });
   assert.deepEqual(trashed.sort(), [...present].sort());
@@ -65,5 +65,5 @@ test('legacy retirement only recycles and refuses a partial Recycle Bin result',
 
 test('render dialogs offer only this OS encoders, and a film CHROME setting wins over the hub browser', () => {
   assert.match(read('server/jobs.js'), /codecs: ENCODERS\.filter\(n => n === 'auto' \|\| n === 'x264' \|\| PROBE_ORDER\.includes\(n\)\)/);
-  for (const f of ['templates/new-film/render.js', 'examples/hello-film/render.js']) assert.match(read(f), /const c = \[process\.env\.CHROME, process\.env\.VIDEOHUB_BROWSER,/, f);
+  for (const f of ['templates/new-film/render.js', 'examples/hello-film/render.js']) assert.match(read(f), /const c = \[process\.env\.CHROME, process\.env\.TAKELOOP_BROWSER,/, f);
 });

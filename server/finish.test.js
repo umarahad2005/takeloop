@@ -40,7 +40,7 @@ function saga() {
   put(film, 'saga_v3.mp4', bytes(190000, 3));
   put(film, 'saga_v2.mp4', bytes(180000, 2));
   put(film, 'render/video.mp4', bytes(150000, 9)); put(film, 'render/chunks/c_000.mp4', bytes(1000, 1)); put(film, 'render/chunks_v2/c_000.mp4', bytes(1000, 2));
-  put(film, 'render/list.txt', "file 'chunks/c_000.mp4'"); put(film, 'render/manifest.json', '{"fps":60}'); put(film, 'render/videohub-x.log', 'log');
+  put(film, 'render/list.txt', "file 'chunks/c_000.mp4'"); put(film, 'render/manifest.json', '{"fps":60}'); put(film, 'render/takeloop-x.log', 'log');
   for (let i = 1; i <= 8; i++) put(film, `clips/a2/${String(i).padStart(4, '0')}.jpg`, bytes(500, i));
   put(film, 'lib.js', "// clips: clips/<id>/0001.jpg\nfunction need(k, i) { return loadImg(`clips/${k}/${String(i).padStart(4, '0')}.jpg`); }\nconst holds = read('work/holds.json');");
   put(film, 'work/holds.json', '[]'); put(film, 'work/check.png', bytes(300, 5));
@@ -54,7 +54,7 @@ function saga() {
   put(film, 'audio/mix.wav', bytes(5000, 12)); put(film, 'audio/vo.wav', bytes(4000, 13)); put(film, 'audio/music.wav', bytes(5000, 14));
   put(film, 'audio/stem_bed.npy', bytes(3000, 15)); put(film, 'audio/mix_old.wav', bytes(5000, 16)); put(film, 'words.json', JSON.stringify([[0, 1, 'thumbs'], [1, 2, 'snaps']]));
   put(film, 'package.json', '{}'); put(film, 'node_modules/three/index.js', 'export {}');
-  put(film, '.videohub/notes.json', '[]'); put(film, 'fonts/a.woff2', 'f'); put(film, 'vendor/three.min.js', 'x');
+  put(film, '.takeloop/notes.json', '[]'); put(film, 'fonts/a.woff2', 'f'); put(film, 'vendor/three.min.js', 'x');
   junction(outside, path.join(film, 'linked'));
   junction(outside, path.join(film, 'snaps', 'ext'));
   const p = { id: 'saga', name: 'saga', title: 'Saga', path: film, status: 'review', statusAuto: false, latest: 'saga_v4.mp4', meta: {}, updated: Date.now(),
@@ -76,7 +76,7 @@ test('finish: the big-finished-film pattern is classified as the owner expects',
     assert.equal(kindOf(c, 'saga_final_mux.mp4'), 'archive');
     assert.equal(kindOf(c, 'saga_v3.mp4'), 'archive'); assert.equal(kindOf(c, 'saga_v2.mp4'), 'archive');
     // render leftovers: silent intermediate, chunks, old chunks, concat list, log; the manifest stays
-    for (const r of ['render/video.mp4', 'render/chunks', 'render/chunks_v2', 'render/list.txt', 'render/videohub-x.log']) assert.equal(kindOf(c, r), 'remove', r);
+    for (const r of ['render/video.mp4', 'render/chunks', 'render/chunks_v2', 'render/list.txt', 'render/takeloop-x.log']) assert.equal(kindOf(c, r), 'remove', r);
     assert.equal(kindOf(c, 'render'), 'keep');
     // referenced = keep: clips/ (a sequence the code reads) is optional, work/ (named in code) stays
     assert.equal(kindOf(c, 'clips'), 'optional'); assert.match(byRel(c, 'clips').reason, /lib\.js/);
@@ -95,9 +95,9 @@ test('finish: the big-finished-film pattern is classified as the owner expects',
     assert.equal(kindOf(c, 'audio/music.wav'), 'optional'); assert.equal(kindOf(c, 'audio/stem_bed.npy'), 'optional'); assert.equal(kindOf(c, 'audio/mix_old.wav'), 'optional');
     assert.ok(!byRel(c, 'audio/mix.wav') && !byRel(c, 'audio/vo.wav'), 'mix and voice are part of the kept audio/ row');
     assert.equal(kindOf(c, 'audio'), 'keep');
-    // node_modules beside a package.json: optional; code, fonts, vendor, .videohub, words.json stay
+    // node_modules beside a package.json: optional; code, fonts, vendor, .takeloop, words.json stay
     assert.equal(kindOf(c, 'node_modules'), 'optional');
-    for (const r of ['lib.js', 'index.html', 'fonts', 'vendor', '.videohub', 'words.json', 'package.json']) assert.equal(kindOf(c, r), 'keep', r);
+    for (const r of ['lib.js', 'index.html', 'fonts', 'vendor', '.takeloop', 'words.json', 'package.json']) assert.equal(kindOf(c, r), 'keep', r);
     // the junction: kept, never followed (nothing outside the film is listed)
     assert.equal(kindOf(c, 'linked'), 'keep');
     assert.ok(c.items.every(it => !it.path.startsWith(outside) && !(it.files || []).some(f => f.path.startsWith(outside))));
@@ -192,8 +192,8 @@ test('finish: the never-list (studio engine, skills, scan root, busy film, links
     c = await classifyFilm({ id: 'r', path: base, rootType: 'container', outputs: [] }, { roots: [base] });
     assert.match(c.refused, /watched folder/);
     // a film with a running or queued render
-    c = await classifyFilm({ id: 'f2', path: f2, outputs: [] }, { busy: 'a render is in the VideoHub queue' });
-    assert.match(c.refused, /render is in the VideoHub queue/);
+    c = await classifyFilm({ id: 'f2', path: f2, outputs: [] }, { busy: 'a render is in the TakeLoop queue' });
+    assert.match(c.refused, /render is in the TakeLoop queue/);
     // a folder of finished videos, loose videos of a media folder, a film folder that is itself a link
     assert.match((await classifyFilm({ id: 'm', path: f2, rootType: 'media', outputs: [] }, {})).refused, /finished videos/);
     assert.match((await classifyFilm({ id: 'g', path: f2, group: 'x', outputs: [] }, {})).refused, /finished videos/);

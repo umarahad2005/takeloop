@@ -1,9 +1,9 @@
 {
-  "name": "videohub-desktop",
-  "productName": "VideoHub",
+  "name": "takeloop-desktop",
+  "productName": "TakeLoop",
   "version": "0.1.0",
   "private": true,
-  "description": "Optional desktop window for VideoHub: starts or reuses the local hub and shows it in its own window.",
+  "description": "Optional desktop window for TakeLoop: starts or reuses the local hub and shows it in its own window.",
   "license": "MIT",
   "type": "module",
   "main": "main.js",

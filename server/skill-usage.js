@@ -16,13 +16,14 @@ import osDefault from 'node:os';
 import { agentDirs, describeTool, filmMatcher } from './activity.js';
 import { bareName } from './skills.js';
 import { pathKey as pathKeyDefault } from './platform.js';
+import { BRAND } from './brand.js';
 
 const VERSION = 1;
 const CHUNK = 2 << 20;                 // bytes read at a time
 const LINE_MAX = 48 << 20;             // a longer line (a huge tool result) is skipped
 const HINTS_MAX = 400, USES_MAX = 60;  // per session file: edited folders kept, times kept per skill
 const B = s => Buffer.from(s);
-const CLAUDE_PAT = ['"name":"Skill"', 'SKILL.md', '"name":"Edit"', '"name":"Write"', '"name":"MultiEdit"', '"name":"NotebookEdit"', '__hub_'].map(B);
+const CLAUDE_PAT = ['"name":"Skill"', 'SKILL.md', '"name":"Edit"', '"name":"Write"', '"name":"MultiEdit"', '"name":"NotebookEdit"', '__' + BRAND.toolPrefix].map(B);
 const CODEX_PAT = ['SKILL.md', '*** Add File: ', '*** Update File: ', '*** Delete File: '].map(B);
 const CWD = B('"cwd":"');
 // a skills/<name>/SKILL.md path (any number of escaped slashes; up to 3 folders between "skills" and the skill)

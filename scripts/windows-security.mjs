@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { RETIRED_HELPER } from '../server/compat.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SOURCE = ['package.json', 'SETUP.cmd', 'UPDATE.cmd', 'UNINSTALL.cmd', 'open.cmd', 'setup.ps1', 'update.ps1', 'uninstall.ps1',
@@ -25,7 +26,7 @@ export function inspectWindowsSecurity(root = ROOT, { filesystem: io = fs } = {}
   const guard = path.join(root, 'guard');
   try {
     if (!io.lstatSync(guard).isSymbolicLink() && contained(guard)) for (const file of io.readdirSync(guard)) {
-      if (/^(?:VideoHubAgent|RenderGuard)(?:\.old)?\.exe$/i.test(file)) legacy.push('guard/' + file);
+      if (RETIRED_HELPER.exeOrBackup.test(file)) legacy.push('guard/' + file);
     }
   } catch { }
   const legacyFiles = legacy.filter(file => { try { return io.lstatSync(path.join(root, file)).isFile(); } catch { return false; } });

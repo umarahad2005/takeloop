@@ -1,10 +1,11 @@
 // Machine-local settings in data/config.json. Created on first run (or by setup: scripts/init-config.mjs), so the same
-// code works on any PC. Every folder VideoHub writes to has a default inside one workspace folder (baseDir: films,
-// outputs, sounds, archive; Documents\VideoHub unless setup chose another) and can be changed in Settings
+// code works on any PC. Every folder TakeLoop writes to has a default inside one workspace folder (baseDir: films,
+// outputs, sounds, archive; Documents\TakeLoop unless setup chose another) and can be changed in Settings
 // or in data/config.json. See docs/MIGRATING.md for older installs.
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, DESKTOP, DOCUMENTS, norm, readJson, writeJson } from './util.js';
+import { BRAND } from './brand.js';
 import { ENCODERS } from './encoders.js';
 
 const FILE = path.join(DATA_DIR, 'config.json');
@@ -13,14 +14,14 @@ const FILE = path.join(DATA_DIR, 'config.json');
 //   container : every sub-folder is a project (a "films" folder)
 //   project   : the folder itself is one project
 //   media     : finished videos lying around (an export folder)
-const SKIP = new Set(['node_modules', '.git', '.claude', 'VideoHub', '$RECYCLE.BIN']);
+const SKIP = new Set(['node_modules', '.git', '.claude', 'TakeLoop', '$RECYCLE.BIN']);
 
-// the workspace: the base folder for everything VideoHub creates by default. VIDEOHUB_BASE_DIR (tests and test hubs
-// point it at a scratch folder) → config.baseDir (chosen in setup) → Documents\VideoHub. Installs from before baseDir
-// existed have no key and keep Documents\VideoHub; their explicit folders are kept anyway (see config()).
+// the workspace: the base folder for everything TakeLoop creates by default. TAKELOOP_BASE_DIR (tests and test hubs
+// point it at a scratch folder) → config.baseDir (chosen in setup) → Documents\TakeLoop. Installs from before baseDir
+// existed have no key and keep Documents\TakeLoop; their explicit folders are kept anyway (see config()).
 const okBase = b => typeof b === 'string' && path.isAbsolute(b) ? b : null;
-export const DEFAULT_BASE = () => path.join(DOCUMENTS, 'VideoHub');
-export const baseDir = () => process.env.VIDEOHUB_BASE_DIR || okBase(cfg ? cfg.baseDir : savedBase) || DEFAULT_BASE();
+export const DEFAULT_BASE = () => path.join(DOCUMENTS, BRAND.workspaceFolder);
+export const baseDir = () => process.env.TAKELOOP_BASE_DIR || okBase(cfg ? cfg.baseDir : savedBase) || DEFAULT_BASE();
 export const defaultFilmsDir = () => path.join(baseDir(), 'films');
 // container sub-folders never listed as projects (helpers next to films) unless they have their own render script.
 // Overridable with config.skipFolders.
@@ -32,7 +33,7 @@ function hasRenderCode(dir) {
 function countMp4(dir) { try { return fs.readdirSync(dir).filter(f => /\.mp4$/i.test(f)).length; } catch { return 0; } }
 
 // Desktop / Documents folders that look like video work: suggested in Settings, switched off until the user turns
-// them on. The default films folder (Documents\VideoHub\films) is a root from the start and is on.
+// them on. The default films folder (Documents\TakeLoop\films) is a root from the start and is on.
 export function discoverRoots() {
   const roots = [];
   const add = (p, type, enabled) => { if (fs.existsSync(p) && !roots.some(r => norm(r.path) === norm(p))) roots.push({ path: p, type, enabled }); };
@@ -45,7 +46,7 @@ export function discoverRoots() {
       if (lp === lower(baseDir())) continue;
       // skip folders that are a root, sit inside one, or contain one
       if (roots.some(r => lower(r.path) === lp || lp.startsWith(lower(r.path) + path.sep) || lower(r.path).startsWith(lp + path.sep))) continue;
-      if (fs.existsSync(path.join(p, 'server', 'hub.js'))) continue;   // a VideoHub install
+      if (fs.existsSync(path.join(p, 'server', 'hub.js'))) continue;   // a TakeLoop install
       if (hasRenderCode(p)) { add(p, 'project', false); continue; }
       let subs = []; try { subs = fs.readdirSync(p, { withFileTypes: true }).filter(s => s.isDirectory() && !SKIP.has(s.name)); } catch { }
       if (subs.filter(s => hasRenderCode(path.join(p, s.name))).length >= 2) add(p, 'container', false);
@@ -59,7 +60,7 @@ export function discoverRoots() {
 export const WORKSPACE_FOLDERS = { films: 'films', outputs: 'outputs', sounds: 'sounds', archive: 'archive' };
 // every key but the roots (roots are found once, on the very first run)
 export const DEFAULTS = (base = baseDir()) => ({
-  port: 7788,
+  port: BRAND.port,
   agentName: 'Claude',
   outputsDir: path.join(base, 'outputs'),
   soundLibDir: path.join(base, 'sounds'),
@@ -71,7 +72,7 @@ export const DEFAULTS = (base = baseDir()) => ({
   snapsMaxAgeDays: 14,
   tempMaxAgeDays: 14,
   bloatWarnRatio: 3,
-  // render.encoder: auto | nvenc | amf | qsv | x264, passed to render scripts as VIDEOHUB_ENCODER (server/encoders.js)
+  // render.encoder: auto | nvenc | amf | qsv | x264, passed to render scripts as TAKELOOP_ENCODER (server/encoders.js)
   render: { encoder: 'auto' },
   // the Now page reads the agents' own session files on this PC (server/activity.js); off = never touched
   agentActivity: true,
@@ -95,9 +96,7 @@ export function config() {
   // an existing config keeps every value it has; keys it lacks get the defaults. Roots are never discovered again
   // for an existing config, so an older install keeps exactly its folders.
   cfg = { ...DEFAULTS(), roots: [], ...(saved || {}) };
-  if (!saved) { cfg.roots = firstRoots(); if (!process.env.VIDEOHUB_BASE_DIR) cfg.baseDir = baseDir(); }
-  // older installs without an outputs setting used a Desktop folder "VideoHub <Turkish for outputs>": keep using it
-  if (saved && !saved.outputsDir) { const legacy = path.join(DESKTOP, 'VideoHub çıktılar'); if (fs.existsSync(legacy)) cfg.outputsDir = legacy; }
+  if (!saved) { cfg.roots = firstRoots(); if (!process.env.TAKELOOP_BASE_DIR) cfg.baseDir = baseDir(); }
   normalise(cfg, DEFAULTS().port);
   if (!saved) writeJson(FILE, cfg);
   return cfg;

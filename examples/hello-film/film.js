@@ -1,10 +1,10 @@
-// Hello, VideoHub — a 10-second example film written as code.
+// Hello, TakeLoop — a 10-second example film written as code.
 //
-// The VideoHub contract (docs/PROJECT-CONTRACT.md) in three lines:
+// The TakeLoop contract (docs/PROJECT-CONTRACT.md) in three lines:
 //   window.renderOut(t)  draws second t of the film, synchronously, on the fixed-size canvas (1920x1080)
 //   window.READY = true  once everything the drawing needs is loaded
-//   window.VH_SCENES     (optional) the film's scenes, shown on VideoHub's timeline
-// The same page is what VideoHub's live preview plays and what render.js screenshots frame by frame,
+//   window.VH_SCENES     (optional) the film's scenes, shown on TakeLoop's timeline
+// The same page is what TakeLoop's live preview plays and what render.js screenshots frame by frame,
 // so a fix in this file shows up in the open preview at once and in the next render exactly the same.
 (function () {
   'use strict';
@@ -55,7 +55,7 @@
   }
 
   function title(t) {
-    const text = 'Hello, VideoHub', shown = Math.floor(clamp((t - 0.3) / 1.6) * text.length);
+    const text = 'Hello, TakeLoop', shown = Math.floor(clamp((t - 0.3) / 1.6) * text.length);
     const out = clamp((t - 3.0) / 0.5);   // leaves at the end of its scene
     g.save();
     g.globalAlpha = 1 - out;

@@ -11,21 +11,21 @@ const files = obj => f => { if (f in obj) return obj[f]; throw new Error('ENOENT
 
 test('the hub port is found like server/tools.js finds it', () => {
   const cfg = path.join(hub, 'data', 'config.json');
-  assert.equal(hubPort({ hubDir: hub, env: {}, readFile: files({}) }), 7788);
+  assert.equal(hubPort({ hubDir: hub, env: {}, readFile: files({}) }), 7810);
   assert.equal(hubPort({ hubDir: hub, env: {}, readFile: files({ [cfg]: '{"port":7900}' }) }), 7900);
-  assert.equal(hubPort({ hubDir: hub, env: { VIDEOHUB_PORT: '7797' }, readFile: files({ [cfg]: '{"port":7900}' }) }), 7797);
-  assert.equal(hubPort({ hubDir: hub, env: {}, readFile: files({ [cfg]: 'not json' }) }), 7788);
+  assert.equal(hubPort({ hubDir: hub, env: { TAKELOOP_PORT: '7797' }, readFile: files({ [cfg]: '{"port":7900}' }) }), 7797);
+  assert.equal(hubPort({ hubDir: hub, env: {}, readFile: files({ [cfg]: 'not json' }) }), 7810);
   const scratch = path.resolve('/scratch/data');
-  assert.equal(dataDir(hub, { VIDEOHUB_DATA_DIR: scratch }), scratch);
-  assert.equal(hubPort({ hubDir: hub, env: { VIDEOHUB_DATA_DIR: scratch }, readFile: files({ [path.join(scratch, 'config.json')]: '{"port":7901}' }) }), 7901);
-  assert.throws(() => hubPort({ hubDir: hub, env: {}, readFile: files({ [cfg]: '{"port":70000}' }) }), /Invalid VideoHub port/);
+  assert.equal(dataDir(hub, { TAKELOOP_DATA_DIR: scratch }), scratch);
+  assert.equal(hubPort({ hubDir: hub, env: { TAKELOOP_DATA_DIR: scratch }, readFile: files({ [path.join(scratch, 'config.json')]: '{"port":7901}' }) }), 7901);
+  assert.throws(() => hubPort({ hubDir: hub, env: {}, readFile: files({ [cfg]: '{"port":70000}' }) }), /Invalid TakeLoop port/);
   assert.equal(hubOrigin(7797), 'http://127.0.0.1:7797');
 });
 
 test('only the hub address stays inside the window; only web links go to the browser', () => {
   const o = 'http://127.0.0.1:7797';
   for (const u of [o + '/', o + '/#/now', o + '/live/abc/index.html?x=1', 'blob:' + o + '/1234']) assert.equal(isHubUrl(u, o), true, u);
-  for (const u of ['http://127.0.0.1:7788/', 'http://localhost:7797/', 'https://127.0.0.1:7797/', 'http://127.0.0.1.evil.test:7797/', 'file:///C:/x', 'data:text/html,hi', 'javascript:alert(1)', 'not a url'])
+  for (const u of ['http://127.0.0.1:7810/', 'http://localhost:7797/', 'https://127.0.0.1:7797/', 'http://127.0.0.1.evil.test:7797/', 'file:///C:/x', 'data:text/html,hi', 'javascript:alert(1)', 'not a url'])
     assert.equal(isHubUrl(u, o), false, u);
   assert.equal(externalUrl('https://example.com/a?b=1'), 'https://example.com/a?b=1');
   assert.equal(externalUrl('http://example.com'), 'http://example.com/');
@@ -42,17 +42,17 @@ test('the installed Node is found on PATH (not Electron\'s own executable)', () 
 });
 
 test('the hub is started detached and hidden, like open.cmd, without Electron variables', () => {
-  const l = hubLaunch({ hubDir: hub, node: '/usr/bin/node', env: { PATH: '/usr/bin', VIDEOHUB_PORT: '7797', ELECTRON_RUN_AS_NODE: '1' } });
+  const l = hubLaunch({ hubDir: hub, node: '/usr/bin/node', env: { PATH: '/usr/bin', TAKELOOP_PORT: '7797', ELECTRON_RUN_AS_NODE: '1' } });
   assert.equal(l.file, '/usr/bin/node');
   assert.deepEqual(l.args, [path.join(hub, 'server', 'hub.js')]);
   assert.equal(l.options.cwd, hub);
   assert.equal(l.options.detached, true); assert.equal(l.options.stdio, 'ignore'); assert.equal(l.options.windowsHide, true);
-  assert.deepEqual(l.options.env, { PATH: '/usr/bin', VIDEOHUB_PORT: '7797' });
+  assert.deepEqual(l.options.env, { PATH: '/usr/bin', TAKELOOP_PORT: '7797' });
 });
 
-test('ping tells VideoHub, another program and nothing apart', async () => {
+test('ping tells TakeLoop, another program and nothing apart', async () => {
   const reply = (ok, body) => async () => ({ ok, json: async () => body });
-  assert.deepEqual(await ping('http://127.0.0.1:1', reply(true, { ok: true, app: 'videohub', pid: 5 })), { ok: true, app: 'videohub', pid: 5 });
+  assert.deepEqual(await ping('http://127.0.0.1:1', reply(true, { ok: true, app: 'takeloop', pid: 5 })), { ok: true, app: 'takeloop', pid: 5 });
   assert.deepEqual(await ping('http://127.0.0.1:1', reply(true, { hello: 1 })), { other: true });
   assert.deepEqual(await ping('http://127.0.0.1:1', reply(false, null)), { other: true });
   assert.equal(await ping('http://127.0.0.1:1', async () => { throw new Error('ECONNREFUSED'); }), null);

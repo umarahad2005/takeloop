@@ -6,7 +6,7 @@ import path from 'node:path';
 const norm = p => path.resolve(p).toLowerCase();
 
 test('cleanup detects a recently updated render log with native path separators', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'videohub-cleanup-log-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'takeloop-cleanup-log-'));
   try {
     fs.mkdirSync(path.join(root, 'render'));
     fs.writeFileSync(path.join(root, 'render', 'log.txt'), 'render in progress');
@@ -16,7 +16,7 @@ test('cleanup detects a recently updated render log with native path separators'
 });
 
 test('cleanup preserves finals and review material and only releases approved chunks', async () => {
-const root=fs.mkdtempSync(path.join(os.tmpdir(),'videohub-cleanup-test-'));
+const root=fs.mkdtempSync(path.join(os.tmpdir(),'takeloop-cleanup-test-'));
 fs.mkdirSync(root,{recursive:true});
 const {index}=await import('./scan.js');
 const {findCandidates}=await import('./janitor.js');
@@ -42,12 +42,12 @@ p.status='approved';p.statusAuto=false;c=await findCandidates(true);assert(c.som
 p.notesOpen=1;c=await findCandidates(true);assert(!c.some(x=>x.rule==='chunks'));console.log('PASS unresolved notes protect chunks');
 p.notesOpen=0;fs.unlinkSync(final);c=await findCandidates(true);assert(!c.some(x=>x.path===silent));console.log('PASS missing voiced copy protects silent source');
 console.log('NO cleanup executed; all assertions inspect candidate lists only.');
-} finally { if(path.dirname(root)!==path.resolve(os.tmpdir()) || !path.basename(root).startsWith('videohub-cleanup-test-')) throw new Error('Unexpected test directory'); fs.rmSync(root,{recursive:true}); }
+} finally { if(path.dirname(root)!==path.resolve(os.tmpdir()) || !path.basename(root).startsWith('takeloop-cleanup-test-')) throw new Error('Unexpected test directory'); fs.rmSync(root,{recursive:true}); }
 });
 
 // render leftovers the banner asks about (server/leftovers.js): film_final copies, stale chunks; honest freed sizes
 test('render leftovers: stale chunks after chunkDays, film_final copy of a version, hard links left alone, honest freed size', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'videohub-cleanup-test-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'takeloop-cleanup-test-'));
   const { index } = await import('./scan.js');
   const { findCandidates, configure } = await import('./janitor.js');
   const { config } = await import('./config.js'); config().roots = [{ path: root, type: 'project', enabled: true }]; config().chunkDays = 7;
@@ -85,7 +85,7 @@ test('render leftovers: stale chunks after chunkDays, film_final copy of a versi
     fs.unlinkSync(ff); make('film_final.mp4', 2 << 20, 'a'); fs.utimesSync(chunk, old, old); make('render/log.txt', 10);
     c = await findCandidates(true); assert(!c.some(x => x.rule === 'renderCopy' || x.rule === 'staleChunks'), 'busy film skipped');
   } finally {
-    if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('videohub-cleanup-test-')) throw new Error('Unexpected test directory');
+    if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('takeloop-cleanup-test-')) throw new Error('Unexpected test directory');
     fs.rmSync(root, { recursive: true });
   }
 });

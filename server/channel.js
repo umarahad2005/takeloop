@@ -1,10 +1,10 @@
-// The agent channel: the user answers the agent by clicking in VideoHub instead of copying text into its chat.
-// Per film, next to the notes in its .videohub folder:
-//   plan.json       every plan the agent wrote (hub_plan); the newest is the current one, older versions are kept
-//   questions.json  the agent's questions (hub_ask) with their options and the user's answers
+// The agent channel: the user answers the agent by clicking in TakeLoop instead of copying text into its chat.
+// Per film, next to the notes in its .takeloop folder:
+//   plan.json       every plan the agent wrote (tl_plan); the newest is the current one, older versions are kept
+//   questions.json  the agent's questions (tl_ask) with their options and the user's answers
 //   inbox.json      what the user did for the agent: notes sent, answers, plan / scene approvals, scene notes.
-//                   hub_wait long-polls GET /api/project/:id/wait and gets each item once (a cursor in the file).
-// Nothing here talks to an agent: the agent asks (hub_wait), the hub answers when the user has done something.
+//                   tl_wait long-polls GET /api/project/:id/wait and gets each item once (a cursor in the file).
+// Nothing here talks to an agent: the agent asks (tl_wait), the hub answers when the user has done something.
 import fs from 'node:fs';
 import path from 'node:path';
 import * as notesApi from './notes.js';
@@ -43,7 +43,7 @@ export const undelivered = p => { const b = readInbox(p); return b.items.filter(
 export const recent = (p, n = 12) => readInbox(p).items.slice(-n).reverse();
 
 // Hand the undelivered items to the agent and move the cursor. Sent notes go with their full text, and are marked
-// "with the agent" (status claude) as hub_notes does; notes the agent already took with hub_notes are not sent again.
+// "with the agent" (status claude) as tl_notes does; notes the agent already took with tl_notes are not sent again.
 export function deliver(p, by = 'claude') {
   const b = readInbox(p), items = b.items.filter(i => i.id > b.delivered);
   if (!items.length) return [];
@@ -55,7 +55,7 @@ export function deliver(p, by = 'claude') {
       all = all || notesApi.list(p);
       const ids = it.type === 'notes' ? it.ids || [] : [it.note];
       const notes = all.filter(n => ids.includes(n.id) && isOpenNote(n));
-      if (!notes.length) continue;   // taken with hub_notes meanwhile (or deleted)
+      if (!notes.length) continue;   // taken with tl_notes meanwhile (or deleted)
       for (const n of notes) { const u = notesApi.update(p, n.id, { status: 'claude' }, by); n.status = 'claude'; notesApi.noteChanged(p, u, { by: 'claude' }); }
       out.push({ ...it, notes: notes.map(n => normalizeNote({ ...n })) });
     } else out.push(it);
@@ -65,10 +65,10 @@ export function deliver(p, by = 'claude') {
   return out;
 }
 
-// ---------- waiting agents (hub_wait's open requests)
+// ---------- waiting agents (tl_wait's open requests)
 const waiters = new Map();          // film id -> Set of { agent, since, wake }
 const lastEnd = new Map();          // film id -> when its last wait ended (short gaps between two polls are no change)
-const GRACE_MS = 2500;   // hub_wait polls again at once; the UI does not blink between two polls
+const GRACE_MS = 2500;   // tl_wait polls again at once; the UI does not blink between two polls
 export const waitCount = () => [...waiters.values()].reduce((s, set) => s + set.size, 0);
 export function waitingOn(id) {
   const set = waiters.get(id);
@@ -249,7 +249,7 @@ export function routes(route, readBody, { project, fileFor = () => null, fps = (
   const need = id => { const p = project(id); if (!p) throw fail(404, 'Project not found'); return p; };
   route('GET', '/api/project/:id/channel', (req, url, { id }) => state(need(id)));
   route('GET', '/api/channel', () => ({ waiting: waitingAll() }));
-  // the agent's side (hub_plan, hub_ask, hub_wait)
+  // the agent's side (tl_plan, tl_ask, tl_wait)
   route('POST', '/api/project/:id/plan', async (req, url, { id }) => { const p = need(id); const b = await readBody(req); return b.scenes ? writePlan(p, b) : markBuilt(p, b.built); });
   route('POST', '/api/project/:id/questions', async (req, url, { id }) => ask(need(id), await readBody(req)));
   route('GET', '/api/project/:id/wait', (req, url, { id }, res) => new Promise((resolve, reject) => {
@@ -260,7 +260,7 @@ export function routes(route, readBody, { project, fileFor = () => null, fps = (
     // the agent gave up (tool timeout, cancelled, process ended): forget the wait, keep the items for the next one
     res.on('close', () => { if (!settled && typeof gone === 'function') gone(); });
   }));
-  // the user's side (VideoHub's UI)
+  // the user's side (TakeLoop's UI)
   route('POST', '/api/project/:id/plan/approve', async (req, url, { id }) => { const b = await readBody(req); return approvePlan(need(id), b.v); });
   route('POST', '/api/project/:id/plan/scene/:n/approve', async (req, url, { id, n }) => { const b = await readBody(req); return approveScene(need(id), b.v, n); });
   route('POST', '/api/project/:id/plan/scene/:n/note', async (req, url, { id, n }) => { const p = need(id), b = await readBody(req); return sceneNote(p, b.v, n, b.text, { file: fileFor(p), fps: fps(p) }); });

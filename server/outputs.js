@@ -1,9 +1,9 @@
 // Every finished render in one list (Renders → "Recent renders"), so nobody has to ask a chat "show me the video":
-//   jobs      VideoHub's queue (done, failed, cancelled; running ones with no progress for 10 min = "may be stuck")
+//   jobs      TakeLoop's queue (done, failed, cancelled; running ones with no progress for 10 min = "may be stuck")
 //   versions  versions.json of every project (chats registering renders made outside the queue)
 //   scan      final / web / preview films the scan found that neither of the above knows
-//   guard     renders RenderGuard saw finish outside VideoHub (no file known)
-// Watched state per file in data/seen-outputs.json. "new" = finished, file on disk, not opened in VideoHub yet.
+//   guard     renders the render protection saw finish outside TakeLoop (no file known)
+// Watched state per file in data/seen-outputs.json. "new" = finished, file on disk, not opened in TakeLoop yet.
 // The first run takes everything already there as seen, so only renders from now on show up as new.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,7 +13,7 @@ import * as jobs from './jobs.js';
 import { guardHistory } from './guard.js';
 import { vhDir } from './notes.js';
 import { DATA_DIR, DESKTOP, HOME, readJson, writeJson, refersToHub, norm } from './util.js';
-// RenderGuard writes a render's folder shortened (relative to the Desktop, or ~\ for the home folder): back to a full path
+// The guard history writes a render's folder shortened (relative to the Desktop, or ~\ for the home folder): back to a full path
 const guardPath = s => !s ? '' : s.startsWith('~') ? path.join(HOME, s.replace(/^~[\\/]*/, '')) : path.isAbsolute(s) ? s : path.join(DESKTOP, s);
 
 const SEEN = path.join(DATA_DIR, 'seen-outputs.json');
@@ -33,7 +33,7 @@ function collect() {
   for (const p of projects) for (const o of p.outputs || []) byPath.set(keyOf(o.path), { p, o });
   const put = (key, it) => { const old = items.get(key); if (old) { for (const [k, v] of Object.entries(it)) if (old[k] == null || old[k] === '') old[k] = v; return old; } items.set(key, it); return it; };
 
-  // 1. VideoHub's queue
+  // 1. TakeLoop's queue
   for (const j of jobs.list()) {
     if (j.state === 'done' && j.outputPath) {
       put(keyOf(j.outputPath), { source: 'queue', state: 'done', file: j.outputPath, rel: j.output || null, log: j.log || null, projectId: j.project, projectName: j.projectName, version: j.version ?? null,
@@ -69,10 +69,10 @@ function collect() {
     if (!it.finishedAt && st) it.finishedAt = iso(st.mtimeMs);
     out.push(it);
   }
-  // 4. renders RenderGuard saw end outside the queue (a chat's own render.js / make.mjs), when VideoHub has no file for them
+  // 4. renders the guard saw end outside the queue (a chat's own render.js / make.mjs), when TakeLoop has no file for them
   const hist = guardHistory(600);
   for (const g of hist) {
-    if (!/^FINISHED|^ERROR|^KILLED|^STOPPED/i.test(g.event) || refersToHub(guardPath(g.project))) continue;   // the hub's own processes, by path (films live in Documents\VideoHub\films)
+    if (!/^FINISHED|^ERROR|^KILLED|^STOPPED/i.test(g.event) || refersToHub(guardPath(g.project))) continue;   // the hub's own processes, by path (films live in Documents\TakeLoop\films)
     if (!/render|make\.mjs|chunks|--range/i.test(g.detail)) continue;
     // a minute or more (muxing, probes and checks are seconds)
     const dm = /(\d+)\s*(s|min|h)\b/.exec(g.detail), secs = dm ? +dm[1] * ({ s: 1, min: 60, h: 3600 }[dm[2]]) : 0;
@@ -80,7 +80,7 @@ function collect() {
     // already in the list: a render of the same folder that ended within 15 min (the queue's own, or a version a chat registered)
     const at = Date.parse(g.at) || 0, seg = String(g.project || '').split(/[\\/]/).pop().toLowerCase();
     if (seg && out.some((x) => x.file && x.file.replace(/\\/g, '/').toLowerCase().includes('/' + seg + '/') && Math.abs((Date.parse(x.finishedAt) || 0) - at) < 15 * 60e3)) continue;
-    out.push({ key: 'guard:' + g.at + g.project, source: 'RenderGuard', state: /^FINISHED/i.test(g.event) ? 'done' : 'failed', file: null, projectName: g.project, finishedAt: iso(g.at),
+    out.push({ key: 'guard:' + g.at + g.project, source: 'guard', state: /^FINISHED/i.test(g.event) ? 'done' : 'failed', file: null, projectName: g.project, finishedAt: iso(g.at),
       session: g.session || null, manual: !g.session, mode: null, error: /^FINISHED/i.test(g.event) ? null : g.event, detail: g.detail });
   }
   return out;

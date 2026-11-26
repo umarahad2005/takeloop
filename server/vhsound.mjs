@@ -1,5 +1,5 @@
-// Per-shot sound levels from VideoHub's scene editor (tweaks.json "sound": [{ shot, t0, t1, music, sfx, vo, all }],
-// film seconds, 1 = unchanged). Shared by VideoHub (server/sound.js) and engines that build their own mix
+// Per-shot sound levels from TakeLoop's scene editor (tweaks.json "sound": [{ shot, t0, t1, music, sfx, vo, all }],
+// film seconds, 1 = unchanged). Shared by TakeLoop (server/sound.js) and engines that build their own mix
 // (3D studio engine/audio/vhsound.mjs is a copy of this file).
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -90,7 +90,7 @@ export function remix(P, stems, entries) {
 }
 
 // ---- added sound clips (Nov 6): tweaks.json "audio": { clips: [{ id, name, src, t, gain, fin, fout, trim, len, loop, mute }] }
-// src is relative to tweaks.json's folder (vhaudio/<file>) or a VideoHub library path (absolute, checked by the hub).
+// src is relative to tweaks.json's folder (vhaudio/<file>) or a TakeLoop library path (absolute, checked by the hub).
 // Clips are mixed on top of the finished mix (after the per-shot levels), so they are never turned down by them.
 export const clipsOf = (tweaks) => ((tweaks && tweaks.audio && tweaks.audio.clips) || []).filter((c) => c && c.src && !c.mute && Number.isFinite(+c.t));
 // a key of what the mix was built with: the per-shot levels and (when there) the clips — the same string as before

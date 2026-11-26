@@ -5,9 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { config, saveConfig, defaultFilmsDir } from './config.js';
 import { HUB_DIR, isInside } from './util.js';
+import { FILM_DIR_RE } from './compat.js';
 
 const SRC = path.join(HUB_DIR, 'examples', 'hello-film');
-const SKIP = /^(node_modules|render|\.videohub|out|videohub-project\.json)$/i;
+// never carry an old .takeloop / .videohub history from the source into a new film  rebrand:keep
+const SKIP = new RegExp(`^(?:node_modules|render|${FILM_DIR_RE}|out|takeloop-project\\.json)$`, 'i');
 
 // where the copy goes: the first enabled container root, else the default films folder (added as a root)
 function target() {
@@ -32,11 +34,11 @@ export function install() {
   let dest = path.join(dir, 'hello-film');
   for (let n = 2; fs.existsSync(dest); n++) dest = path.join(dir, `hello-film-${n}`);
   copyDir(SRC, dest);
-  // its VideoHub settings (title, length) — never notes or versions someone left in the example folder. Kept in the repo
-  // as videohub-project.json (no dot folder: GitHub's browser upload drops names that start with a dot)
-  const pj = [path.join(SRC, 'videohub-project.json'), path.join(SRC, '.videohub', 'project.json')].find(f => fs.existsSync(f));
-  if (pj) { fs.mkdirSync(path.join(dest, '.videohub'), { recursive: true }); fs.copyFileSync(pj, path.join(dest, '.videohub', 'project.json')); }
-  // make sure the folder it went to is a root VideoHub scans
+  // its TakeLoop settings (title, length) — never notes or versions someone left in the example folder. Kept in the repo
+  // as takeloop-project.json (no dot folder: GitHub's browser upload drops names that start with a dot)
+  const pj = [path.join(SRC, 'takeloop-project.json'), path.join(SRC, '.takeloop', 'project.json')].find(f => fs.existsSync(f));
+  if (pj) { fs.mkdirSync(path.join(dest, '.takeloop'), { recursive: true }); fs.copyFileSync(pj, path.join(dest, '.takeloop', 'project.json')); }
+  // make sure the folder it went to is a root TakeLoop scans
   const roots = config().roots || [];
   if (!roots.some(r => r.enabled !== false && isInside(dest, r.path))) saveConfig({ roots: [{ path: dir, type: 'container', enabled: true }, ...roots.filter(r => norm(r.path) !== norm(dir))] });
   return { ok: true, path: dest };

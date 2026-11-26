@@ -72,5 +72,5 @@ export async function detectEncoders({ ffmpeg = 'ffmpeg', cacheFile = null, refr
   return v;
 }
 
-// the environment a render job gets: the job's own VIDEOHUB_ENCODER wins, else the configured choice
-export const encoderEnv = (jobEnv = {}, configured = 'auto') => jobEnv.VIDEOHUB_ENCODER ? {} : { VIDEOHUB_ENCODER: ENCODERS.includes(configured) ? configured : 'auto' };
+// the environment a render job gets: the job's own TAKELOOP_ENCODER wins, else the configured choice
+export const encoderEnv = (jobEnv = {}, configured = 'auto') => jobEnv.TAKELOOP_ENCODER ? {} : { TAKELOOP_ENCODER: ENCODERS.includes(configured) ? configured : 'auto' };

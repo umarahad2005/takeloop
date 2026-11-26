@@ -1,16 +1,17 @@
 // A film's Files tab (GET /api/project/:id/files): the film folder grouped into Source, Voice and sound, Images and
 // models, Renders, Generated folders, Other files and Leftovers, with sizes and a "changed recently" mark.
 //
-// - Renders are the film's videos as the scan knows them (role, version from .videohub/versions.json, date).
+// - Renders are the film's videos as the scan knows them (role, version from .takeloop/versions.json, date).
 // - Leftovers are exactly the cleanup candidates server/janitor.js lists for this film, with its reason; cleaning
 //   them goes through the existing cleanup run (POST /api/disk/clean) and its confirmation, never through here.
-// - Big generated folders (render chunks, frame dumps, QA / preview pictures, node_modules, temp files, .videohub,
+// - Big generated folders (render chunks, frame dumps, QA / preview pictures, node_modules, temp files, .takeloop,
 //   any folder with hundreds of entries) are one row with a file count and size, never thousands of rows.
 // - The walk yields every 300 entries like scan.js (each await is slow while the hub is busy, e.g. right after start
 //   when the cleanup scan walks %TEMP%); .git is skipped; it stops after MAX_ENTRIES and says so.
 import fsDefault from 'node:fs';
 import pathDefault from 'node:path';
 import { pathKey as pathKeyDefault } from './platform.js';
+import { FILM_DIRS, FILM_DIR_RE } from './compat.js';
 
 export const GROUPS = [
   ['source', 'Source'], ['voice', 'Voice and sound'], ['images', 'Images and models'], ['renders', 'Renders'],
@@ -19,7 +20,7 @@ export const GROUPS = [
 export const MAX_ROWS = 400;          // listed rows per group; the rest is counted ("and 1,234 more")
 export const MAX_ENTRIES = 250000;    // files and folders walked before the listing stops (and says so)
 const BIG_DIR = 400;                  // a folder with more entries than this is one row
-const SKIP = new Set(['.git', '.videohub-trash']);
+const SKIP = new Set(['.git', ...FILM_DIRS.map(d => d + '-trash')]);
 
 const WORDS = /(^|[._-])words?\.json$|(^|[._-])(timings?|alignment)\.json$/i;
 const VOICE = /\.(wav|mp3|m4a|aac|flac|ogg|oga|opus|aiff?|wma|srt|vtt|ass|ssa|lrc)$/i;
@@ -45,7 +46,7 @@ const BULK = [
   [/^(qa|snaps|shots|sheets?|lookdev|previews?|bench|compare|contact)$/i, 'Check pictures and test clips'],
   [/^(tmp|temp|profiles|tmp_profiles|\.render|\.tmp)$/i, 'Temporary render files'],
   [/^(\.cache|__pycache__|\.parcel-cache|\.vite)$/i, 'Cache'],
-  [/^\.videohub$/i, 'VideoHub’s notes, versions and pictures'],
+  [new RegExp(`^${FILM_DIR_RE}$`, 'i'),'TakeLoop’s notes, versions and pictures'],
 ];
 export const bulkHint = name => (BULK.find(([re]) => re.test(name)) || [])[1] || null;
 
@@ -74,7 +75,7 @@ export async function listFilmFiles(p, { candidates = null, since = 0, versions 
   const leftoverOf = fk => left.find(l => l.units.some(u => u.k === fk || (u.dir && (fk.startsWith(u.k + path.sep) || fk.startsWith(u.k + '/'))))) || null;
   const leftoverDir = dk => left.find(l => l.units.length === 1 && l.units[0].dir && l.units[0].k === dk) || null;
 
-  // the scan's videos (renders), with their version when VideoHub registered one
+  // the scan's videos (renders), with their version when TakeLoop registered one
   const vByRel = new Map((versions || []).filter(v => v && v.file).map(v => [String(v.file).replaceAll('\\', '/').toLowerCase(), v.v]));
   const outs = new Map((p.outputs || []).map(o => [key(o.path), o]));
   const seenOut = new Set();

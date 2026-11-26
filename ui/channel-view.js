@@ -1,4 +1,4 @@
-// Plain helpers for the agent channel (plan, questions, hub_wait) as the UI shows it: the agent drawer, the Review
+// Plain helpers for the agent channel (plan, questions, tl_wait) as the UI shows it: the agent drawer, the Review
 // tab's "waiting for you" line, the Plan tab and the notes panel. No DOM, no imports from app.js, so node tests can
 // load them. The data is GET /api/project/:id/channel (server/channel.js).
 export const SCENE_STATE = {
@@ -25,7 +25,7 @@ export const openQuestions = chan => (chan?.questions || []).filter(q => q.state
 export const planWaiting = chan => !!(chan?.plan && !chan.plan.approvedAt);
 // things waiting for the user: open questions and a plan to approve
 export const needCount = chan => openQuestions(chan).length + (planWaiting(chan) ? 1 : 0);
-// the agent is in hub_wait on this film right now
+// the agent is in tl_wait on this film right now
 export const agentWaiting = chan => !!chan?.waiting;
 
 // the Review tab's slim line: shown when the agent waits or a question is open; null hides it
@@ -55,7 +55,7 @@ export function itemText(it) {
 // the notes panel: a note's place in the channel (null = not sent)
 export function sentState(n, agent = 'agent') {
   if (n.status === 'claude') return { cls: 'claude', label: `With ${agent}` };
-  if (n.sentAt && (n.status === 'open' || n.status === 'reopened')) return { cls: 'queued', label: 'Sent', title: `Sent: ${agent} gets it the next time it checks VideoHub` };
+  if (n.sentAt && (n.status === 'open' || n.status === 'reopened')) return { cls: 'queued', label: 'Sent', title: `Sent: ${agent} gets it the next time it checks TakeLoop` };
   return null;
 }
 export const unsentNotes = notes => (notes || []).filter(n => (n.status === 'open' || n.status === 'reopened') && !n.sentAt);

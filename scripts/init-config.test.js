@@ -44,7 +44,7 @@ test('a re-run keeps every answer and value, adds only missing keys, never touch
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).outputsDir, path.join(d, 'custom-outputs'));
   const s = state({ dataDir: data, discover: none, hubDir }); assert.equal(s.installed, true); assert.equal(s.workspace, ws); assert.equal(s.encoder, 'x264');
   // an older install (no baseDir, no render key): the encoder key is added, nothing else changes
-  fs.writeFileSync(file, JSON.stringify({ port: 7788, outputsDir: path.join(d, 'legacy-outputs'), roots: [{ path: path.join(d, 'legacy-films'), type: 'container', enabled: true }] }));
+  fs.writeFileSync(file, JSON.stringify({ port: 7810, outputsDir: path.join(d, 'legacy-outputs'), roots: [{ path: path.join(d, 'legacy-films'), type: 'container', enabled: true }] }));
   const r2 = initConfig({ dataDir: data, encoder: 'amf', discover: none, hubDir });
   const c2 = JSON.parse(fs.readFileSync(file, 'utf8'));
   assert.equal(r2.wrote, true); assert.equal(c2.render.encoder, 'amf'); assert.equal(c2.baseDir, undefined); assert.equal(c2.outputsDir, path.join(d, 'legacy-outputs')); assert.equal(c2.roots.length, 1);
@@ -58,7 +58,7 @@ test('workspace checks: full path, not a drive, not inside the install, not a fi
   assert.equal(checkWorkspace(path.join(d, 'new', 'deeper'), hubDir), null);
   assert.match(checkWorkspace('videos'), /full path/);
   assert.match(checkWorkspace(path.parse(d).root), /whole drive/);
-  assert.match(checkWorkspace(path.join(HUB, 'films')), /outside the VideoHub program folder/);
+  assert.match(checkWorkspace(path.join(HUB, 'films')), /outside the TakeLoop program folder/);
   assert.match(checkWorkspace(f, hubDir), /file/);
   assert.throws(() => initConfig({ dataDir: path.join(d, 'data'), workspace: path.parse(d).root, discover: none, hubDir }), /whole drive/);
   assert.throws(() => initConfig({ dataDir: path.join(d, 'data'), workspace: path.join(d, 'w'), encoder: 'turbo', discover: none, hubDir }), /encoder/);
@@ -78,11 +78,11 @@ test('example installation honors its explicit config directory and dry-run befo
   const d = scratch(), dataDir = path.join(d, 'data'), ws = path.join(d, 'Work');
   initConfig({ dataDir, workspace: ws, hubDir, discover: none });
   const dry = installExample({ dataDir, dryRun: true }); assert.equal(dry.target, path.join(ws, 'films', 'hello-film')); assert.equal(fs.existsSync(dry.target), false);
-  const r = installExample({ dataDir }); assert.ok(fs.existsSync(path.join(r.path, 'index.html'))); assert.ok(fs.existsSync(path.join(r.path, '.videohub', 'project.json'))); assert.equal(installExample({ dataDir }).kept, true);
+  const r = installExample({ dataDir }); assert.ok(fs.existsSync(path.join(r.path, 'index.html'))); assert.ok(fs.existsSync(path.join(r.path, '.takeloop', 'project.json'))); assert.equal(installExample({ dataDir }).kept, true);
 });
 test('example CLI honors --data and --dry-run, and missing workspace values fail without creation', () => {
   const d = scratch(), dataDir = path.join(d, 'data'), ws = path.join(d, 'Work'); initConfig({ dataDir, workspace: ws, hubDir, discover: none });
-  const cmd = path.join(HUB, 'scripts', 'init-config.mjs'), env = { ...process.env, HOME: d, USERPROFILE: d, APPDATA: path.join(d, 'AppData'), LOCALAPPDATA: path.join(d, 'Local'), XDG_CONFIG_HOME: path.join(d, '.config'), XDG_DATA_HOME: path.join(d, '.local', 'share'), VIDEOHUB_DATA_DIR: path.join(d, 'other-data') };
-  const dry = spawnSync(process.execPath, [cmd, '--example', '--data', dataDir, '--dry-run'], { env, encoding: 'utf8' }); assert.equal(dry.status, 0, dry.stderr); assert.equal(JSON.parse(dry.stdout).target, path.join(ws, 'films', 'hello-film')); assert.equal(fs.existsSync(path.join(ws, 'films', 'hello-film')), false); assert.equal(fs.existsSync(path.join(env.VIDEOHUB_DATA_DIR, 'config.json')), false);
+  const cmd = path.join(HUB, 'scripts', 'init-config.mjs'), env = { ...process.env, HOME: d, USERPROFILE: d, APPDATA: path.join(d, 'AppData'), LOCALAPPDATA: path.join(d, 'Local'), XDG_CONFIG_HOME: path.join(d, '.config'), XDG_DATA_HOME: path.join(d, '.local', 'share'), TAKELOOP_DATA_DIR: path.join(d, 'other-data') };
+  const dry = spawnSync(process.execPath, [cmd, '--example', '--data', dataDir, '--dry-run'], { env, encoding: 'utf8' }); assert.equal(dry.status, 0, dry.stderr); assert.equal(JSON.parse(dry.stdout).target, path.join(ws, 'films', 'hello-film')); assert.equal(fs.existsSync(path.join(ws, 'films', 'hello-film')), false); assert.equal(fs.existsSync(path.join(env.TAKELOOP_DATA_DIR, 'config.json')), false);
   const bad = spawnSync(process.execPath, [cmd, '--workspace', '--data', path.join(d, 'missing-data')], { env, encoding: 'utf8' }); assert.equal(bad.status, 2); assert.equal(fs.existsSync(path.join(d, 'missing-data')), false);
 });

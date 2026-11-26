@@ -1,4 +1,4 @@
-# VideoHub's icon (a dark tile with a gauge), drawn with Windows' own System.Drawing and packed as PNG-in-ICO.
+# TakeLoop's icon (a dark tile with a gauge), drawn with Windows' own System.Drawing and packed as PNG-in-ICO.
 #   powershell -NoProfile -File scripts\make-icon.ps1 <out.ico>     (setup.ps1 writes datapp.ico for the Desktop shortcut)
 param([Parameter(Mandatory = $true)][string]$Out)
 $ErrorActionPreference = 'Stop'

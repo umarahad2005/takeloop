@@ -5,6 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline/promises';
 import * as platformDefault from '../server/platform.js';
+import { BRAND } from '../server/brand.js';
+import { RETIRED_HELPER, FILM_DIR_RE } from '../server/compat.js';
 import { initConfig, state, checkWorkspace } from './init-config.mjs';
 import { detectEncoders } from '../server/encoders.js';
 import { detectAgents, integrateAgents } from './agents.mjs';
@@ -26,7 +28,7 @@ export function parseOptions(args) {
 }
 const read = (f, fallback = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); } catch { return fallback; } };
 const stat = f => { try { return fs.lstatSync(f); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
-const skipCode = n => /^(node_modules|render|\.videohub|out)$/i.test(n);
+const skipCode = n => new RegExp(`^(?:node_modules|render|${FILM_DIR_RE}|out)$`, 'i').test(n);
 function checkCopy(from, to) {
   const src = stat(from), dst = stat(to); if (!src || src.isSymbolicLink()) return;
   if (dst?.isSymbolicLink()) throw new Error('Update target contains a symbolic link: ' + to);
@@ -66,8 +68,8 @@ export async function stopInstalledHub({ install, platform, port, request, stopP
   if (dryRun) { onAction('check the render queue and stop only the server belonging to ' + install); return; }
   const all = await platform.processList(); if (!Array.isArray(all)) throw new Error('Cannot inspect running processes; nothing was stopped');
   const procs = all.filter(p => processMatches(p, install, platform)), base = 'http://127.0.0.1:' + port, ping = await request(base + '/api/ping');
-  if (!ping && procs.length) throw new Error('Cannot inspect this running server; nothing was stopped. Close VideoHub and retry.');
-  if (ping && ping.app !== 'videohub') throw new Error('The configured port belongs to another program; no server was stopped');
+  if (!ping && procs.length) throw new Error('Cannot inspect this running server; nothing was stopped. Close TakeLoop and retry.');
+  if (ping && ping.app !== 'takeloop') throw new Error('The configured port belongs to another program; no server was stopped');
   if (ping && !procs.some(p => p.pid === ping.pid)) throw new Error('The configured port belongs to another process; no server was stopped');
   if (ping) {
     const jobs = await request(base + '/api/jobs'); if (!Array.isArray(jobs)) throw new Error('Cannot inspect the running render queue; nothing changed');
@@ -82,7 +84,7 @@ export async function stopInstalledHub({ install, platform, port, request, stopP
   }
   if (procs.length) {
     for (let i = 0; i < 20; i++) { await delay(100); const rows = await platform.processList(); if (!Array.isArray(rows)) throw new Error('Cannot verify the server stopped; code was left unchanged'); if (!rows.some(p => processMatches(p, install, platform))) return; }
-    throw new Error('VideoHub is still running; code was left unchanged. Close it and retry');
+    throw new Error('TakeLoop is still running; code was left unchanged. Close it and retry');
   }
 }
 // Retired Windows files of an older install: the compiled guard helper (+ its source, build script and backups) and,
@@ -91,8 +93,8 @@ export async function stopInstalledHub({ install, platform, port, request, stopP
 export const LEGACY_LAUNCHERS = ['open.vbs', 'open.ps1'];
 export function legacyFiles(install, { launchers = false, list = d => { try { return fs.readdirSync(d); } catch { return []; } } } = {}) {
   const guard = path.join(install, 'guard');
-  const seen = new Set(), helpers = ['VideoHubAgent.exe', 'RenderGuard.exe', ...list(guard).filter(n => /^(VideoHubAgent|RenderGuard)(?:\.old)*\.exe$/i.test(n))].filter(n => { const key = n.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; }).map(n => path.join(guard, n));
-  const extras = ['RenderGuard.cs', 'build.ps1', 'tests'].map(n => path.join(guard, n)).concat(launchers ? LEGACY_LAUNCHERS.map(n => path.join(install, n)) : []);
+  const seen = new Set(), helpers = [...RETIRED_HELPER.exes, ...list(guard).filter(n => RETIRED_HELPER.exeOrBackup.test(n))].filter(n => { const key = n.toLowerCase(); if (seen.has(key)) return false; seen.add(key); return true; }).map(n => path.join(guard, n));
+  const extras = [RETIRED_HELPER.source, 'build.ps1', 'tests'].map(n => path.join(guard, n)).concat(launchers ? LEGACY_LAUNCHERS.map(n => path.join(install, n)) : []);
   return { helpers, extras };
 }
 export function validateLegacyPaths(install, candidates, { platform = platformDefault, realpath = fs.realpathSync, lstat = stat, list = p => fs.readdirSync(p) } = {}) {
@@ -115,7 +117,7 @@ export async function retireLegacyAgent({ install, platform, stopPid, delay, dry
   validatePaths(install, [...files, ...extras], { platform });
   if (dryRun) { onAction('stop already-running owned legacy helpers and move retired helper' + (launchers ? ' and launcher' : '') + ' files to the Recycle Bin without executing them'); return; }
   const owns = p => {
-    if (!/^(VideoHubAgent|RenderGuard)\.exe$/i.test(p.name || '')) return false;
+    if (!RETIRED_HELPER.exeName.test(p.name || '')) return false;
     const first = String(p.cmd || '').match(/^(?:"([^"]+)"|(\S+))/), exe = first && casePath((first[1] || first[2]).replace(/\\/g, '/'), platform);
     return exe && files.some(f => exe === casePath(f.replace(/\\/g, '/'), platform));
   };
@@ -137,7 +139,7 @@ export async function retireLegacyAgent({ install, platform, stopPid, delay, dry
   await platform.cleanupLegacyAutostart?.();
 }
 export async function runInstaller(options, { hub = ROOT, platform = platformDefault, env = process.env, log = console.log, ask, run = (f, a, opts) => spawnSync(f, a, { stdio: 'inherit', ...opts }), request = async url => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok ? await r.json() : null; } catch { return null; } }, spawnServer = (f, a, opts) => spawn(f, a, opts), stopPid = pid => process.kill(pid, 'SIGTERM'), delay = ms => new Promise(r => setTimeout(r, ms)), agents = integrateAgents, discover, encoderDetect = detectEncoders, launch = true, platformForInstall = install => platformDefault.createPlatform({ hubDir: install, env, home: platform.dirs.home }), resolveInstall = fs.realpathSync } = {}) {
-  const dry = !!options['dry-run'], quiet = dry || options.yes, home = platform.dirs.home, data = env.VIDEOHUB_DATA_DIR || path.join(hub, 'data');
+  const dry = !!options['dry-run'], quiet = dry || options.yes, home = platform.dirs.home, data = env.TAKELOOP_DATA_DIR || path.join(hub, 'data');
   const actions = [], warnings = [], say = s => { actions.push((dry ? 'would ' : '') + s); log((dry ? '[dry run] ' : '') + s); };
   const warn = s => { warnings.push(s); log(s); };
   let reader;
@@ -148,11 +150,11 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
     if (quiet) return recommended;
     while (true) { const a = (await question(prompt + (recommended ? ' [Y/n] ' : ' [y/N] '))).trim().toLowerCase(); if (!a) return recommended; if (['y', 'yes'].includes(a)) return true; if (['n', 'no'].includes(a)) return false; }
   };
-  const markerFile = path.join(platform.dirs.config, ...(platform.IS_WIN ? ['VideoHub'] : []), 'install.json');
-  const entryFile = path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'applications', 'videohub.desktop');
-  const desktopFile = path.join(platform.dirs.desktop, platform.IS_MAC ? 'VideoHub.command' : 'VideoHub.desktop');
+  const markerFile = path.join(platform.dirs.config, ...(platform.IS_WIN ? ['TakeLoop'] : []), 'install.json');
+  const entryFile = path.join(env.XDG_DATA_HOME || path.join(home, '.local', 'share'), 'applications', 'takeloop.desktop');
+  const desktopFile = path.join(platform.dirs.desktop, platform.IS_MAC ? 'TakeLoop.command' : 'TakeLoop.desktop');
   const shellQuote = s => "'" + String(s).replaceAll("'", "'\\''") + "'";
-  const owned = (f, install) => { try { return fs.readFileSync(f, 'utf8').includes('# VideoHub install: ' + install + '\n'); } catch { return false; } };
+  const owned = (f, install) => { try { return fs.readFileSync(f, 'utf8').includes('# TakeLoop install: ' + install + '\n'); } catch { return false; } };
   const referencesClear = (state, install) => {
     if (state?.error) return false; if (!state?.exists || state.owned) return true; if (!state.install) return false;
     try { return casePath(resolveInstall(state.install), platform) !== casePath(resolveInstall(install), platform); } catch { return false; }
@@ -165,27 +167,27 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
     if (!dry) { const p = platform.IS_WIN ? platform.shellCommand('npm ci --no-audit --no-fund') : { file: 'npm', args: ['ci', '--no-audit', '--no-fund'], opts: {} }, r = run(p.file, p.args, { ...p.opts, cwd: install, env }); if (r.status !== 0) throw new Error('npm ci failed; install Node dependencies before continuing'); }
   };
   const settings = install => {
-    const f = path.join(env.VIDEOHUB_DATA_DIR || path.join(install, 'data'), 'config.json'); if (!fs.existsSync(f)) return {};
+    const f = path.join(env.TAKELOOP_DATA_DIR || path.join(install, 'data'), 'config.json'); if (!fs.existsSync(f)) return {};
     try { const j = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')); if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error('expected an object'); return j; }
     catch (e) { throw new Error('Cannot read ' + f + '; nothing changed (' + e.message + ')'); }
   };
-  const portOf = install => { const cfg = settings(install), n = +(env.VIDEOHUB_PORT || cfg.port || 7788); if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Invalid local VideoHub port'); return n; };
+  const portOf = install => { const cfg = settings(install), n = +(env.TAKELOOP_PORT || cfg.port || BRAND.port); if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Invalid local TakeLoop port'); return n; };
   const stopInstall = install => stopInstalledHub({ install, platform, port: portOf(install), request, stopPid, delay, dryRun: dry, onAction: say });
   const open = async install => {
     const base = 'http://127.0.0.1:' + portOf(install);
     if (dry) { say('start the local hub if needed' + (options.server ? ' (server only)' : ' and open its browser window')); return; }
     let ping = await request(base + '/api/ping');
-    if (ping && ping.app !== 'videohub') throw new Error('Another program is using the VideoHub port');
-    if (ping) { const procs = await platform.processList(); if (!Array.isArray(procs)) throw new Error('Cannot verify which VideoHub install is using this port'); if (!procs.some(p => p.pid === ping.pid && processMatches(p, install, platform))) throw new Error('Another VideoHub install is using this port'); }
+    if (ping && ping.app !== 'takeloop') throw new Error('Another program is using the TakeLoop port');
+    if (ping) { const procs = await platform.processList(); if (!Array.isArray(procs)) throw new Error('Cannot verify which TakeLoop install is using this port'); if (!procs.some(p => p.pid === ping.pid && processMatches(p, install, platform))) throw new Error('Another TakeLoop install is using this port'); }
     if (!ping) {
       const c = spawnServer(process.execPath, [path.join(install, 'server', 'hub.js')], { cwd: install, detached: true, stdio: 'ignore', env, ...(platform.IS_WIN ? { windowsHide: true } : {}) });
       let spawnError; c.on('error', e => { spawnError = e; }); c.unref();
       for (let i = 0; i < 40 && !ping && !spawnError; i++) { await delay(250); ping = await request(base + '/api/ping'); }
-      if (!ping) throw new Error('VideoHub did not start: ' + (spawnError?.message || 'check Node.js and data/config.json'));
-      if (ping.app !== 'videohub' || ping.pid !== c.pid) throw new Error('Another program acquired the VideoHub port; no window was opened');
+      if (!ping) throw new Error('TakeLoop did not start: ' + (spawnError?.message || 'check Node.js and data/config.json'));
+      if (ping.app !== 'takeloop' || ping.pid !== c.pid) throw new Error('Another program acquired the TakeLoop port; no window was opened');
     }
     if (!options.server) await platform.openUrlWindow(base);
-    say('VideoHub is available at ' + base);
+    say('TakeLoop is available at ' + base);
   };
   try {
     if (options.help) { log('Usage: ./setup.sh [--dry-run] [--yes] [--workspace PATH] [--agents claude,codex,opencode] [--watch-found yes|no] [--gpu-encoder yes|no] [--global-rule yes|no] [--shortcut yes|no] [--startup yes|no] [--example yes|no]\n./update.sh [--target PATH] [--dry-run]\n./uninstall.sh [--dry-run]\n./open.sh [--server]'); return { actions, warnings }; }
@@ -228,36 +230,36 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
         encoder = useGpu ? 'auto' : 'x264'; answers['gpu-encoder'] = useGpu ? 'yes' : 'no';
       }
       const result = initConfig({ dataDir: data, hubDir: hub, workspace, watch, encoder, dryRun: dry, ...(discover ? { discover } : {}) }); for (const s of result.actions) say(s.replace(/^would /, ''));
-      const rule = await yesNo('global-rule', 'Review each new film in VideoHub before rendering?', true, saved); answers['global-rule'] = rule ? 'yes' : 'no';
+      const rule = await yesNo('global-rule', "Add the review-before-render rule for TakeLoop films to the agents' global rules?", false, saved); answers['global-rule'] = rule ? 'yes' : 'no';
       const integration = await agents({ agents: chosen, hub, home, env, globalRule: rule, dryRun: dry }); for (const s of integration.actions) log(s); for (const e of integration.errors) warn(e);
       if (!dry && !st.installed) { const f = path.join(data, 'config.json'), cfg = read(f, {}); cfg.agentName = integration.agentName; write(f, JSON.stringify(cfg, null, 1) + '\n'); }
       const priorShortcut = platform.IS_WIN ? await platform.getShortcut() : null;
       const makeShortcut = await yesNo('shortcut', 'Add a Desktop shortcut?', true, priorShortcut?.owned ? { ...saved, shortcut: 'yes' } : saved); answers.shortcut = makeShortcut ? 'yes' : 'no';
-      if (/[\r\n]/.test(hub)) throw new Error('Move this VideoHub install to a path without line breaks before creating launchers');
+      if (/[\r\n]/.test(hub)) throw new Error('Move this TakeLoop install to a path without line breaks before creating launchers');
       let legacyLaunchersSafe = referencesClear(priorShortcut, hub) && (!priorShortcut?.owned || makeShortcut);
       if (platform.IS_WIN) {
         if (makeShortcut) { say('create or refresh the owned Desktop shortcut through the installed Node runtime'); if (!dry) try { await platform.setShortcut(true); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
       } else {
-        const entry = platform.IS_MAC ? '#!/bin/bash\n# VideoHub install: ' + hub + '\nset -euo pipefail\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(hub, 'scripts', 'install.mjs')) + ' open "$@"\n' : '# VideoHub install: ' + hub + '\n' + platform.desktopEntry(false);
+        const entry = platform.IS_MAC ? '#!/bin/bash\n# TakeLoop install: ' + hub + '\nset -euo pipefail\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(hub, 'scripts', 'install.mjs')) + ' open "$@"\n' : '# TakeLoop install: ' + hub + '\n' + platform.desktopEntry(false);
         for (const f of [...(platform.IS_MAC ? [] : [entryFile]), ...(makeShortcut ? [desktopFile] : [])]) {
           if (fs.existsSync(f) && !owned(f, hub)) { warn('Shortcut belongs to another install; left unchanged: ' + f); continue; }
           say('write launcher ' + f); if (!dry) write(f, entry, 0o755);
         }
       }
-      if (platform.IS_MAC && makeShortcut) log('The Desktop VideoHub.command opens Terminal briefly. If macOS blocks its first launch, use Open Anyway in Privacy & Security, then open it again.');
+      if (platform.IS_MAC && makeShortcut) log('The Desktop TakeLoop.command opens Terminal briefly. If macOS blocks its first launch, use Open Anyway in Privacy & Security, then open it again.');
       const priorStartupState = platform.IS_WIN ? await startupDetails(platform, hub) : null, priorStartup = !!priorStartupState?.owned;
       if (platform.IS_WIN) { legacyLaunchersSafe &&= referencesClear(priorStartupState, hub); if (priorStartupState.error) warn(priorStartupState.error); }
-      const startup = await yesNo('startup', 'Start VideoHub quietly when you log in?', false, priorStartup ? { ...saved, startup: 'yes' } : saved); answers.startup = startup ? 'yes' : 'no';
-      if (startup || (platform.IS_WIN && priorStartup)) { say(startup ? 'enable VideoHub at login (server only)' : 'disable this install at login'); if (!dry) try { const r = await platform.setAutostart(startup); if (r?.code) throw new Error(r.stderr || 'Could not change autostart'); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
+      const startup = await yesNo('startup', 'Start TakeLoop quietly when you log in?', false, priorStartup ? { ...saved, startup: 'yes' } : saved); answers.startup = startup ? 'yes' : 'no';
+      if (startup || (platform.IS_WIN && priorStartup)) { say(startup ? 'enable TakeLoop at login (server only)' : 'disable this install at login'); if (!dry) try { const r = await platform.setAutostart(startup); if (r?.code) throw new Error(r.stderr || 'Could not change autostart'); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
       if (platform.IS_WIN) { if (!legacyLaunchersSafe) warnRetainedLaunchers(hub); await retireLegacyAgent({ install: hub, platform, stopPid, delay, dryRun: dry, launchers: legacyLaunchersSafe, onAction: say }); }
       const exampleDest = path.join(result.workspace, 'films', 'hello-film'), hasExample = fs.existsSync(path.join(exampleDest, 'index.html'));
       const example = !hasExample && await yesNo('example', 'Add the 10-second example film?', true, saved); answers.example = example || hasExample ? 'yes' : 'no';
       if (example) {
         say('copy the example film to ' + exampleDest);
-        if (!dry) { if (fs.existsSync(exampleDest)) warn('The example destination already exists; left unchanged'); else { copyTree(path.join(hub, 'examples', 'hello-film'), exampleDest, { exclusive: true, skip: n => /^(node_modules|render|\.videohub|out|videohub-project\.json)$/i.test(n) }); const meta = path.join(hub, 'examples', 'hello-film', 'videohub-project.json'); if (fs.existsSync(meta)) write(path.join(exampleDest, '.videohub', 'project.json'), fs.readFileSync(meta, 'utf8')); } }
+        if (!dry) { if (fs.existsSync(exampleDest)) warn('The example destination already exists; left unchanged'); else { copyTree(path.join(hub, 'examples', 'hello-film'), exampleDest, { exclusive: true, skip: n => new RegExp(`^(?:node_modules|render|${FILM_DIR_RE}|out|takeloop-project\\.json)$`, 'i').test(n) }); const meta = path.join(hub, 'examples', 'hello-film', 'takeloop-project.json'); if (fs.existsSync(meta)) write(path.join(exampleDest, '.takeloop', 'project.json'), fs.readFileSync(meta, 'utf8')); } }
       }
       say('remember setup answers and this installation'); if (!dry) { write(answersFile, JSON.stringify(answers, null, 2) + '\n'); write(markerFile, JSON.stringify({ hub }, null, 2) + '\n'); }
-      log('Video workspace: ' + result.workspace + '. Start a new agent session to load the hub_* tools.');
+      log('Video workspace: ' + result.workspace + '. Start a new agent session to load the tl_* tools.');
       if (launch) await open(hub);
       return { actions, warnings, workspace: result.workspace };
     }
@@ -265,12 +267,12 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
       let targetName = options.target || read(markerFile, {})?.hub;
       if (!targetName && platform.IS_WIN) {
         const shortcut = await platform.getShortcut(); if (shortcut.error) throw new Error(shortcut.error); targetName = shortcut.install;
-        if (!targetName) { const oldDefault = path.join(platform.dirs.desktop, 'VideoHub'); if (fs.existsSync(path.join(oldDefault, 'server', 'hub.js'))) targetName = oldDefault; }
+        if (!targetName) { const oldDefault = path.join(platform.dirs.desktop, 'TakeLoop'); if (fs.existsSync(path.join(oldDefault, 'server', 'hub.js'))) targetName = oldDefault; }
         if (!targetName && fs.existsSync(path.join(hub, 'data', 'config.json'))) targetName = hub;
       }
-      if (!targetName && platform.IS_WIN) throw new Error('No installed VideoHub found; use --target PATH or run SETUP.cmd first');
+      if (!targetName && platform.IS_WIN) throw new Error('No installed TakeLoop found; use --target PATH or run SETUP.cmd first');
       const target = path.resolve(targetName || hub);
-      if (!fs.existsSync(path.join(target, 'server', 'hub.js'))) throw new Error('No installed VideoHub found; use --target PATH or run setup.sh first');
+      if (!fs.existsSync(path.join(target, 'server', 'hub.js'))) throw new Error('No installed TakeLoop found; use --target PATH or run setup.sh first');
       const paths = validateUpdatePaths(hub, target, { platform });
       if (paths.same) { say('keep this install (source and target are the same; no copy needed)'); return { actions, warnings }; }
       for (const name of ITEMS) checkCopy(path.join(hub, name), path.join(target, name));
@@ -297,7 +299,7 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
         if (!legacyLaunchersSafe) warnRetainedLaunchers(target);
         await retireLegacyAgent({ install: target, platform: installed, stopPid, delay, dryRun: dry, launchers: legacyLaunchersSafe, onAction: say });
       }
-      log('Update complete. Open VideoHub with its existing launcher and restart your agent session.'); return { actions, warnings };
+      log('Update complete. Open TakeLoop with its existing launcher and restart your agent session.'); return { actions, warnings };
     }
     await stopInstall(hub);
     const integration = await agents({ action: 'uninstall', agents: ['claude', 'codex', 'opencode'], hub, home, env, dryRun: dry, recycle: platform.trash }); for (const s of integration.actions) log(s); for (const e of integration.errors) warn(e);

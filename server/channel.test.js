@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// The agent channel: plan versions, questions with picture options, "Send to agent" and hub_wait's long-poll.
+// The agent channel: plan versions, questions with picture options, "Send to agent" and tl_wait's long-poll.
 fs.mkdirSync(path.resolve('.test-tmp'), { recursive: true });
 const root = fs.mkdtempSync(path.join(path.resolve('.test-tmp'), 'channel-'));
 const dir = path.join(root, 'film');
@@ -57,7 +57,7 @@ test('sent notes reach a waiting agent at once, marked as taken, and only once',
   // reopened: it can be sent again
   notes.update(p, n1.id, { status: 'reopened' });
   assert.equal(ch.sendNotes(p).count, 1);
-  // taken with hub_notes before hub_wait came: not delivered twice
+  // taken with tl_notes before tl_wait came: not delivered twice
   notes.update(p, n1.id, { status: 'claude' }, 'claude');
   assert.equal(ch.deliver(p).length, 0);
 });

@@ -1,5 +1,6 @@
 import { norm } from './util.js';
-// VideoHub server: http://127.0.0.1:7788  (UI + JSON API + server-sent events). Local only.
+import { BRAND } from './brand.js';
+// TakeLoop server: http://127.0.0.1:7810  (UI + JSON API + server-sent events). Local only.
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -37,6 +38,7 @@ import { listFilmFiles, changedRule, resolveInFilm } from './film-files.js';
 import { createSkills, SKILL_AGENTS, bareName, skillRoots } from './skills.js';
 import { createSkillUsage } from './skill-usage.js';
 import { nowRenders } from '../ui/render-status.js';
+import { filmMetaDir } from './compat.js';
 
 const UI = path.join(HUB_DIR, 'ui');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.json': 'application/json', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.aac': 'audio/aac', '.flac': 'audio/flac' };
@@ -59,21 +61,21 @@ onScan(ev => { if (ev.phase === 'done' || ev.type === 'project') invalidate(); b
 onScan(ev => { if (ev.phase === 'done') setTimeout(() => { findCandidates().catch(() => { }); }, 200); });
 // a finished full scan re-walks every project's code in the background (cards' live revision / thumbVersion)
 onScan(ev => { if (ev.phase === 'done' && ev.full) refreshSources(index().projects); });
-// a render ended: a Windows notification too (the open VideoHub window shows its own notice)
+// a render ended: a Windows notification too (the open TakeLoop window shows its own notice)
 jobs.onJob(ev => { if (ev.type === 'done') outputsApi.notifyWindows(`Render finished: ${ev.job.projectName}${ev.job.version ? ' v' + ev.job.version : ''}`, ev.job.outputPath || ev.job.output || ''); else if (ev.type === 'failed') outputsApi.notifyWindows(`Render failed: ${ev.job.projectName}`, ev.job.error || ''); });
-// a custom command waits for a yes: a Windows notification, and an open VideoHub window jumps to the Renders page
+// a custom command waits for a yes: a Windows notification, and an open TakeLoop window jumps to the Renders page
 jobs.onJob(ev => { if (ev.type === 'approval') { outputsApi.notifyWindows('A render command needs your approval', `${ev.job.projectName}: ${ev.job.cmd || ''}`); broadcast('navigate', { hash: '#/renders' }); } });
 jobs.onJob(ev => { broadcast('job', ev); if (ev.type === 'running' && !GUARD_OFF) ensureGuard().catch(() => { }); });   // a render always runs protected
 setInterval(() => { if (clients.size) broadcast('renders', rendersPayload(false)); }, 2000);
 
 // ---------- Now: agent sessions read from their own files (server/activity.js) + the render queue.
-// Polled every 3 s only while a VideoHub window listens; never while "Show agent activity" is off.
+// Polled every 3 s only while a TakeLoop window listens; never while "Show agent activity" is off.
 const activity = createActivityReader({ films: () => index().projects, enabled: () => config().agentActivity !== false });
 let activitySig = '', activityAt = 0;
 function activityPayload() {
   const on = config().agentActivity !== false, now = Date.now();
   const renders = nowRenders({ guard: guardState(), jobs: jobs.list() }, now);
-  // an agent waiting in hub_wait looks "working" in its own files (a tool call is open): it is waiting for you
+  // an agent waiting in tl_wait looks "working" in its own files (a tool call is open): it is waiting for you
   const waits = channel.waitingAll();
   const sessions = on ? activity.sessions().map(s => s.film && waits[s.film.id] && s.state === 'working' && !s.helpers ? { ...s, state: 'waiting', hubWait: true } : s) : [];
   return { enabled: on, ready: activityAt > 0, at: now, windowHours: WINDOW_MS / 3600e3, sessions, waits, renders, unsupported: [openCodeSupport()] };
@@ -106,7 +108,7 @@ function rendersPayload(withHistory = true) {
 // ---------- helpers
 const send = (res, code, body, type = 'application/json; charset=utf-8') => { res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body)); };
 const readBody = req => new Promise((resolve, reject) => { const bufs = []; let n = 0; req.on('data', b => { n += b.length; if (n > 50 << 20) { reject(new Error('too large')); req.destroy(); } else bufs.push(b); }); req.on('end', () => { const t = Buffer.concat(bufs).toString('utf8'); try { resolve(t ? JSON.parse(t) : {}); } catch { resolve({}); } }); req.on('error', reject); });
-// files we are willing to serve: inside a root, the archive, or a project's .videohub folder
+// files we are willing to serve: inside a root, the archive, or a project's .takeloop folder
 function allowedFile(p) {
   const roots = config().roots.map(r => r.path).concat([config().archiveDir, media.PROXY].filter(Boolean));
   return roots.some(r => isInside(p, r));
@@ -142,12 +144,12 @@ function integrations() {
     sfx: { ok: !!studio, why: studio ? null : 'Ready-made sound effects need the optional 3D studio engine (studioDir). Your own sound folder works without it.' },
   };
 }
-function projectMetaPath(p) { return p.group ? path.join(DATA_DIR, 'meta', p.id + '.json') : path.join(p.path, '.videohub', 'project.json'); }
+function projectMetaPath(p) { return p.group ? path.join(DATA_DIR, 'meta', p.id + '.json') : path.join(filmMetaDir(p.path), 'project.json'); }
 // ---------- routes
 const routes = [];
 const route = (method, pattern, fn) => routes.push({ method, re: new RegExp('^' + pattern.replace(/:(\w+)/g, '(?<$1>[^/]+)') + '$'), fn });
 
-route('GET', '/api/ping', () => ({ ok: true, app: 'videohub', pid: process.pid }));
+route('GET', '/api/ping', () => ({ ok: true, app: 'takeloop', pid: process.pid }));
 route('GET', '/api/projects', async (req, url) => {
   if (url.searchParams.get('refresh') === '1' || !index().at) await scan();
   const s = index();
@@ -165,7 +167,7 @@ route('GET', '/api/find', async (req, url) => {
   };
   let p = pick();
   if (!p && q && fs.existsSync(q)) { await scan({ soft: true }); p = pick(); }   // new folders are found by soft scans too
-  if (!p) throw Object.assign(new Error('This folder is not a project VideoHub knows: ' + q + '. Put it inside one of VideoHub\'s folders, or add its parent folder in Settings → Folders.'), { code: 404 });
+  if (!p) throw Object.assign(new Error('This folder is not a project TakeLoop knows: ' + q + '. Put it inside one of TakeLoop\'s folders, or add its parent folder in Settings → Folders.'), { code: 404 });
   return { ...lite(p), outputs: p.outputs, notes: notesApi.list(p), versionsLog: notesApi.versions(p) };
 });
 route('GET', '/api/project/:id', async (req, url, { id }) => {
@@ -189,14 +191,14 @@ const LIVE_THUMBS = path.join(DATA_DIR, 'thumbs');
 // the last automatic scan of a live film (ui/review/autoscan.js): ranges of problems, kept with the project
 route('GET', '/api/project/:id/autoscan', (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
-  return readJson(path.join(p.path, '.videohub', 'autoscan.json'), null);
+  return readJson(path.join(filmMetaDir(p.path), 'autoscan.json'), null);
 });
 route('PUT', '/api/project/:id/autoscan', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
   const b = await readBody(req);
   if (!b || !Array.isArray(b.ranges)) throw Object.assign(new Error('missing ranges'), { code: 400 });
-  fs.mkdirSync(path.join(p.path, '.videohub'), { recursive: true });
-  writeJson(path.join(p.path, '.videohub', 'autoscan.json'), { ...b, ranges: b.ranges.slice(0, 2000) });
+  const dir = filmMetaDir(p.path); fs.mkdirSync(dir, { recursive: true });
+  writeJson(path.join(dir, 'autoscan.json'), { ...b, ranges: b.ranges.slice(0, 2000) });
   return { ok: true };
 });
 const TWEAK_CLEANERS = { cleanAudio: soundEdit.cleanAudio, cleanItems: edit2d.cleanItems, cleanActors: edit2d.cleanActors };
@@ -270,7 +272,7 @@ route('POST', '/api/open', async (req) => {
   return openFile(p, how || 'file');
 });
 // "Open folder": the project folder in Explorer, or (file) the folder of one of its videos with that file selected.
-// Only folders inside a configured root (or the archive); test hubs (VIDEOHUB_NO_WINDOW) answer without opening.
+// Only folders inside a configured root (or the archive); test hubs (TAKELOOP_NO_WINDOW) answer without opening.
 // The Files tab sends { rel }: a file or folder given relative to the film; it must resolve inside the film (or its out/
 // folder) after links are followed, and it is shown selected in its folder.
 route('POST', '/api/project/:id/open-folder', async (req, url, { id }) => {
@@ -281,9 +283,9 @@ route('POST', '/api/project/:id/open-folder', async (req, url, { id }) => {
   const inner = b.rel != null ? resolveInFilm(p, b.rel) : null;
   if (b.rel != null && (!inner || !(isInside(inner, p.path) || (p.outDir && isInside(inner, p.outDir))))) throw Object.assign(new Error('Only files inside this film can be shown'), { code: 403 });
   const target = o ? o.path : inner || (p.groupFiles ? path.dirname(p.outputs[0]?.path || p.path) : p.path);
-  if (!allowedFile(target) || !fs.existsSync(target)) throw Object.assign(new Error('This folder cannot be opened (outside VideoHub\'s folders, or missing)'), { code: 403 });
+  if (!allowedFile(target) || !fs.existsSync(target)) throw Object.assign(new Error('This folder cannot be opened (outside TakeLoop\'s folders, or missing)'), { code: 403 });
   const select = !!o || !!inner;
-  if (!process.env.VIDEOHUB_NO_WINDOW) await reveal(target, { select });
+  if (!process.env.TAKELOOP_NO_WINDOW) await reveal(target, { select });
   return { ok: true, path: target, select };
 });
 // ---------- a film's Files tab: its files grouped, sizes, "changed recently", and janitor's leftovers for it.
@@ -307,7 +309,7 @@ route('GET', '/api/project/:id/files', async (req, url, { id }) => {
     const RANK = { working: 0, waiting: 1, idle: 2 };
     const session = sessions.sort((a, b) => (RANK[a.state] ?? 3) - (RANK[b.state] ?? 3) || (b.lastActivityAt || 0) - (a.lastActivityAt || 0))[0] || null;
     const rule = changedRule(session);
-    const versions = readJson(path.join(p.path, '.videohub', 'versions.json'), []);
+    const versions = readJson(path.join(filmMetaDir(p.path), 'versions.json'), []);
     const r = await listFilmFiles(p, { candidates: cand ? cand.filter(c => c.project === id) : null, since: rule.since, versions: Array.isArray(versions) ? versions : [] });
     return { id, title: p.title || p.name, path: p.path, label: shortPath(p.path), group: !!p.group, changedRule: rule, busy: busyProjects().find(b => b.project === id)?.reason || null, ...r };
   })();
@@ -405,7 +407,7 @@ route('POST', '/api/project/:id/delete-folder', async (req, url, { id }) => {
   const roots = config().roots.map(r => r.path);
   const targets = p.group ? p.groupFiles.map(f => path.join(p.path, f)) : [p.path, ...(p.studio && p.outDir && fs.existsSync(p.outDir) ? [p.outDir] : [])];
   for (const t of targets) {
-    if (!roots.some(r => isInside(t, r)) || roots.some(r => norm(r) === norm(t))) throw Object.assign(new Error('This folder cannot be deleted: it is one of VideoHub\'s folders itself, or outside them.'), { code: 403 });
+    if (!roots.some(r => isInside(t, r)) || roots.some(r => norm(r) === norm(t))) throw Object.assign(new Error('This folder cannot be deleted: it is one of TakeLoop\'s folders itself, or outside them.'), { code: 403 });
   }
   if (jobs.list().some(j => j.project === id && ['queued', 'running'].includes(j.state))) throw Object.assign(new Error('This project is rendering or queued; try again when it is done.'), { code: 409 });
   const why = busyWhy(p); if (why) throw Object.assign(new Error('Cannot delete right now: ' + why + '.'), { code: 409 });
@@ -439,7 +441,7 @@ route('POST', '/api/perf', async (req) => {
   return { ok: true };
 });
 route('GET', '/api/disk/clean', () => cleanStatus() || { state: 'none' });
-// ---------- render leftovers: VideoHub looks by itself and asks (server/leftovers.js; the banner is ui/leftovers.js).
+// ---------- render leftovers: TakeLoop looks by itself and asks (server/leftovers.js; the banner is ui/leftovers.js).
 // Nothing moves before the user clicks "Clean now" (or cleans from the Cleanup page after "Review").
 configureJanitor({ linkGoes: ciktilar.linkGoes, skillDirs: () => skillRoots().map(r => r.dir) });   // honest freed sizes, never-list
 const sizeText = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB';
@@ -447,8 +449,8 @@ const leftovers = createLeftovers({
   candidates: fresh => findCandidates(!!fresh), rules: PROMPT_RULES, startClean, config, readJson, writeJson, file: path.join(DATA_DIR, 'leftover-prompt.json'),
   busy: () => jobs.busy() ? 'a render is running or queued' : (guardState().renders || []).length ? 'a render is running' : cleanStatus()?.state === 'running' ? 'a cleanup is running' : index().scanning ? 'a scan is running' : null,
   onChange: st => broadcast('leftovers', st),
-  // no VideoHub window open: a desktop notification once per set (it only informs; the banner waits for the next window)
-  notify: pr => { if (!clients.size) outputsApi.notifyWindows(`Render leftovers: ${sizeText(pr.freed)} in ${pr.projects} project${pr.projects === 1 ? '' : 's'}`, 'Open VideoHub to review them. Nothing is removed until you click.'); },
+  // no TakeLoop window open: a desktop notification once per set (it only informs; the banner waits for the next window)
+  notify: pr => { if (!clients.size) outputsApi.notifyWindows(`Render leftovers: ${sizeText(pr.freed)} in ${pr.projects} project${pr.projects === 1 ? '' : 's'}`, 'Open TakeLoop to review them. Nothing is removed until you click.'); },
 });
 const lookForLeftovers = why => { leftovers.check(why).catch(e => console.error('leftovers:', e.message)); };
 // after the first scan settled (not in the startup rush: the cleanup list is warmed right after it, this only reads it)
@@ -499,7 +501,7 @@ jobs.routes(route, readBody);
 media.routes(route, allowedFile);
 media.onProxy(ev => broadcast('proxy', ev));
 notesApi.onNote(ev => broadcast('note', ev));
-// the agent channel (server/channel.js): plan, questions, "Send to agent" and hub_wait's long-polls
+// the agent channel (server/channel.js): plan, questions, "Send to agent" and tl_wait's long-polls
 channel.routes(route, readBody, { project, fileFor: p => live.liveCapable(p) ? '~live' : (p.latest || null), fps: p => p.render?.fps || null });
 channel.onChannel(ev => { broadcast('channel', ev); if (ev.what === 'wait' && clients.size) refreshActivity().catch(() => { }); });
 setTimeout(() => { try { notesApi.resumePending(index().projects); } catch (e) { console.error('[notes] resume:', e.message); } }, 8000);
@@ -510,13 +512,13 @@ route('GET', '/api/project/:id/transcript', (req, url, { id }) => {
   return transcript(p);
 });
 
-// show a page to the user (Claude's hub_live): an open VideoHub window jumps there, otherwise a window opens
+// show a page to the user (Claude's tl_live): an open TakeLoop window jumps there, otherwise a window opens
 route('POST', '/api/show', async (req) => {
   const { hash } = await readBody(req);
   if (typeof hash !== 'string' || !/^#\/[\w\-/~%.]*$/.test(hash)) throw Object.assign(new Error('invalid page'), { code: 400 });
-  if (process.env.VIDEOHUB_GUARD !== 'off') ensureGuard().catch(() => { });
+  if (process.env.TAKELOOP_GUARD !== 'off') ensureGuard().catch(() => { });
   if (clients.size) { broadcast('navigate', { hash }); return { ok: true, how: 'window' }; }
-  if (process.env.VIDEOHUB_NO_WINDOW) return { ok: true, how: 'none' };
+  if (process.env.TAKELOOP_NO_WINDOW) return { ok: true, how: 'none' };
   await openUrlWindow(`http://127.0.0.1:${port}/${hash}`);
   return { ok: true, how: 'opened' };
 });
@@ -533,7 +535,7 @@ route('GET', '/api/events', (req, url, _, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
   res.write(`event: hello\ndata: ${JSON.stringify({ v: uiVersion })}\n\n`); clients.add(res);
   req.on('close', () => { clients.delete(res); lastUse = Date.now(); });   // the 2 min count from the window closing
-  softScan(30e3);   // a VideoHub window opened: pick up projects other chats made meanwhile
+  softScan(30e3);   // a TakeLoop window opened: pick up projects other chats made meanwhile
   if (!GUARD_OFF) ensureGuard().catch(() => { });
 });
 
@@ -546,12 +548,12 @@ function softScan(maxAgeMs) {
 }
 setInterval(() => { if (clients.size) softScan(9 * 60e3); }, 60e3);
 
-// ---------- a temporary RenderGuard override ("just this time", data/guard-temp.json): put the saved settings back once it expired
+// ---------- a temporary render-protection override ("just this time", data/guard-temp.json): put the saved settings back once it expired
 const TEMP_FILE = path.join(DATA_DIR, 'guard-temp.json');
 async function checkGuardTemp(force = false) {
   const t = readJson(TEMP_FILE);
   if (!t?.until || (!force && Date.now() < Date.parse(t.until))) return false;
-  try { await saveGuardSettings(t.restore || {}); fs.unlinkSync(TEMP_FILE); console.log('VideoHub: the temporary render setting ended, the previous settings are back.'); return true; } catch { return false; }
+  try { await saveGuardSettings(t.restore || {}); fs.unlinkSync(TEMP_FILE); console.log('TakeLoop: the temporary render setting ended, the previous settings are back.'); return true; } catch { return false; }
 }
 // POST {hours}: full power until then (keeps the settings from before the first override); {cancel:true}: restore now
 route('POST', '/api/guard/temp', async (req) => {
@@ -567,11 +569,11 @@ route('POST', '/api/guard/temp', async (req) => {
 });
 checkGuardTemp(); setInterval(checkGuardTemp, 60e3).unref();
 
-// ---------- run only while used: no VideoHub window, no agent waiting in hub_wait, no render, no queued work for 2 min → RenderGuard and the hub close.
-// Claude's hub_* tools start the hub again when needed; a render job starts RenderGuard again.
+// ---------- run only while used: no TakeLoop window, no agent waiting in tl_wait, no render, no queued work for 2 min → the hub closes (render protection with it).
+// The agents' tl_* tools start the hub again when needed.
 // "Start with Windows" on = the user wants them always running, so nothing closes.
-const IDLE_MS = (+process.env.VIDEOHUB_IDLE_SEC || 120) * 1000;
-const GUARD_OFF = process.env.VIDEOHUB_GUARD === 'off';   // test instances: never start or stop the real RenderGuard
+const IDLE_MS = (+process.env.TAKELOOP_IDLE_SEC || 120) * 1000;
+const GUARD_OFF = process.env.TAKELOOP_GUARD === 'off';   // test instances: never start or stop render protection
 let lastUse = Date.now(), startupCache = { at: 0, on: false };
 async function alwaysOn() {
   if (Date.now() - startupCache.at > 60e3) { try { startupCache = { at: Date.now(), on: !!(await guardSettings()).Startup }; } catch { } }
@@ -581,7 +583,7 @@ setInterval(async () => {
   const g = guardState();
   if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
   if (Date.now() - lastUse < IDLE_MS || await alwaysOn()) return;
-  console.log('VideoHub: not in use, closing together with the render protection.');
+  console.log('TakeLoop: not in use, closing together with the render protection.');
   if (!GUARD_OFF) await quitGuard().catch(() => { });
   process.exit(0);
 }, 20e3).unref();
@@ -589,7 +591,7 @@ setInterval(async () => {
 if (!GUARD_OFF) alwaysOn().then(on => { if (on) ensureGuard().catch(() => { }); }).catch(() => { });
 
 // only this PC's own pages and tools: a page on another website (or a DNS name pointed at 127.0.0.1) must not drive
-// the hub — its job queue can run commands. Claude's MCP tools, RenderGuard and scripts send no Origin/Sec-Fetch-Site.
+// the hub — its job queue can run commands. Claude's MCP tools and scripts send no Origin/Sec-Fetch-Site.
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 function foreign(req) {
   const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
@@ -605,9 +607,9 @@ function foreign(req) {
 }
 const server = http.createServer(async (req, res) => {
   const why = foreign(req);
-  if (why) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('VideoHub: only VideoHub windows and tools on this computer may use this server (' + why + ')'); }
+  if (why) { res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' }); return res.end('TakeLoop: only TakeLoop windows and tools on this computer may use this server (' + why + ')'); }
   const url = new URL(req.url, 'http://127.0.0.1');
-  if (url.pathname !== '/api/ping') lastUse = Date.now();   // RenderGuard's keep-alive ping is not a use
+  if (url.pathname !== '/api/ping') lastUse = Date.now();   // a keep-alive ping is not a use
   try {
     for (const r of routes) {
       if (r.method !== req.method) continue;
@@ -636,10 +638,10 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-const port = +(process.env.VIDEOHUB_PORT || config().port || 7788);
-server.on('error', e => { if (e.code === 'EADDRINUSE') { console.error(`VideoHub is already running (port ${port}).`); process.exit(0); } throw e; });
+const port = +(process.env.TAKELOOP_PORT || config().port || BRAND.port);
+server.on('error', e => { if (e.code === 'EADDRINUSE') { console.error(`TakeLoop is already running (port ${port}).`); process.exit(0); } throw e; });
 server.listen(port, '127.0.0.1', () => {
-  console.log(`VideoHub: http://127.0.0.1:${port}`);
+  console.log(`TakeLoop: http://127.0.0.1:${port}`);
   if (!index().at || index().projects.length === 0) scan().catch(e => console.error('scan:', e.message)); else scan().catch(() => { });
-  if (process.env.VIDEOHUB_JOBS !== 'off') jobs.resume();   // test instances never pick up the real render queue
+  if (process.env.TAKELOOP_JOBS !== 'off') jobs.resume();   // test instances never pick up the real render queue
 });

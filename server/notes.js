@@ -1,6 +1,6 @@
 // Review notes: a moment (or range) in a video, a drawing on the frame, a text, and a status
 // that goes  open → claude → fixed → approved  (or "reopened" back to Claude when a fix did not work).
-// Stored with the project: <project>\.videohub\notes.json + notes\nNN_*.{jpg,png}
+// Stored with the project: <project>\.takeloop\notes.json + notes\nNN_*.{jpg,png}
 // Older notes.json files with Turkish statuses/kinds are read through legacy.js and saved back in English.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -8,11 +8,12 @@ import { project, setNoteCounts } from './scan.js';
 import { spokenAt } from './transcript.js';
 import { readNotes, NOTE_STATUSES, NOTE_KINDS, noteStatus, noteKind, byWho, isOpenNote } from './legacy.js';
 import { DATA_DIR, readJson, writeJson, now, run, TOOLS, isInside } from './util.js';
+import { filmMetaDir } from './compat.js';
 
 export const STATUSES = NOTE_STATUSES;
 export const KINDS = NOTE_KINDS;
 
-export const vhDir = p => p.group ? path.join(DATA_DIR, 'projects', p.id) : path.join(p.path, '.videohub');
+export const vhDir = p => p.group ? path.join(DATA_DIR, 'projects', p.id) : filmMetaDir(p.path);   // .takeloop, or the legacy folder of a film made before the rename (compat.js)
 const notesFile = p => path.join(vhDir(p), 'notes.json');
 // a picture path read from notes.json is only deleted or served when it is inside the project's notes folder: a downloaded
 // project could carry a notes.json whose pictures point at any file on the PC ("Remove all old notes" would delete them)
@@ -225,7 +226,7 @@ export function oldNotes(p) {
   return last ? list(p).filter(n => (Date.parse(n.createdAt || 0) || 0) < last) : [];
 }
 // many notes at once (after a new version): "approve" marks them approved; "remove" takes them off the list into
-// .videohub/notes-archive.json (text only) and deletes their pictures, like a single note's "Delete" (the pictures are
+// .takeloop/notes-archive.json (text only) and deletes their pictures, like a single note's "Delete" (the pictures are
 // cut from the video and can be made again)
 export function bulk(p, action, ids) {
   const notes = list(p), pick = new Set((ids || oldNotes(p).map(n => n.id)).map(Number));
@@ -253,9 +254,9 @@ export function bulk(p, action, ids) {
 // the short message the user pastes into the chat ("Send to Claude")
 export function prompt(p, ids) {
   const open = list(p).filter(n => ids ? ids.includes(n.id) : isOpenNote(n));
-  return `VideoHub: ${open.length} note${open.length === 1 ? '' : 's'} on "${p.title || p.name}" (${open.map(n => '#' + n.id).join(', ')}).\n`
+  return `TakeLoop: ${open.length} note${open.length === 1 ? '' : 's'} on "${p.title || p.name}" (${open.map(n => '#' + n.id).join(', ')}).\n`
     + `Project folder: ${p.path}\n`
-    + `Get them with hub_notes({project: ${JSON.stringify(p.path)}}), fix the code (the open live preview reloads itself) and mark each note with hub_note_update. DO NOT RENDER: render only with hub_render when the user asks for a render. `
+    + `Get them with tl_notes({project: ${JSON.stringify(p.path)}}), fix the code (the open live preview reloads itself) and mark each note with tl_note_update. DO NOT RENDER: render only with tl_render when the user asks for a render. `
     + `If this chat does not know the project yet, first read the STATE.md / CLAUDE.md / README files in its folder.`;
 }
 

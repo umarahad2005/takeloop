@@ -1,5 +1,5 @@
-// A film's Plan tab (#/plan/<film id>): the agent's plan (hub_plan) as scene cards. The user approves the plan,
-// approves built scenes or leaves a note on a scene; each of these goes to the agent at once (hub_wait).
+// A film's Plan tab (#/plan/<film id>): the agent's plan (tl_plan) as scene cards. The user approves the plan,
+// approves built scenes or leaves a note on a scene; each of these goes to the agent at once (tl_wait).
 // Frames: when the film plays from its code, one hidden copy of its page draws each built scene's start once (the
 // review player's live source, never a render); other scenes show a numbered placeholder.
 import { h, api, toast, TC, openProject, onHubEvent } from './app.js';
@@ -67,7 +67,7 @@ export async function planPage(page, id) {
     if (!pl) {
       head.replaceChildren(h('div', {}, h('h1', {}, 'Plan')));
       cards.replaceChildren(h('div', { class: 'panel plan-empty' }, icon('plan'), h('div', {}, h('b', {}, 'This film has no plan yet.'),
-        h('p', {}, `When ${agentName()} plans a film with hub_plan, its scenes show here as cards: approve the plan, approve scenes, or leave a note on one. Each goes to ${agentName()} at once.`))));
+        h('p', {}, `When ${agentName()} plans a film with tl_plan, its scenes show here as cards: approve the plan, approve scenes, or leave a note on one. Each goes to ${agentName()} at once.`))));
       side.hidden = true; wrap.classList.remove('has-side'); return;
     }
     const c = planCounts(pl), waiting = planWaiting(chan);
@@ -81,7 +81,7 @@ export async function planPage(page, id) {
         h('div', { class: 'plan-counts' },
           waiting ? h('span', { class: 'wait-chip' }, icon('hand'), 'Waiting for your approval') : h('span', { class: 'ok-chip' }, icon('approved'), 'Approved by you'),
           ...['approved', 'ready', 'changes', 'planned'].filter(k => c[k]).map(k => h('span', {}, icon(SCENE_STATE[k].icon), `${c[k]} ${SCENE_STATE[k].label.toLowerCase()}`)),
-          (chan.versions || []).length > 1 ? h('span', { class: 'dim', title: 'Earlier versions are kept in the film’s .videohub/plan.json' }, `${chan.versions.length - 1} earlier version${chan.versions.length === 2 ? '' : 's'}`) : null)),
+          (chan.versions || []).length > 1 ? h('span', { class: 'dim', title: 'Earlier versions are kept in the film’s TakeLoop folder (plan.json)' }, `${chan.versions.length - 1} earlier version${chan.versions.length === 2 ? '' : 's'}`) : null)),
       h('div', { class: 'spacer' }), approve);
     if (sel != null && !pl.scenes.some(s => s.n === sel)) sel = null;
     cards.replaceChildren(...pl.scenes.map(card));

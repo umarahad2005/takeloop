@@ -1,4 +1,4 @@
-// "Render leftovers: 12.4 GB in 9 projects — Review · Clean now · Later": VideoHub looks for render leftovers by itself
+// "Render leftovers: 12.4 GB in 9 projects — Review · Clean now · Later": TakeLoop looks for render leftovers by itself
 // and asks; nothing moves before the user clicks (the banner on every page, ui/leftovers.js).
 //
 // When it looks (the hub calls check()): after the first scan settled, ~45 s after a render job finished (the rescan has

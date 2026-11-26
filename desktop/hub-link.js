@@ -3,16 +3,18 @@
 // background colour from the design tokens.
 import fs from 'node:fs';
 import path from 'node:path';
+import { BRAND } from '../server/brand.js';
 
-// the same order as server/tools.js: VIDEOHUB_PORT, then "port" in <data>/config.json, then 7788
+// the same order as server/tools.js: TAKELOOP_PORT, then "port" in <data>/config.json, then 7810
+// (the upstream project's port and data variables are ignored on purpose: they name its hub, see server/compat.js)
 export function dataDir(hubDir, env = process.env) {
-  return env.VIDEOHUB_DATA_DIR ? path.resolve(env.VIDEOHUB_DATA_DIR) : path.join(hubDir, 'data');
+  return env.TAKELOOP_DATA_DIR ? path.resolve(env.TAKELOOP_DATA_DIR) : path.join(hubDir, 'data');
 }
 export function hubPort({ hubDir, env = process.env, readFile = f => fs.readFileSync(f, 'utf8') }) {
   let cfg = {};
   try { cfg = JSON.parse(readFile(path.join(dataDir(hubDir, env), 'config.json'))) || {}; } catch { }
-  const n = +env.VIDEOHUB_PORT || +cfg.port || 7788;
-  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Invalid VideoHub port: ' + (env.VIDEOHUB_PORT || cfg.port));
+  const n = +env.TAKELOOP_PORT || +cfg.port || BRAND.port;
+  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Invalid TakeLoop port: ' + (env.TAKELOOP_PORT || cfg.port));
   return n;
 }
 export const hubOrigin = port => `http://127.0.0.1:${port}`;
@@ -44,13 +46,13 @@ export function hubLaunch({ hubDir, node, env = process.env }) {
   return { file: node, args: [path.join(hubDir, 'server', 'hub.js')], options: { cwd: hubDir, detached: true, stdio: 'ignore', windowsHide: true, env: clean } };
 }
 
-// /api/ping answers { ok, app: 'videohub', pid }; anything else on the port is another program
+// /api/ping answers { ok, app: 'takeloop', pid }; anything else on the port is another program
 export async function ping(origin, fetchFn = fetch) {
   try {
     const r = await fetchFn(origin + '/api/ping', { signal: AbortSignal.timeout(1500) });
     if (!r.ok) return { other: true };
     const j = await r.json().catch(() => null);
-    return j?.app === 'videohub' ? j : { other: true };
+    return j?.app === BRAND.slug ? j : { other: true };
   } catch { return null; }
 }
 

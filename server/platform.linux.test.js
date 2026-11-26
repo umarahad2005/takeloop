@@ -8,7 +8,7 @@ import { createPlatform } from './platform.js';
 function harness({ tools = [], files: initial = {}, proc = null, run: answer, env = {}, uid = 1000, sync = () => '', onDelay } = {}) {
   const files = new Map(Object.entries(initial)), calls = [], spawned = [], priorities = [], signals = [], delays = [], renames = [];
   const error = code => Object.assign(new Error(code), { code });
-  for (const f of ['/home/me', '/home/me/films', '/tmp', '/opt/videohub']) if (!files.has(f)) files.set(f, { dir: true, dev: 1 });
+  for (const f of ['/home/me', '/home/me/films', '/tmp', '/opt/takeloop']) if (!files.has(f)) files.set(f, { dir: true, dev: 1 });
   for (const tool of tools) if (!files.has('/usr/bin/' + tool)) files.set('/usr/bin/' + tool, { text: 'native tool', dev: 1 });
   const meta = f => { if (!files.has(f)) throw error('ENOENT'); const m = files.get(f); return typeof m === 'string' ? { text: m } : m; };
   const stat = f => { const m = meta(f); return { dev: m.dev ?? 1, uid: m.uid ?? 1000, mode: m.mode ?? (m.dir ? 0o40700 : 0o100600), size: m.text?.length || 0, isDirectory: () => !!m.dir, isFile: () => !m.dir, isSymbolicLink: () => !!m.link }; };
@@ -21,7 +21,7 @@ function harness({ tools = [], files: initial = {}, proc = null, run: answer, en
     unlinkSync: f => { if (!files.delete(f)) throw error('ENOENT'); },
     renameSync: (source, dest) => { const m = meta(source); files.delete(source); files.set(dest, m); renames.push([source, dest]); },
   };
-  const platform = createPlatform({ osName: 'linux', home: '/home/me', temp: '/tmp', hubDir: '/opt/videohub', path: path.posix, env: { PATH: '/usr/bin', ...env }, fs,
+  const platform = createPlatform({ osName: 'linux', home: '/home/me', temp: '/tmp', hubDir: '/opt/takeloop', path: path.posix, env: { PATH: '/usr/bin', ...env }, fs,
     os: { cpus: () => Array(8), freemem: () => 4096, setPriority: (...args) => priorities.push(args) },
     run: async (file, args, opts) => { calls.push({ file, args, opts }); return answer ? answer(file, args, opts) : { code: 0, stdout: '', stderr: '' }; },
     runSync: (file, args, opts) => sync(file, args, opts), uid: () => uid,
@@ -40,7 +40,7 @@ test('Linux discovers XDG folders and native browser paths without Snap or Flatp
     files: { '/usr/bin/google-chrome': { link: '/snap/chrome/current/chrome' }, '/snap/chrome/current/chrome': { text: '' } },
     sync: (_file, args) => args[0] === 'DESKTOP' ? '/home/me/Work desk\n' : '/home/me/Papers\n' });
   assert.equal(h.dirs.desktop, '/home/me/Work desk'); assert.equal(h.dirs.documents, '/home/me/Papers');
-  assert.equal(h.dirs.config, '/home/me/settings/videohub'); assert.equal(h.dirs.guard, h.dirs.config);
+  assert.equal(h.dirs.config, '/home/me/settings/takeloop'); assert.equal(h.dirs.guard, h.dirs.config);
   assert.equal(h.findBrowser().chrome, null); assert.equal(h.findBrowser().path, '/usr/bin/chromium');
   assert.equal(h.TOOLS.chrome, null); assert.equal(h.TOOLS.chromium, '/usr/bin/chromium');
   assert.equal(h.findTool('ffmpeg'), '/usr/bin/ffmpeg'); assert.equal(h.pathKey('/Films/A'), '/Films/A');
@@ -69,10 +69,10 @@ test('Linux falls back to aggregate ps tables with process identity when proc is
 
 test('Linux explicit browser override validates native executables and rejects Snap, Flatpak and directories', () => {
   for (const [file, meta] of [['/snap/bin/chromium', 'native-looking'], ['/custom/flatpak-browser', 'exec flatpak run org.chromium.Chromium'], ['/custom/snap-browser', 'exec snap run chromium'], ['/custom/directory', { dir: true }]]) {
-    const h = harness({ tools: ['chromium'], files: { [file]: meta }, env: { VIDEOHUB_BROWSER: file } });
+    const h = harness({ tools: ['chromium'], files: { [file]: meta }, env: { TAKELOOP_BROWSER: file } });
     assert.equal(h.findBrowser().path, '/usr/bin/chromium', file);
   }
-  const h = harness({ tools: ['chromium'], files: { '/custom/browser': 'native' }, env: { VIDEOHUB_BROWSER: '/custom/browser' } }); assert.equal(h.findBrowser().path, '/custom/browser');
+  const h = harness({ tools: ['chromium'], files: { '/custom/browser': 'native' }, env: { TAKELOOP_BROWSER: '/custom/browser' } }); assert.equal(h.findBrowser().path, '/custom/browser');
 });
 
 test('Linux tree protection respects a sparse allowed CPU mask and restores its original mask', async () => {
@@ -185,7 +185,7 @@ test('Linux launcher, shell and autostart entries keep arguments separate and id
   assert.equal(h.renderSpawnOptions.detached, true);
   await h.openUrlWindow('http://127.0.0.1:7799'); assert.deepEqual(h.spawned[0].args, ['--app=http://127.0.0.1:7799']);
   await h.setAutostart(true); assert.equal(await h.getAutostart(), true);
-  const entry = h.files.get('/home/me/.config/autostart/videohub.desktop').text;
+  const entry = h.files.get('/home/me/.config/autostart/takeloop.desktop').text;
   const node = '"' + process.execPath.replace(/[%]/g, '%%').replace(/[\\"$`]/g, '\\$&') + '"';
-  assert.ok(entry.includes('Exec=' + node + ' "/opt/videohub/scripts/install.mjs" open --server\n')); assert.match(entry, /X-VideoHub-Install=\/opt\/videohub\n/);
+  assert.ok(entry.includes('Exec=' + node + ' "/opt/takeloop/scripts/install.mjs" open --server\n')); assert.match(entry, /X-TakeLoop-Install=\/opt\/takeloop\n/);
 });

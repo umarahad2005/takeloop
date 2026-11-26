@@ -1,6 +1,6 @@
 // The agent drawer: opens from the film's agent pill (top bar) over any film page. What the agent is doing (read from
-// its own session files, server/activity.js), its open questions as cards answered by click (hub_ask), the plan's
-// state with a way to the Plan tab, and "waiting for you" while hub_wait is open (server/channel.js).
+// its own session files, server/activity.js), its open questions as cards answered by click (tl_ask), the plan's
+// state with a way to the Plan tab, and "waiting for you" while tl_wait is open (server/channel.js).
 // No imports from app.js: the shell builds this while app.js is still loading.
 import { icon, agentIcon } from './icons.js';
 import { agentName } from './agent.js';
@@ -81,7 +81,7 @@ export function createDrawer({ onClose = () => { } } = {}) {
     const waiting = chan?.waiting, st = waiting ? 'waiting' : s?.state || 'idle', meta = STATE[st] || STATE.idle;
     const name = s?.agentName || waiting?.agent || agentName();
     sub.textContent = s?.title ? s.title : film?.title || '';
-    const stateText = waiting ? 'Waiting for you in VideoHub' : s ? (st === 'idle' ? 'Finished' : meta.label) : 'Not seen in the last hours';
+    const stateText = waiting ? 'Waiting for you in TakeLoop' : s ? (st === 'idle' ? 'Finished' : meta.label) : 'Not seen in the last hours';
     const since = waiting ? waiting.since : s?.lastActivityAt;
     const kids = [];
     kids.push(el('div', 'ag-top', {}, el('div', 'ag-who', {},
@@ -94,8 +94,8 @@ export function createDrawer({ onClose = () => { } } = {}) {
     const qs = openQuestions(chan);
     const doing = waiting
       ? (qs.length ? `${name} is waiting for your answer${qs.length > 1 ? 's' : ''} below.` : planWaiting(chan) ? `${name} is waiting for your OK on the plan, or for your notes.` : `${name} is waiting for your notes: leave them on the frames and press “Send to ${agentName()}”.`)
-      : s ? (s.hubWait ? 'Waiting for you in VideoHub' : doingText(s))
-      : qs.length || planWaiting(chan) ? `${name} left ${[qs.length ? (qs.length === 1 ? 'a question' : qs.length + ' questions') : '', planWaiting(chan) ? 'a plan to approve' : ''].filter(Boolean).join(' and ')} for you. It reads your answers the next time it checks VideoHub.`
+      : s ? (s.hubWait ? 'Waiting for you in TakeLoop' : doingText(s))
+      : qs.length || planWaiting(chan) ? `${name} left ${[qs.length ? (qs.length === 1 ? 'a question' : qs.length + ' questions') : '', planWaiting(chan) ? 'a plan to approve' : ''].filter(Boolean).join(' and ')} for you. It reads your answers the next time it checks TakeLoop.`
       : `No session of ${name} touched this film in the last hours.`;
     const elapsed = s ? elapsedOf(s, now) : null;
     kids.push(el('div', 'ag-now ' + st, {},

@@ -1,9 +1,9 @@
 import { norm } from './util.js';
 // Sound editing from the review timeline (ui/review/soundedit.js): clips the user adds to a film (sound effects,
-// another music bed), kept in tweaks.json "audio" { clips: [...] } and mixed by server/sound.js (VideoHub-built
+// another music bed), kept in tweaks.json "audio" { clips: [...] } and mixed by server/sound.js (TakeLoop-built
 // mixes) or by the 3D studio's make.mjs (its own mixdown). Every clip's file is copied into the film's vhaudio/
 // folder first, so previews, renders and other PCs find it next to the film.
-// Library: the user's sound folder (config.soundLibDir, default Documents\VideoHub\sounds) + ready-made effects built
+// Library: the user's sound folder (config.soundLibDir, default Documents\TakeLoop\sounds) + ready-made effects built
 // with an optional 3D studio engine's synth (config.studioDir; data/sfx-lib, server/sfxlib.mjs). Without that engine the
 // library just has no ready-made effects (library().sfxAvailable = false; the UI hides the button).
 import fs from 'node:fs';

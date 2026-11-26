@@ -23,15 +23,15 @@ export async function nowPage(page, filmId = null) {
     if (filter) filter.replaceChildren(icon('films'), h('span', {}, 'Showing ', h('b', {}, filmTitle())), h('a', { href: '#/now', class: 'btn ghost sm' }, icon('x'), 'Show all'));
     body.replaceChildren();
     if (data && data.enabled === false) {
-      body.append(h('div', { class: 'panel now-off' }, icon('eyeoff'), h('div', {}, h('b', {}, 'Agent activity is off.'), ' VideoHub does not read the agents’ session files. ', h('a', { href: '#/settings' }, 'Turn it on in Settings'), '.')));
+      body.append(h('div', { class: 'panel now-off' }, icon('eyeoff'), h('div', {}, h('b', {}, 'Agent activity is off.'), ' TakeLoop does not read the agents’ session files. ', h('a', { href: '#/settings' }, 'Turn it on in Settings'), '.')));
     } else if (!data) {
       body.append(h('div', { class: 'empty' }, 'Could not read agent activity.'));
     } else {
       const g = groupSessions(data, filmId), hours = data.windowHours || 3;
       const any = g.working.length + g.waiting.length + g.finished.length;
-      if (!any) body.append(data.ready === false ? h('div', { class: 'panel now-empty' }, h('div', { class: 'ne-icon' }, icon('spin', { cls: 'spin' })), h('div', {}, h('b', {}, 'Reading the agents’ session files…'), h('p', {}, 'The first look after VideoHub starts can take a few seconds.'))) : emptyState(filmId, hours));
+      if (!any) body.append(data.ready === false ? h('div', { class: 'panel now-empty' }, h('div', { class: 'ne-icon' }, icon('spin', { cls: 'spin' })), h('div', {}, h('b', {}, 'Reading the agents’ session files…'), h('p', {}, 'The first look after TakeLoop starts can take a few seconds.'))) : emptyState(filmId, hours));
       const section = (title, list, hint) => list.length ? [h('h2', {}, title, h('span', { class: 'count' }, String(list.length)), hint ? h('span', { class: 'h2-hint' }, hint) : null), h('div', { class: 'now-grid' }, list.map(s => card(s, now)))] : [];
-      body.append(...section('Working', g.working), ...section('Waiting for you', g.waiting, 'Answer in VideoHub or in the agent’s own window'), ...section('Finished recently', g.finished, `last ${hours} h`));
+      body.append(...section('Working', g.working), ...section('Waiting for you', g.waiting, 'Answer in TakeLoop or in the agent’s own window'), ...section('Finished recently', g.finished, `last ${hours} h`));
       const off = (data.unsupported || []).filter(u => !u.supported).map(u => u.agent === 'opencode' ? 'OpenCode' : u.agent);
       if (off.length) body.append(h('p', { class: 'dim now-foot' }, `${off.join(', ')} sessions are not shown yet.`));
     }
@@ -55,7 +55,7 @@ function emptyState(filmId, hours) {
   return h('div', { class: 'panel now-empty' }, h('div', { class: 'ne-icon' }, icon('pulse')),
     h('div', {}, h('b', {}, filmId ? `No agent session worked on this film in the last ${hours} hours.` : 'Nothing is running right now.'),
       h('p', {}, 'When Claude Code or Codex works on a film, it appears here: what it is doing, its steps (“4 of 7”), how long it has been working, its last action and the skills it loaded. Renders show their progress and time left.'),
-      h('p', { class: 'dim' }, 'VideoHub only reads the session files the agents already write on this computer. It never asks an agent anything, so it costs no tokens, and nothing leaves this PC.')));
+      h('p', { class: 'dim' }, 'TakeLoop only reads the session files the agents already write on this computer. It never asks an agent anything, so it costs no tokens, and nothing leaves this PC.')));
 }
 
 function card(s, now) {

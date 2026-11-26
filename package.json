@@ -1,8 +1,8 @@
 {
-  "name": "videohub",
+  "name": "takeloop",
   "version": "0.1.0",
   "private": true,
-  "description": "Local cross-platform review studio and protected render queue for videos written as code by Claude Code or OpenCode.",
+  "description": "TakeLoop: a local review studio and protected render queue for videos your coding agent (Claude Code, Codex, OpenCode) writes as code. Watch, note on the frame, the agent fixes, next take.",
   "license": "MIT",
   "keywords": [
     "claude",

@@ -6,9 +6,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-rem VideoHub uninstall: uses the installed Node.js runtime directly.
+rem TakeLoop uninstall: uses the installed Node.js runtime directly.
 node "%~dp0scripts\install.mjs" uninstall %*
-set "VIDEOHUB_EXIT=%ERRORLEVEL%"
+set "TAKELOOP_EXIT=%ERRORLEVEL%"
 echo.
 pause
-exit /b %VIDEOHUB_EXIT%
+exit /b %TAKELOOP_EXIT%

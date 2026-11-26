@@ -3,7 +3,7 @@ import { h, api, toast, AGO, DUR, GB, onHubEvent } from './app.js';
 import { icon, ic } from './icons.js';
 
 const MODE = { full: 'Full film', partial: 'Partial render', preview: 'Preview', final: 'Final', web: 'Web copy', manual: 'Saved manually', command: 'Custom render' };
-const SRC = { kuyruk: 'VideoHub queue', sohbet: 'Saved by chat', tarama: 'Found in folder', RenderGuard: 'Outside VideoHub' };
+const SRC = { kuyruk: 'TakeLoop queue', sohbet: 'Saved by chat', tarama: 'Found in folder', guard: 'Outside TakeLoop' };
 const filename = file => String(file || '').split(/[\\/]/).pop();
 const dateText = value => {
   const d = new Date(value);
@@ -31,7 +31,7 @@ export function outputActions(it, { compact = false, seen = async it => {
       await seen(it);
     }, 'primary');
     button(ic('reveal', 'Show in folder'), () => api('/api/open', { method: 'POST', body: { path: it.file, how: 'folder' } }));
-    if (!compact && it.projectId && it.rel) button('Review in VideoHub', () => {
+    if (!compact && it.projectId && it.rel) button('Review in TakeLoop', () => {
       location.hash = '#/review/' + it.projectId + '/' + encodeURIComponent(it.rel);
     }, 'ghost');
   }

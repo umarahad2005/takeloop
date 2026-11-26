@@ -1,5 +1,5 @@
 // Sound library at the top of the Sounds tab (P4): ready-made effects (made on this PC with the 3D studio's synth)
-// and the user's sound folder (config.soundLibDir, default Documents\VideoHub\sounds). Search, ▶ listen (one at a time), "+" adds at the playhead,
+// and the user's sound folder (config.soundLibDir, default Documents\TakeLoop\sounds). Search, ▶ listen (one at a time), "+" adds at the playhead,
 // and every row can be dragged onto the timeline (application/x-vh-sound; timeline.js decides time, row and lane).
 import { h, api, toast } from '../app.js';
 import { icon, ic } from '../icons.js';

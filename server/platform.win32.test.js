@@ -4,7 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createPlatform } from './platform.js';
 
-function harness({ existing = [], directories = [], result = { code: 0, stdout: '', stderr: '' }, cores = 8, env = {}, spawnThrows = false, temp = 'C:\\test-temp', hubDir = 'C:\\VideoHub', home = 'C:\\Users\\me', desktopDir = null, realpath } = {}) {
+function harness({ existing = [], directories = [], result = { code: 0, stdout: '', stderr: '' }, cores = 8, env = {}, spawnThrows = false, temp = 'C:\\test-temp', hubDir = 'C:\\TakeLoop', home = 'C:\\Users\\me', desktopDir = null, realpath } = {}) {
   const calls = [], priorities = [], files = new Map(), children = [], requests=[];
   const spawn = (file, args, opts) => {
     calls.push({ file, args, opts }); if (spawnThrows) throw new Error('Spawn failed'); const child = new EventEmitter();
@@ -23,7 +23,7 @@ test('Windows platform retains OneDrive-aware folders, tools and browser order',
   const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
   const h = harness({ existing: ['C:\\Users\\me\\OneDrive\\Desktop', 'C:\\Users\\me\\OneDrive\\Documents', 'C:\\ffmpeg\\bin\\ffmpeg.exe', edge] });
   assert.equal(h.dirs.desktop, 'C:\\Users\\me\\OneDrive\\Desktop'); assert.equal(h.dirs.documents, 'C:\\Users\\me\\OneDrive\\Documents');
-  assert.equal(h.dirs.guard, 'C:\\Users\\me\\AppData\\Roaming\\RenderGuard');
+  assert.equal(h.dirs.guard, 'C:\\Users\\me\\AppData\\Roaming\\TakeLoop');
   assert.equal(h.findTool('ffmpeg'), 'C:\\ffmpeg\\bin\\ffmpeg.exe'); assert.equal(h.findBrowser().path, edge);
   h.openUrlWindow('http://127.0.0.1:7799'); assert.equal(h.calls[0].file, edge); assert.deepEqual(h.calls[0].args, ['--app=http://127.0.0.1:7799']);
 });
@@ -40,30 +40,30 @@ test('Windows shell and file actions preserve verbatim quoting', () => {
 
 test('Windows explicit native browser override takes precedence and rejects directories or missing paths', () => {
   const edge = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', custom = 'C:\\Browsers\\custom.exe';
-  const h = harness({ existing: [edge, custom], env: { VIDEOHUB_BROWSER: custom } }); assert.equal(h.findBrowser().path, custom);
-  assert.equal(harness({ existing: [edge, custom], directories: [custom], env: { VIDEOHUB_BROWSER: custom } }).findBrowser().path, edge);
-  assert.equal(harness({ existing: [edge], env: { VIDEOHUB_BROWSER: custom } }).findBrowser().path, edge);
+  const h = harness({ existing: [edge, custom], env: { TAKELOOP_BROWSER: custom } }); assert.equal(h.findBrowser().path, custom);
+  assert.equal(harness({ existing: [edge, custom], directories: [custom], env: { TAKELOOP_BROWSER: custom } }).findBrowser().path, edge);
+  assert.equal(harness({ existing: [edge], env: { TAKELOOP_BROWSER: custom } }).findBrowser().path, edge);
 });
 
 test('Windows autostart migrates an owned legacy launcher to Node and removes only its legacy guard value', async () => {
-  const h = harness({ result: (_file, args) => ({ code: 0, stdout: JSON.stringify(args.at(-1).includes('$request.expected')?{saved:true}:{exists:true,command:args.at(-1).includes("GetValue('RenderGuard'") ? '"C:\\VideoHub\\guard\\VideoHubAgent.exe"' : 'C:\\VideoHub\\open.vbs --server'}), stderr: '' }) });
+  const h = harness({ result: (_file, args) => ({ code: 0, stdout: JSON.stringify(args.at(-1).includes('$request.expected')?{saved:true}:{exists:true,command:args.at(-1).includes("GetValue('RenderGuard'") ? '"C:\\TakeLoop\\guard\\VideoHubAgent.exe"' : 'C:\\TakeLoop\\open.vbs --server'}), stderr: '' }) });
   assert.equal(await h.getAutostart(), true); await h.setAutostart(true); await h.setAutostart(false); await h.cleanupLegacyAutostart();
   assert.equal(h.calls[0].file, 'powershell.exe'); assert.match(h.calls[0].args.at(-1), /Microsoft\.Win32\.Registry/);
-  assert.equal(h.requests[0].command,'"' + process.execPath + '" "C:\\VideoHub\\scripts\\install.mjs" open --server');
-  assert.deepEqual(h.requests.slice(1).map(r=>[r.name,r.command]),[['VideoHub',null],['RenderGuard',null]]);
+  assert.equal(h.requests[0].command,'"' + process.execPath + '" "C:\\TakeLoop\\scripts\\install.mjs" open --server');
+  assert.deepEqual(h.requests.slice(1).map(r=>[r.name,r.command]),[['TakeLoop',null],['RenderGuard',null]]);
   assert.ok(h.calls.some(c=>c.args.at(-1).includes('$key.SetValue'))); assert.equal(h.calls.every(c=>c.file==='powershell.exe'),true);
 });
 
 test('Windows startup recognizes owned Node wrappers and direct server entries for migration', async () => {
-  for (const command of ['"C:\\Node\\node.exe" "C:\\VideoHub\\server\\hub.js"', '"C:\\Node\\node.exe" "C:\\VideoHub\\scripts\\install.mjs" open --server']) {
+  for (const command of ['"C:\\Node\\node.exe" "C:\\TakeLoop\\server\\hub.js"', '"C:\\Node\\node.exe" "C:\\TakeLoop\\scripts\\install.mjs" open --server']) {
     const h = harness({ result: (_file,args)=>({ code: 0, stdout: JSON.stringify(args.at(-1).includes('$request.expected')?{saved:true}:{exists:true,command}), stderr: '' }) });
     assert.equal(await h.getAutostart(), true); await h.setAutostart(true);
-    assert.equal(h.requests[0].command,'"' + process.execPath + '" "C:\\VideoHub\\scripts\\install.mjs" open --server');
+    assert.equal(h.requests[0].command,'"' + process.execPath + '" "C:\\TakeLoop\\scripts\\install.mjs" open --server');
   }
 });
 
 test('Windows login startup leaves another install and its legacy helper unchanged', async () => {
-  const h = harness({ result: (_file, args) => ({ code: 0, stdout: JSON.stringify({exists:true,command:args.at(-1).includes("GetValue('RenderGuard'") ? '"C:\\Other VideoHub\\guard\\VideoHubAgent.exe"' : '"C:\\VideoHub-backup\\open.vbs" --server'}), stderr: '' }) });
+  const h = harness({ result: (_file, args) => ({ code: 0, stdout: JSON.stringify({exists:true,command:args.at(-1).includes("GetValue('RenderGuard'") ? '"C:\\Other TakeLoop\\guard\\VideoHubAgent.exe"' : '"C:\\TakeLoop-backup\\open.vbs" --server'}), stderr: '' }) });
   assert.equal(await h.getAutostart(), false); await assert.rejects(h.setAutostart(true), /another install/); await assert.rejects(h.setAutostart(false), /another install/);
   await h.cleanupLegacyAutostart(); assert.equal(h.calls.every(c => c.file === 'powershell.exe'), true);
   const missing = harness({ result: { code: 0, stdout: JSON.stringify({exists:false,command:null}), stderr: '' } }); await missing.setAutostart(false); assert.equal(missing.calls.length, 1);
@@ -74,7 +74,7 @@ test('Windows startup refuses unreadable registry values and reports failed owne
   assert.equal((await denied.getAutostartState()).exists,null);
   await assert.rejects(denied.getAutostart(),/Access denied/); await assert.rejects(denied.setAutostart(false),/Access denied/);
   await assert.rejects(denied.cleanupLegacyAutostart(),/Access denied/); assert.equal(denied.calls.every(c=>c.file==='powershell.exe'),true);
-  const failure = harness({result:(_file,args)=>args.at(-1).includes('$request.expected')?{code:1,stdout:'',stderr:'Access denied'}:{code:0,stdout:JSON.stringify({exists:true,command:'"C:\\VideoHub\\guard\\VideoHubAgent.exe"'}),stderr:''}});
+  const failure = harness({result:(_file,args)=>args.at(-1).includes('$request.expected')?{code:1,stdout:'',stderr:'Access denied'}:{code:0,stdout:JSON.stringify({exists:true,command:'"C:\\TakeLoop\\guard\\VideoHubAgent.exe"'}),stderr:''}});
   await assert.rejects(failure.cleanupLegacyAutostart(),/Could not change login startup/);
 });
 
@@ -113,7 +113,7 @@ test('Windows folder picker loads the installed WinForms dialog with JSON data a
 });
 
 test('Windows notifications do not change execution policy', () => {
-  const h = harness(); h.notify('VideoHub', 'Render complete');
+  const h = harness(); h.notify('TakeLoop', 'Render complete');
   assert.equal(h.calls[0].args.some(a => /ExecutionPolicy|Bypass|EncodedCommand/.test(a)), false);
 });
 
@@ -137,7 +137,7 @@ test('Windows process parser preserves private RAM and handles a single process'
 
 const flush = async () => { for(let i=0;i<20;i++)await Promise.resolve(); };
 function shortcutFixture({target,arguments:args,hubDir="C:\\test-home\\Hub's & ! % é",readError=false,saveError=false,realpath=value=>value}={}) {
-  const desktop='D:\\test-home\\Redirected Desktop & ! % é', linkPath=path.win32.join(desktop,'VideoHub.lnk');
+  const desktop='D:\\test-home\\Redirected Desktop & ! % é', linkPath=path.win32.join(desktop,'TakeLoop.lnk');
   let link=target?{path:linkPath,exists:true,target,arguments:args||'',workingDirectory:hubDir,stamp:'638999999999999999',size:128}:{path:linkPath,exists:false,target:'',arguments:'',workingDirectory:'',stamp:null,size:0},h;
   h=harness({hubDir,home:'C:\\test-home',temp:'C:\\test-home\\temp',realpath,result:(_file,commands)=>{
     const request=[...h.files.values()].map(JSON.parse).find(r=>r.action);
@@ -203,7 +203,7 @@ test('Windows shortcut removal uses checked restorable recycling and reports ref
 });
 
 test('Windows startup mutation carries a snapshot and refuses changes detected inside the signed registry command', async () => {
-  const old='"C:\\Windows\\System32\\wscript.exe" "C:\\VideoHub\\open.vbs" --server';
+  const old='"C:\\Windows\\System32\\wscript.exe" "C:\\TakeLoop\\open.vbs" --server';
   const h=harness({result:(_file,args)=>({code:args.at(-1).includes('$request.expected')?1:0,stdout:JSON.stringify({exists:true,command:old}),stderr:'Login startup changed; left unchanged.'})});
   await assert.rejects(h.setAutostart(true),/startup changed/);
   assert.equal(h.requests[0].expected.command,old); assert.equal(h.requests[0].expected.exists,true);

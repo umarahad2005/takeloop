@@ -29,14 +29,14 @@ const NAV = [
 const PAGE_TITLE = { projects: 'Films', now: 'Now', skills: 'Skills', renders: 'Renders', outputs: 'Recent renders', disk: 'Cleanup', settings: 'Settings' };
 
 let banner = null, railFilm = null, railSep = null, tbLeft = null, tbTabs = null, tbFilmLinks = null, tbActions = null, film = null, agentPill = null, activity = null;
-// the open film's agent channel (GET /api/project/:id/channel: plan, questions, hub_wait) and who listens to it
+// the open film's agent channel (GET /api/project/:id/channel: plan, questions, tl_wait) and who listens to it
 let chan = null, chanFor = null, chanTimer = 0, filmTab = 'review', filmReview = null, drawer = null;
 const chanSubs = new Set();
 
 export function initShell() {
   const rail = document.querySelector('#rail'), top = document.querySelector('#topbar');
   rail.replaceChildren(
-    el('a', 'rail-logo', { href: '#/', title: 'VideoHub' }, logo(34)),
+    el('a', 'rail-logo', { href: '#/', title: 'TakeLoop' }, logo(34)),
     ...NAV.map(([key, href, ic0, label, tip]) => {
       const a = el('a', 'rail-btn', { href, 'data-nav': key, title: tip }, icon(ic0), el('span', '', {}, label));
       if (key === 'projects') a.append(el('b', 'rail-badge new', { id: 'newOutP', hidden: true }));
@@ -160,7 +160,7 @@ function drawPill() {
   const name = s?.agentName || chan?.waiting?.agent || agentName();
   const label = waiting ? 'Waiting for you' : need && (!info || info.cls !== 'working') ? 'Needs you' : info ? info.label : 'Agent';
   agentPill.className = 'agent-pill ' + st + (drawer?.isOpen() ? ' open' : '');
-  agentPill.title = (info ? info.title.replace(/ · open Now$/, '') : name) + (waiting ? ' · waiting for you in VideoHub' : '') + (need ? ` · ${need} thing${need === 1 ? '' : 's'} for you` : '') + ' · open the agent drawer';
+  agentPill.title = (info ? info.title.replace(/ · open Now$/, '') : name) + (waiting ? ' · waiting for you in TakeLoop' : '') + (need ? ` · ${need} thing${need === 1 ? '' : 's'} for you` : '') + ' · open the agent drawer';
   agentPill.setAttribute('aria-label', `${name}: ${label}${need ? `, ${need} waiting for you` : ''}. Open the agent drawer.`);
   agentPill.replaceChildren(...[el('span', 'ap-icon', {}, icon(waiting ? 'hand' : info ? info.icon : STATE.idle.icon)), el('span', 'ap-text', {}, el('b', '', {}, agentIcon(s?.agent || 'claude', 11), name), el('span', '', {}, label)),
     need ? el('b', 'ap-count', { title: `${need} thing${need === 1 ? '' : 's'} waiting for you` }, String(need)) : null].filter(Boolean));

@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { filmMetaDir, FILM_DIR_RE } from './compat.js';
 const cache = new Map(), gens = new Map(), watched = new Set();
-const skip = /^(node_modules|\.git|\.videohub|render|out|chunks.*|snaps|qa|profiles?|tmp|audio|fonts|vh2d|vhaudio)$/i;
+const skip = new RegExp(String.raw`^(node_modules|\.git|${FILM_DIR_RE}|render|out|chunks.*|snaps|qa|profiles?|tmp|audio|fonts|vh2d|vhaudio)$`, 'i');
 const code = /\.(?:m?js|html|css|json|glsl|frag|vert)$/i;
 // tweaks.json is edited live by the review page without a reload (live.watch ignores it too); counting it made
 // the open page's revision stale after every edit, so its cover save got a 409.
@@ -36,7 +37,7 @@ function* collect(p) {
       }
     }
   }
-  add(path.join(p.path, '.videohub', 'project.json'));
+  add(path.join(filmMetaDir(p.path), 'project.json'));
   return { at: Date.now(), stamp: Math.round(stamp), revision: crypto.createHash('sha1').update(parts.sort().join('\n')).digest('hex').slice(0, 16) };
 }
 function computeSync(p) { const it = collect(p); let r; do r = it.next(); while (!r.done); cache.set(keyOf(p), r.value); return r.value; }

@@ -1,5 +1,5 @@
 // Agent activity for the "Now" page: what Claude Code and Codex sessions are doing, read passively from the session
-// files those agents already write. VideoHub never talks to an agent here and spends no tokens.
+// files those agents already write. TakeLoop never talks to an agent here and spends no tokens.
 //
 // Privacy: only derived facts leave this module (agent, session id, title, folder, film, state, plan step, times, a
 // plain-English last action, skill names, a count of changed files). Prompt text, answers, command output and file
@@ -14,6 +14,9 @@ import fsDefault from 'node:fs/promises';
 import pathDefault from 'node:path';
 import osDefault from 'node:os';
 import { pathKey as pathKeyDefault } from './platform.js';
+import { BRAND } from './brand.js';
+// a TakeLoop tool call: tl_live, or mcp__takeloop__tl_live (Claude Code's MCP names)
+const TOOL_CALL = new RegExp(`(?:^|__)(${BRAND.toolPrefix}\\w+)$`);
 
 export const WINDOW_MS = 3 * 3600e3;
 const FIRST_READ = 512 * 1024;          // first sight of a file: its tail only
@@ -50,7 +53,7 @@ export function newState(agent, id) {
     pending: new Map(),                   // open tool calls: id → { name, at }
     plan: null, planStartedAt: null, doneLog: [],   // doneLog: [{ at, n }] steps completed, and when
     action: null,                         // { verb, file } or { text }, plus at
-    skills: new Set(), files: new Set(), hints: [],   // hints: [{ path, at }] film candidates (edited files, hub_* projects)
+    skills: new Set(), files: new Set(), hints: [],   // hints: [{ path, at }] film candidates (edited files, tl_* projects)
   };
 }
 const ts = r => { const t = Date.parse(r?.timestamp || ''); return Number.isFinite(t) ? t : null; };
@@ -92,7 +95,7 @@ export function applyPlanUpdate(st, input, at) {
 }
 
 // ---------- what a tool call was, in plain English (never its arguments' content, only a path / a description)
-const HUB = { hub_live: 'Opened the live preview', hub_render: 'Queued a render', hub_notes: 'Read the review notes', hub_note_update: 'Answered a review note', hub_project: 'Looked at the film in VideoHub', hub_job: 'Checked a render', hub_register_version: 'Saved a new version', hub_workspace: 'Looked up the workspace', hub_cleanup: 'Cleaned up render leftovers', hub_finish: 'Looked at what finishing the film would tidy', hub_finish: 'Looked at what finishing the film would tidy', hub_plan: 'Wrote the plan in VideoHub', hub_ask: 'Asked you a question in VideoHub', hub_wait: 'Waited for you in VideoHub' };
+const HUB = { tl_live: 'Opened the live preview', tl_render: 'Queued a render', tl_notes: 'Read the review notes', tl_note_update: 'Answered a review note', tl_project: 'Looked at the film in TakeLoop', tl_job: 'Checked a render', tl_register_version: 'Saved a new version', tl_workspace: 'Looked up the workspace', tl_cleanup: 'Cleaned up render leftovers', tl_finish: 'Looked at what finishing the film would tidy', tl_finish: 'Looked at what finishing the film would tidy', tl_plan: 'Wrote the plan in TakeLoop', tl_ask: 'Asked you a question in TakeLoop', tl_wait: 'Waited for you in TakeLoop' };
 // (plan and end-of-turn tools are bookkeeping, not an action: the plan shows itself)
 const PLAIN = { Read: null, Grep: 'Searched the files', Glob: 'Looked for files', LS: 'Listed a folder', WebSearch: 'Searched the web', WebFetch: 'Read a web page', web_search: 'Searched the web', web__run: 'Searched the web', ToolSearch: 'Loaded tools', TodoWrite: null, update_plan: null, mcp__ccd_turn__update_plan: null, mcp__ccd_turn__wrap_up: null, Agent: 'Started a helper agent', Task: 'Started a helper agent', spawn_agent: 'Started a helper agent', wait_agent: 'Waited for a helper agent', AskUserQuestion: 'Asked you a question', request_user_input: 'Asked you a question', request_user_input_async: 'Asked you a question', ExitPlanMode: 'Asked you to approve a plan', view_image: 'Looked at an image', sleep: 'Waited', wait: 'Waited', BashOutput: 'Checked a running command', KillShell: 'Stopped a command', TaskStop: 'Stopped a background task', SendMessage: 'Messaged a helper agent', send_message: 'Messaged a helper agent', NotebookEdit: null };
 export const ASKS = new Set(['AskUserQuestion', 'ExitPlanMode', 'request_user_input', 'request_user_input_async']);
@@ -101,9 +104,9 @@ export const ASKS = new Set(['AskUserQuestion', 'ExitPlanMode', 'request_user_in
 export function describeTool(name, input, { cwd = '', path = pathDefault } = {}) {
   input = input && typeof input === 'object' ? input : {};
   const out = { action: null, files: [], skill: null, hint: null };
-  const hub = /(?:^|__)(hub_\w+)$/.exec(name);
+  const hub = TOOL_CALL.exec(name);
   if (hub) {
-    out.action = { text: HUB[hub[1]] || 'Used VideoHub' };
+    out.action = { text: HUB[hub[1]] || 'Used TakeLoop' };
     if (typeof input.project === 'string' && input.project) out.hint = { project: input.project };
     return out;
   }
@@ -158,7 +161,7 @@ function useTool(st, name, input, at, id) {
   for (const f of d.files) { st.files.add(f); addHint(st, f, at); }
   if (d.skill) st.skills.add(d.skill);
   if (d.hint) st.hints.push({ project: d.hint.project, at });
-  else if (/(?:^|__)hub_\w+$/.test(name)) addHint(st, st.cwd, at);   // hub_* without a project: the working folder
+  else if (TOOL_CALL.test(name)) addHint(st, st.cwd, at);   // tl_* without a project: the working folder
   if (d.action) setAction(st, d.action, at);
   if (name === 'TodoWrite' && Array.isArray(input?.todos)) setPlan(st, input.todos, at);
   if (name === 'mcp__ccd_turn__update_plan') applyPlanUpdate(st, input || {}, at);
@@ -282,7 +285,7 @@ export function stateOf(st, now) {
   if (!st.interrupted && (st.askFlag || st.lastQuestion)) return 'waiting';
   return 'idle';
 }
-// which film a path or a hub_* project argument belongs to (deepest film folder wins); also used by the skill usage index
+// which film a path or a tl_* project argument belongs to (deepest film folder wins); also used by the skill usage index
 export function filmMatcher(films, { path = pathDefault, key = pathKeyDefault } = {}) {
   const list = (films || []).map(f => ({ f, k: key(f.path) })).sort((a, b) => b.k.length - a.k.length);
   const inFilm = p => { if (!p || !list.length) return null; let k; try { k = key(p); } catch { return null; } return list.find(x => k === x.k || k.startsWith(x.k + path.sep) || k.startsWith(x.k + '/'))?.f || null; };
@@ -295,7 +298,7 @@ export function filmMatcher(films, { path = pathDefault, key = pathKeyDefault } 
   const ofHint = (h, cwd) => h.project ? byProject(h.project, cwd) : inFilm(h.path);
   return { inFilm, byProject, ofHint };
 }
-// film for a session: the most recent hint (edited file / hub_* project) inside a film, else the working folder
+// film for a session: the most recent hint (edited file / tl_* project) inside a film, else the working folder
 export function filmOf(st, films, { path = pathDefault, key = pathKeyDefault } = {}) {
   if (!films?.length) return null;
   const m = filmMatcher(films, { path, key });

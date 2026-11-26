@@ -10,6 +10,7 @@ import { readMeta } from './legacy.js';
 import { vhDir } from './notes.js';
 import { recipe } from './jobs.js';
 import { sourceRevision, invalidateSource, watchSource } from './source-revision.js';
+import { FILM_DIR_RE } from './compat.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -19,8 +20,9 @@ const MIME = {
   '.glsl': 'text/plain; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.wasm': 'application/wasm',
 };
 const AUDIO = /\.(wav|mp3|m4a|ogg|aac|flac)$/i;
-// at any depth: a studio scene keeps its notes in scenes\<name>\.videohub, and saving a note reloaded the live preview
-const SKIP = /(^|[\\/])(render|snaps|out|node_modules|\.videohub|chunks[^\\/]*|tmp|profiles?|\.git|vh2d|vhaudio)([\\/]|$)/i;   // vh2d/vhaudio: pictures and sounds added in VideoHub (the editors show them already)
+// at any depth: a studio scene keeps its notes in scenes\<name>\.takeloop, and saving a note reloaded the live preview
+// (the per-film folder under its current or legacy name: FILM_DIR_RE in compat.js)
+const SKIP = new RegExp(String.raw`(^|[\\/])(render|snaps|out|node_modules|${FILM_DIR_RE}|chunks[^\\/]*|tmp|profiles?|\.git|vh2d|vhaudio)([\\/]|$)`, 'i');   // vh2d/vhaudio: pictures and sounds added in TakeLoop (the editors show them already)
 
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 
@@ -152,7 +154,7 @@ export function serve(req, res, p, rel) {
 
 // code changes → open live players reload. One watcher per project, started when a player asks for the info.
 const watchers = new Map();
-// files VideoHub writes itself (the mix with the scene editor's sound levels): not a code change, for a few seconds
+// files TakeLoop writes itself (the mix with the scene editor's sound levels): not a code change, for a few seconds
 const quiet = new Map();
 export function quietFile(file, ms = 4000) { quiet.set(norm(file), Date.now() + ms); }
 export function watch(p, onChange) {

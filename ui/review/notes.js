@@ -48,7 +48,7 @@ export function createNotesPanel(ctx) {
   async function bulk(action) {
     const ids = oldIds.slice();
     const ok = await confirmBox(action === 'approve' ? `Approve ${ids.length} old notes?` : `Remove ${ids.length} old notes from the list?`,
-      h('p', {}, action === 'approve' ? 'All will be marked as "approved" and their frame images deleted; their text will still appear under the "All" filter.' : 'The notes will be removed from the list and their images deleted. Their text stays in the project\'s .videohub\\notes-archive.json file.'),
+      h('p', {}, action === 'approve' ? 'All will be marked as "approved" and their frame images deleted; their text will still appear under the "All" filter.' : 'The notes will be removed from the list and their images deleted. Their text stays in the project\'s .takeloop\\notes-archive.json file.'),
       action === 'approve' ? 'Approve' : 'Remove');
     if (!ok) return;
     const r = await api(`/api/project/${ctx.projectId}/notes/bulk`, { method: 'POST', body: { action, ids } });
@@ -212,8 +212,8 @@ export function createNotesPanel(ctx) {
     tourBtn.hidden = !fixed; tourBtn.replaceChildren(...ic('check', `Check fixes (${fixed})`));
     if (!oldAsked && notes.length) refreshOld(); else drawOld();
   }
-  // "Send to agent": the unsent open notes go to the film's inbox; an agent waiting in hub_wait gets them at once,
-  // otherwise its next hub_wait / hub_notes picks them up
+  // "Send to agent": the unsent open notes go to the film's inbox; an agent waiting in tl_wait gets them at once,
+  // otherwise its next tl_wait / tl_notes picks them up
   async function send() {
     if (sendBtn.disabled) return;
     sendBtn.disabled = true;
@@ -223,7 +223,7 @@ export function createNotesPanel(ctx) {
       const now = new Date().toISOString();
       for (const n of ctx.notes()) if (r.ids.includes(n.id) && !n.sentAt) n.sentAt = now;
       const who = r.waiting?.agent || agentName();
-      toast(r.waiting ? `Sent to ${who}: ${r.count} note${r.count === 1 ? '' : 's'}.` : `${r.count} note${r.count === 1 ? '' : 's'} sent. ${agentName()} gets ${r.count === 1 ? 'it' : 'them'} the next time it checks VideoHub.`);
+      toast(r.waiting ? `Sent to ${who}: ${r.count} note${r.count === 1 ? '' : 's'}.` : `${r.count} note${r.count === 1 ? '' : 's'} sent. ${agentName()} gets ${r.count === 1 ? 'it' : 'them'} the next time it checks TakeLoop.`);
       refreshChannel(); ctx.changed();
     } catch (e) { toast('Could not send: ' + e.message, true); render(); }
   }
@@ -240,7 +240,7 @@ export function createNotesPanel(ctx) {
     const who = chan?.waiting?.agent || agentName();
     const kids = waiting ? [h('span', { class: 'live' }, icon('dot'), `${who} is waiting: notes go straight to it.`)]
       : queued.length ? [h('span', {}, `${queued.length} sent, waiting for ${agentName()} to pick ${queued.length === 1 ? 'it' : 'them'} up · `), copy(queued.map(n => n.id))]
-      : unsent.length ? [h('span', {}, `${agentName()} gets them the next time it checks VideoHub · `), copy(unsent.map(n => n.id))]
+      : unsent.length ? [h('span', {}, `${agentName()} gets them the next time it checks TakeLoop · `), copy(unsent.map(n => n.id))]
       : [];
     sendHint.replaceChildren(...kids); sendHint.hidden = !kids.length;
   }

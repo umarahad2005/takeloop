@@ -9,8 +9,8 @@ import { spawn, execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 export const HUB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// VIDEOHUB_DATA_DIR: npm test keeps its config, caches and queue out of the install's own data folder
-export const DATA_DIR = process.env.VIDEOHUB_DATA_DIR ? path.resolve(process.env.VIDEOHUB_DATA_DIR) : path.join(HUB_DIR, 'data');
+// TAKELOOP_DATA_DIR: npm test keeps its config, caches and queue out of the install's own data folder
+export const DATA_DIR = process.env.TAKELOOP_DATA_DIR ? path.resolve(process.env.TAKELOOP_DATA_DIR) : path.join(HUB_DIR, 'data');
 export const HOME = dirs.home, DESKTOP = dirs.desktop, DOCUMENTS = dirs.documents, APPDATA = dirs.config, TEMP = dirs.temp;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
@@ -58,8 +58,8 @@ export const isInside = (child, parent) => {
   const cache = new Map(), c = realNorm(child, cache), p = realNorm(parent, cache);
   return c !== null && p !== null && (c === p || c.startsWith(p.endsWith(path.sep) ? p : p + path.sep));
 };
-// does a command line or path refer to a path inside this install? Never by folder name: films live in Documents\VideoHub\films
-// and the install folder can have any name (a GitHub ZIP unpacks as VideoHub-main). Case-insensitive, both slash styles.
+// does a command line or path refer to a path inside this install? Never by folder name: films live in Documents\TakeLoop\films
+// and the install folder can have any name (a GitHub ZIP unpacks as TakeLoop-main). Case-insensitive, both slash styles.
 const slashes = s => casePath(s || '').replace(/[\\/]+/g, '/');
 export const refersToHub = (s, hub = HUB_DIR) => new RegExp(slashes(hub).replace(/\/$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:/|["\'\\s]|$)').test(slashes(s));
 export const shortPath = p => (isInside(p, DESKTOP) ? path.relative(DESKTOP, p) : isInside(p, HOME) ? '~' + path.sep + path.relative(HOME, p) : p) || p;

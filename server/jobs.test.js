@@ -7,6 +7,7 @@ import { EventEmitter } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { refersToHub, isInside } from './util.js';
 import { ENCODERS, LABELS, PROBE_ORDER, encoderEnv } from './encoders.js';
+import { applyLegacyEnv, withLegacyEnv, legacyEnvName } from './compat.js';
 
 // Run the actual queue with in-memory files and fake child processes: never renders a film.
 const code = fs.readFileSync(new URL('./jobs.js', import.meta.url), 'utf8')
@@ -37,9 +38,9 @@ function harness(platform = {}) {
     process: { env: {} }, setTimeout: fn => { timers.push(fn); return timers.length; },
     readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers } }
       : file.endsWith('manifest.json') ? { dur: 2, fps: 60, chunkFrames: 120, chunkSec: 2 } : fallback,
-    writeJson() {}, config: () => ({ maxParallelRenders: maxParallel, render: { encoder } }), ENCODERS, LABELS, PROBE_ORDER, encoderEnv, project: id => projects.get(id),
+    writeJson() {}, config: () => ({ maxParallelRenders: maxParallel, render: { encoder } }), ENCODERS, LABELS, PROBE_ORDER, encoderEnv, applyLegacyEnv, withLegacyEnv, legacyEnvName, project: id => projects.get(id),
     guardState: () => guard, guardTrack: () => { }, guardUntrack: () => { }, ramHogsNow: async () => [], ramNote: () => null,
-    vhDir: p => path.join(p.path, '.videohub'), listNotes: () => [], updateNote() {},
+    vhDir: p => path.join(p.path, '.takeloop'), listNotes: () => [], updateNote() {},
     linkOutput: () => null, rescanProject: async () => {}, now: () => new Date().toISOString(),
     pLimit: async (items, n, fn) => Promise.all(items.map(fn)), pickFolderWin() {},
     HUB_DIR: base, audioOf: p => { const f = path.join(p.path, 'audio', 'mix.wav'); return files.has(f) ? f : null; }, refersToHub: s => refersToHub(s, base), isInside,   // the film's own mix, when the test put one there
@@ -234,11 +235,11 @@ test('a failed or cancelled partial render puts the backed-up chunks back and ne
   assert.equal(h.get(job.id).state, 'cancelled'); assert.ok(h.files.has(c0)); assert.ok(h.files.has(path.join(bak, 'c_000_2.mp4')));
 });
 
-test('renders by path: a film in Documents\\VideoHub\\films is not ours; one waiting timer however often pump runs', async () => {
-  const workspace = path.resolve('.test-tmp', 'Documents', 'VideoHub'), film = path.join(workspace, 'films', 'x'), hub = path.resolve('.test-tmp', 'Some Install');
+test('renders by path: a film in Documents\\TakeLoop\\films is not ours; one waiting timer however often pump runs', async () => {
+  const workspace = path.resolve('.test-tmp', 'Documents', 'TakeLoop'), film = path.join(workspace, 'films', 'x'), hub = path.resolve('.test-tmp', 'Some Install');
   assert.equal(refersToHub('node render.js 2 ' + film, hub), false); assert.equal(refersToHub('"' + film + String.raw`\render.js"`, hub), false);
   assert.equal(refersToHub(film, workspace), true);   // only when the install really is that folder
-  assert.equal(refersToHub('node "' + hub + String.raw`\server\cli.js" hub_live`, hub), true);
+  assert.equal(refersToHub('node "' + hub + String.raw`\server\cli.js" tl_live`, hub), true);
   assert.equal(refersToHub('ffmpeg -i x ' + hub.split(path.sep).join('/') + '/data/proxy/a.mp4', hub), true);
   assert.equal(refersToHub('node ' + hub + String.raw`2\server\cli.js`, hub), false);
   const h = harness();
@@ -251,13 +252,13 @@ test('renders by path: a film in Documents\\VideoHub\\films is not ours; one wai
   h.timers.shift()(); await flush(); assert.equal(h.get(job.id).state, 'running');
 });
 
-test('render scripts get the encoder from Settings as VIDEOHUB_ENCODER, unless the job sets its own', async () => {
+test('render scripts get the encoder from Settings as TAKELOOP_ENCODER, unless the job sets its own', async () => {
   const h = harness(), project = h.projects.get('p1'); project.studio = null; h.setEncoder('amf');
   await h.create({ project: 'p1', mode: 'full', workers: 1 }); await flush();
-  assert.equal(h.children[0].opts.env.VIDEOHUB_ENCODER, 'amf'); assert.equal(h.children[0].opts.env.WK, '1');
+  assert.equal(h.children[0].opts.env.TAKELOOP_ENCODER, 'amf'); assert.equal(h.children[0].opts.env.WK, '1');
   const h2 = harness(); h2.projects.get('p1').studio = null; h2.setEncoder('amf');
-  await h2.create({ project: 'p1', mode: 'full', env: { VIDEOHUB_ENCODER: 'x264' } }); await flush();
-  assert.equal(h2.children[0].opts.env.VIDEOHUB_ENCODER, 'x264');
+  await h2.create({ project: 'p1', mode: 'full', env: { TAKELOOP_ENCODER: 'x264' } }); await flush();
+  assert.equal(h2.children[0].opts.env.TAKELOOP_ENCODER, 'x264');
 });
 
 test('Unix command jobs retain approval, use the platform shell and start an isolated process group', async () => {
@@ -271,14 +272,14 @@ test('Unix command jobs retain approval, use the platform shell and start an iso
 
 test('render scripts receive the discovered browser and preserve a per-job override', async () => {
   const h = harness(); await h.create({ project: 'p1', mode: 'full' }); await flush();
-  assert.equal(h.children[0].opts.env.VIDEOHUB_BROWSER, '/tools/browser');
+  assert.equal(h.children[0].opts.env.TAKELOOP_BROWSER, '/tools/browser');
   assert.equal(h.children[0].opts.env.FFMPEG, 'ffmpeg'); assert.equal(h.children[0].opts.env.FFPROBE, 'ffprobe');
-  assert.equal(h.children[0].opts.env.VIDEOHUB_ENCODER_ORDER, PROBE_ORDER.join(','));
-  const custom = harness(); await custom.create({ project: 'p1', mode: 'full', env: { VIDEOHUB_BROWSER: '/custom/browser', FFMPEG: '/custom/ffmpeg' } }); await flush();
-  assert.equal(custom.children[0].opts.env.VIDEOHUB_BROWSER, '/custom/browser');
+  assert.equal(h.children[0].opts.env.TAKELOOP_ENCODER_ORDER, PROBE_ORDER.join(','));
+  const custom = harness(); await custom.create({ project: 'p1', mode: 'full', env: { TAKELOOP_BROWSER: '/custom/browser', FFMPEG: '/custom/ffmpeg' } }); await flush();
+  assert.equal(custom.children[0].opts.env.TAKELOOP_BROWSER, '/custom/browser');
   assert.equal(custom.children[0].opts.env.FFMPEG, '/custom/ffmpeg');
-  const rejected = harness({ process: { env: { VIDEOHUB_BROWSER: '/snap/bin/chromium' } }, findBrowser: () => ({ path: null }) });
-  await rejected.create({ project: 'p1', mode: 'full' }); await flush(); assert.equal(rejected.children[0].opts.env.VIDEOHUB_BROWSER, undefined);
+  const rejected = harness({ process: { env: { TAKELOOP_BROWSER: '/snap/bin/chromium' } }, findBrowser: () => ({ path: null }) });
+  await rejected.create({ project: 'p1', mode: 'full' }); await flush(); assert.equal(rejected.children[0].opts.env.TAKELOOP_BROWSER, undefined);
 });
 
 test('folder picker reports an unsupported dialog at the top level for the UI text fallback', async () => {

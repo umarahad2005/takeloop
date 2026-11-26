@@ -119,8 +119,8 @@ test('last action wording', () => {
   assert.equal(t('Bash', { command: 'rm -rf x', description: 'Clean the frames folder' }).text, 'Ran a command: Clean the frames folder');
   assert.equal(t('Bash', { command: 'ffmpeg -i ' + SECRET }).text, 'Ran a command (ffmpeg)');
   assert.equal(t('Skill', { skill: 'scanline-shorts' }).text, 'Loaded skill scanline-shorts');
-  assert.equal(t('mcp__videohub__hub_live', { project: 'gears' }).text, 'Opened the live preview');
-  assert.equal(t('mcp__videohub__hub_render', { project: 'gears' }).text, 'Queued a render');
+  assert.equal(t('mcp__takeloop__tl_live', { project: 'gears' }).text, 'Opened the live preview');
+  assert.equal(t('mcp__takeloop__tl_render', { project: 'gears' }).text, 'Queued a render');
   assert.equal(t('Read', { file_path: path.resolve('/home/me/.claude/skills/hd2d-diorama/SKILL.md') }).text, 'Loaded skill hd2d-diorama');
   assert.equal(t('mcp__Claude_Browser__navigate', {}).text, 'Used the browser');
   assert.equal(t('mcp__ccd_turn__wrap_up', { recap: 'x' }), null, 'bookkeeping tools are not an action'); assert.equal(t('TodoWrite', { todos: [] }), null);
@@ -133,13 +133,13 @@ test('last action wording', () => {
   assert.equal(deriveSession(st, { films: [{ id: 'g', title: 'Gears', path: cwd }] }).lastAction.text, 'Edited scenes/03-gears.js');
 });
 
-test('film matching: hub_* project, edited files, working folder, or none', () => {
+test('film matching: tl_* project, edited files, working folder, or none', () => {
   const { films, list } = fakeHome(), now = Date.now();
   const mk = (cwd, recs) => { const st = newState('claude', 'f'); st.cwd = cwd; for (const r of recs) claudeRecord(st, r); return deriveSession(st, { now, films: list }).film?.id || null; };
   assert.equal(mk(path.join(films, 'ocean'), []), 'oceanid00002');
   assert.equal(mk(path.join(films, 'ocean', 'scenes'), []), 'oceanid00002');
-  assert.equal(mk(films, [C.tool(now, 'mcp__videohub__hub_live', { project: 'gears' })]), 'gearsid00001');
-  assert.equal(mk(films, [C.tool(now, 'mcp__videohub__hub_project', { project: 'oceanid00002' })]), 'oceanid00002');
+  assert.equal(mk(films, [C.tool(now, 'mcp__takeloop__tl_live', { project: 'gears' })]), 'gearsid00001');
+  assert.equal(mk(films, [C.tool(now, 'mcp__takeloop__tl_project', { project: 'oceanid00002' })]), 'oceanid00002');
   assert.equal(mk(films, [C.tool(now, 'Edit', { file_path: path.join(films, 'gears', 'a.js') }), C.tool(now, 'Write', { file_path: path.join(films, 'ocean', 'b.js') })]), 'oceanid00002', 'the most recent hint wins');
   assert.equal(mk(path.join(films, '..'), [C.tool(now, 'Edit', { file_path: path.join(films, '..', 'notes.md') })]), null);
 });

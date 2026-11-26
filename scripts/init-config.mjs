@@ -8,37 +8,38 @@
 //   node scripts/init-config.mjs [--workspace <folder>] [--watch <folder>]... [--encoder auto|nvenc|amf|qsv|x264]
 //                                [--dry-run]                  write config.json (+ create the workspace folders)
 //   node scripts/init-config.mjs --example                    copy examples\hello-film into the films folder (once)
-//   --data <folder>  another data folder than <VideoHub>\data (tests)
+//   --data <folder>  another data folder than <TakeLoop>\data (tests)
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS, DEFAULT_BASE, WORKSPACE_FOLDERS, discoverRoots } from '../server/config.js';
 import { ENCODERS, detectEncoders } from '../server/encoders.js';
 import { IS_WIN } from '../server/platform.js';
+import { isFilmDirName } from '../server/compat.js';
 
 export const HUB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const low = p => IS_WIN ? path.resolve(p).toLowerCase() : path.resolve(p);
 const inside = (c, p) => { const r = path.relative(low(p), low(c)); return !r || (!r.startsWith('..' + path.sep) && r !== '..' && !path.isAbsolute(r)); };
 
-export const README = `This is your VideoHub workspace: everything VideoHub makes lives here.
+export const README = `This is your TakeLoop workspace: everything TakeLoop makes lives here.
 
 films        your film projects, one folder per film (your coding agent builds new films here)
 outputs      every finished render, one folder per day (hard links: no extra disk space)
 sounds       your own music beds and sound effects, for "Add sound" in the review timeline
 archive      old versions moved here by Disk cleanup instead of being deleted
 
-VideoHub never deletes anything here by itself. Settings > Folders shows and changes each folder.
+TakeLoop never deletes anything here by itself. Settings > Folders shows and changes each folder.
 `;
 
 // null when the folder can be the workspace, else why not (plain words for setup)
 export function checkWorkspace(p, hubDir = HUB) {
-  const example = IS_WIN ? 'D:\\Videos\\VideoHub' : '/home/me/Videos/VideoHub';
+  const example = IS_WIN ? 'D:\\Videos\\TakeLoop' : '/home/me/Videos/TakeLoop';
   if (typeof p !== 'string' || !p.trim()) return 'Type a folder, for example ' + example + '.';
   p = p.trim().replace(/^"(.*)"$/, '$1');
   if (!path.isAbsolute(p)) return 'Type a full path, for example ' + example + '.';
   const r = path.resolve(p);
-  if (low(path.parse(r).root) === low(r)) return 'Pick a folder, not a whole drive or filesystem root (for example ' + path.join(r, 'VideoHub') + ').';
-  if (inside(r, hubDir)) return 'Pick a folder outside the VideoHub program folder (updates replace that folder).';
+  if (low(path.parse(r).root) === low(r)) return 'Pick a folder, not a whole drive or filesystem root (for example ' + path.join(r, 'TakeLoop') + ').';
+  if (inside(r, hubDir)) return 'Pick a folder outside the TakeLoop program folder (updates replace that folder).';
   let a = r; while (!fs.existsSync(a)) { const up = path.dirname(a); if (up === a) return 'The drive ' + path.parse(r).root + ' does not exist on this PC.'; a = up; }
   try { if (!fs.statSync(a).isDirectory()) return a === r ? 'That is a file, not a folder.' : a + ' is a file, not a folder.'; } catch { return 'That folder cannot be read.'; }
   return null;
@@ -123,10 +124,10 @@ export function installExample({ dataDir = path.join(HUB, 'data'), hubDir = HUB,
   if (!dryRun) {
     const copy = (from, to) => {
       fs.mkdirSync(to, { recursive: true });
-      for (const e of fs.readdirSync(from, { withFileTypes: true })) { if (/^(node_modules|render|\.videohub|out|videohub-project\.json)$/i.test(e.name) || e.isSymbolicLink()) continue; const a = path.join(from, e.name), b = path.join(to, e.name); if (e.isDirectory()) copy(a, b); else if (e.isFile()) fs.copyFileSync(a, b, fs.constants.COPYFILE_EXCL); }
+      for (const e of fs.readdirSync(from, { withFileTypes: true })) { if (/^(node_modules|render|out|takeloop-project\.json)$/i.test(e.name) || isFilmDirName(e.name) || e.isSymbolicLink()) continue; const a = path.join(from, e.name), b = path.join(to, e.name); if (e.isDirectory()) copy(a, b); else if (e.isFile()) fs.copyFileSync(a, b, fs.constants.COPYFILE_EXCL); }
     };
     copy(source, target);
-    const meta = path.join(source, 'videohub-project.json'); if (fs.existsSync(meta)) { fs.mkdirSync(path.join(target, '.videohub')); fs.copyFileSync(meta, path.join(target, '.videohub', 'project.json'), fs.constants.COPYFILE_EXCL); }
+    const meta = path.join(source, 'takeloop-project.json'); if (fs.existsSync(meta)) { fs.mkdirSync(path.join(target, '.takeloop')); fs.copyFileSync(meta, path.join(target, '.takeloop', 'project.json'), fs.constants.COPYFILE_EXCL); }
     if (!roots.some(r => r?.enabled !== false && typeof r.path === 'string' && inside(target, r.path))) {
       const cfg = { ...saved, roots: [{ path: dir, type: 'container', enabled: true }, ...roots.filter(r => typeof r?.path !== 'string' || low(r.path) !== low(dir))] }, tmp = file + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(cfg, null, 1)); fs.renameSync(tmp, file);
     }
@@ -138,7 +139,7 @@ export function installExample({ dataDir = path.join(HUB, 'data'), hubDir = HUB,
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const a = process.argv.slice(2), val = k => { const i = a.indexOf(k); return i >= 0 ? a[i + 1] : null; };
   const all = k => a.flatMap((x, i) => x === k && a[i + 1] != null ? [a[i + 1]] : []);
-  const dataDir = path.resolve(val('--data') || process.env.VIDEOHUB_DATA_DIR || path.join(HUB, 'data'));
+  const dataDir = path.resolve(val('--data') || process.env.TAKELOOP_DATA_DIR || path.join(HUB, 'data'));
   const out = o => process.stdout.write(JSON.stringify(o) + '\n');
   // --help, or an option this script does not know: say how it is used and write nothing (a typo must never create folders)
   const KNOWN = new Set(['--state', '--check', '--detect', '--refresh', '--ffmpeg', '--workspace', '--watch', '--encoder', '--dry-run', '--example', '--data']);

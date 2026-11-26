@@ -127,7 +127,7 @@ export function agentIcon(agent, size = 16) {
   return s;
 }
 
-// the VideoHub mark (ui/icon.svg)
+// the TakeLoop mark (ui/icon.svg)
 export function logo(size = 34) {
   const s = document.createElementNS(NS, 'svg');
   s.setAttribute('viewBox', '0 0 128 128'); s.setAttribute('width', size); s.setAttribute('height', size); s.setAttribute('aria-hidden', 'true');

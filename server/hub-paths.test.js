@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import { filmMetaDir } from './compat.js';
 
 const source = fs.readFileSync(new URL('./hub.js', import.meta.url), 'utf8');
 const DATA_DIR = path.resolve('.test-tmp', 'hub-paths', 'isolated-data');
@@ -10,10 +11,10 @@ const HUB_DIR = path.resolve('.test-tmp', 'hub-paths', 'program');
 
 test('group metadata, live thumbnails and temporary guard state respect the data directory override', () => {
   const code = ['function projectMetaPath', 'const LIVE_THUMBS =', 'const TEMP_FILE ='].map(prefix => source.split(/\r?\n/).find(line => line.startsWith(prefix))).join('\n');
-  const ctx = vm.createContext({ path, DATA_DIR, HUB_DIR });
+  const ctx = vm.createContext({ path, DATA_DIR, HUB_DIR, filmMetaDir });
   vm.runInContext(code + '\nglobalThis.paths = {projectMetaPath,LIVE_THUMBS,TEMP_FILE};', ctx);
   assert.equal(ctx.paths.projectMetaPath({ group: 'film', id: 'group-id' }), path.join(DATA_DIR, 'meta', 'group-id.json'));
-  assert.equal(ctx.paths.projectMetaPath({ path: HUB_DIR }), path.join(HUB_DIR, '.videohub', 'project.json'));
+  assert.equal(ctx.paths.projectMetaPath({ path: HUB_DIR }), path.join(HUB_DIR, '.takeloop', 'project.json'));
   assert.equal(ctx.paths.LIVE_THUMBS, path.join(DATA_DIR, 'thumbs'));
   assert.equal(ctx.paths.TEMP_FILE, path.join(DATA_DIR, 'guard-temp.json'));
 });

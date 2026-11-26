@@ -13,20 +13,20 @@ function fixture({ packages = true } = {}) {
   for (const d of [hub, target, desktop]) fs.mkdirSync(d, { recursive: true });
   const code = install => {
     write(path.join(install, 'server', 'hub.js'), '// ' + path.basename(install));
-    write(path.join(install, 'skill', 'videohub', 'SKILL.md'), '---\nname: videohub\ndescription: Fixture\n---\n{{VIDEOHUB_DIR}}/server/cli.js');
-    write(path.join(install, 'claude', 'global-rule.md'), '{{VIDEOHUB_DIR}}/server/cli.js');
+    write(path.join(install, 'skill', 'takeloop', 'SKILL.md'), '---\nname: takeloop\ndescription: Fixture\n---\n{{TAKELOOP_DIR}}/server/cli.js');
+    write(path.join(install, 'claude', 'global-rule.md'), '{{TAKELOOP_DIR}}/server/cli.js');
     write(path.join(install, 'examples', 'hello-film', 'index.html'), '<canvas></canvas>');
-    write(path.join(install, 'examples', 'hello-film', 'videohub-project.json'), '{"title":"Example"}');
+    write(path.join(install, 'examples', 'hello-film', 'takeloop-project.json'), '{"title":"Example"}');
     if (packages) for (const name of ['@modelcontextprotocol/sdk', 'puppeteer-core']) write(path.join(install, 'node_modules', name, 'package.json'));
   };
   code(hub); code(target);
-  const env = { HOME: home, USERPROFILE: home, APPDATA: config, LOCALAPPDATA: path.join(home, 'AppData', 'Local'), XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'), PATH: '', VIDEOHUB_PORT: '7799', VIDEOHUB_NO_WINDOW: '1' }, calls = [];
+  const env = { HOME: home, USERPROFILE: home, APPDATA: config, LOCALAPPDATA: path.join(home, 'AppData', 'Local'), XDG_CONFIG_HOME: path.join(home, '.config'), XDG_DATA_HOME: path.join(home, '.local', 'share'), PATH: '', TAKELOOP_PORT: '7799', TAKELOOP_NO_WINDOW: '1' }, calls = [];
   const state = { shortcut: null, startup: null, shortcutFailure: false, startupFailure: false, shortcutUnknown: false, startupUnknown: false };
   const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
   const factory = install => ({
     OS: 'win32', IS_WIN: true, IS_MAC: false, IS_LINUX: false, dirs: { home, desktop, config }, casePath: p => String(p).toLowerCase(), findTool: () => null, findBrowser: () => ({ path: null }),
     shellCommand: command => ({ file: 'cmd.exe', args: ['/d', '/s', '/c', '"' + command + '"'], opts: { windowsVerbatimArguments: true } }),
-    getShortcut: async () => ({ path: path.join(desktop, 'VideoHub.lnk'), exists: state.shortcutUnknown || !!state.shortcut, owned: !state.shortcutUnknown && !!state.shortcut && same(state.shortcut, install), install: state.shortcutUnknown ? null : state.shortcut }),
+    getShortcut: async () => ({ path: path.join(desktop, 'TakeLoop.lnk'), exists: state.shortcutUnknown || !!state.shortcut, owned: !state.shortcutUnknown && !!state.shortcut && same(state.shortcut, install), install: state.shortcutUnknown ? null : state.shortcut }),
     setShortcut: async on => { calls.push(['shortcut', install, on]); if (state.shortcutFailure) throw new Error('Shortcut write failed'); if (state.shortcutUnknown || (state.shortcut && !same(state.shortcut, install))) throw new Error('Shortcut belongs to another install'); state.shortcut = on ? install : null; return { changed: true, owned: on, exists: on }; },
     getAutostart: async () => !!state.startup && same(state.startup, install),
     getAutostartState: async () => ({ exists: state.startupUnknown || !!state.startup, owned: !state.startupUnknown && !!state.startup && same(state.startup, install), install: state.startupUnknown ? null : state.startup }),
@@ -38,21 +38,21 @@ function fixture({ packages = true } = {}) {
 test('Windows legacy parameter names and documented aliases map to common options', () => {
   const r = parseOptions(['setup', '-DryRun', '-Yes', '-Workspace', 'D:\\Video work', '-Agents', 'claude,opencode', '-WatchFound', 'No', '-GpuEncoder', 'YES', '-GlobalRule', 'no', '-Shortcut', 'yes', '-Startup', 'no', '-Example', 'yes', '-NoAgent', '-NoGuard']);
   assert.equal(r['dry-run'], true); assert.equal(r.workspace, 'D:\\Video work'); assert.equal(r['watch-found'], 'no'); assert.equal(r['gpu-encoder'], 'yes'); assert.equal(r['global-rule'], 'no'); assert.equal(r['no-agent'], true); assert.equal(r['no-guard'], true);
-  assert.equal(parseOptions(['setup', '-NoShortcut', '-StartWithWindows', '-Test']).shortcut, 'no'); assert.equal(parseOptions(['setup', '-StartWithWindows']).startup, 'yes'); assert.equal(parseOptions(['setup', '-Test'])['dry-run'], true); assert.equal(parseOptions(['update', '-Target', 'D:\\VideoHub', '-NoSkill'])['no-skill'], true);
+  assert.equal(parseOptions(['setup', '-NoShortcut', '-StartWithWindows', '-Test']).shortcut, 'no'); assert.equal(parseOptions(['setup', '-StartWithWindows']).startup, 'yes'); assert.equal(parseOptions(['setup', '-Test'])['dry-run'], true); assert.equal(parseOptions(['update', '-Target', 'D:\\TakeLoop', '-NoSkill'])['no-skill'], true);
   assert.throws(() => parseOptions(['setup', '-Workspace', '-Yes']), /Missing value/);
 });
 test('Windows dry-run plans Node shortcuts and startup without OS writes, npm, or a server', async () => {
   const o = fixture({ packages: false }), workspace = path.join(o.base, 'Work');
   const r = await runInstaller({ action: 'setup', yes: true, 'dry-run': true, workspace, agents: 'opencode', startup: 'yes' }, o);
-  assert.ok(r.actions.some(s => /Desktop shortcut/.test(s))); assert.ok(r.actions.some(s => /at login/.test(s))); assert.deepEqual(o.calls, []); assert.equal(fs.existsSync(workspace), false); assert.equal(fs.existsSync(path.join(o.hub, 'data')), false); assert.equal(fs.existsSync(path.join(o.config, 'VideoHub')), false);
+  assert.ok(r.actions.some(s => /Desktop shortcut/.test(s))); assert.ok(r.actions.some(s => /at login/.test(s))); assert.deepEqual(o.calls, []); assert.equal(fs.existsSync(workspace), false); assert.equal(fs.existsSync(path.join(o.hub, 'data')), false); assert.equal(fs.existsSync(path.join(o.config, 'TakeLoop')), false);
 });
 test('Windows setup writes fake-home config and agents, uses redirected Desktop API, and remembers old answers', async () => {
   const o = fixture(), workspace = path.join(o.base, 'Work');
   write(path.join(o.hub, 'data', 'setup-answers.json'), JSON.stringify({ agents: ['opencode'], globalRule: 'no', shortcut: 'no', startup: 'no', example: 'no' }));
   await runInstaller({ action: 'setup', yes: true, workspace }, o);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(o.hub, 'data', 'config.json'), 'utf8')).agentName, 'OpenCode'); assert.ok(fs.existsSync(path.join(o.home, '.config', 'opencode', 'skills', 'videohub', 'SKILL.md'))); assert.equal(fs.existsSync(path.join(o.home, '.config', 'opencode', 'AGENTS.md')), false); assert.ok(fs.existsSync(path.join(o.config, 'VideoHub', 'install.json'))); assert.ok(!o.calls.some(c => c[0] === 'shortcut' || c[0] === 'startup'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(o.hub, 'data', 'config.json'), 'utf8')).agentName, 'OpenCode'); assert.ok(fs.existsSync(path.join(o.home, '.config', 'opencode', 'skills', 'takeloop', 'SKILL.md'))); assert.equal(fs.existsSync(path.join(o.home, '.config', 'opencode', 'AGENTS.md')), false); assert.ok(fs.existsSync(path.join(o.config, 'TakeLoop', 'install.json'))); assert.ok(!o.calls.some(c => c[0] === 'shortcut' || c[0] === 'startup'));
   await runInstaller({ action: 'setup', yes: true, workspace, shortcut: 'yes', startup: 'yes' }, o);
-  assert.ok(o.calls.some(c => c[0] === 'shortcut' && c[1] === o.hub && c[2])); assert.ok(o.calls.some(c => c[0] === 'startup' && c[1] === o.hub && c[2])); assert.equal(fs.existsSync(path.join(o.desktop, 'VideoHub.desktop')), false);
+  assert.ok(o.calls.some(c => c[0] === 'shortcut' && c[1] === o.hub && c[2])); assert.ok(o.calls.some(c => c[0] === 'startup' && c[1] === o.hub && c[2])); assert.equal(fs.existsSync(path.join(o.desktop, 'TakeLoop.desktop')), false);
 });
 test('Windows runtime package command uses a fixed cmd plan with cwd and environment passed separately', async () => {
   const o = fixture({ packages: false }), commands = [];
@@ -83,7 +83,7 @@ test('Windows uninstall keeps a legacy launcher when startup removal fails', asy
   const r = await runInstaller({ action: 'uninstall' }, o); assert.ok(r.warnings.some(s => /Startup update failed/.test(s))); assert.ok(!o.calls.some(c => c[0] === 'trash' && c[2].includes(path.join(o.hub, 'open.vbs'))));
 });
 test('legacy retirement recognizes old helper backups and preserves arbitrary executable names', () => {
-  const r = legacyFiles(path.join(path.sep, 'VideoHub'), { list: () => ['VIDEOHUBAGENT.EXE', 'renderguard.exe', 'VideoHubAgent.old.exe', 'RenderGuard.old.old.exe', 'foreign.exe', 'other.old.exe'] });
+  const r = legacyFiles(path.join(path.sep, 'TakeLoop'), { list: () => ['VIDEOHUBAGENT.EXE', 'renderguard.exe', 'VideoHubAgent.old.exe', 'RenderGuard.old.old.exe', 'foreign.exe', 'other.old.exe'] });
   assert.equal(r.helpers.filter(f => /[/\\]videohubagent\.exe$/i.test(f)).length, 1); assert.equal(r.helpers.filter(f => /[/\\]renderguard\.exe$/i.test(f)).length, 1); assert.ok(r.helpers.some(f => f.endsWith('VideoHubAgent.old.exe'))); assert.ok(r.helpers.some(f => f.endsWith('RenderGuard.old.old.exe'))); assert.ok(!r.helpers.some(f => f.endsWith('foreign.exe') || f.endsWith('other.old.exe')));
 });
 test('all Windows lifecycle actions preserve old launchers when existing OS references are unrecognized', async () => {

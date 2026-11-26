@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openPlan, openFile } from './open-file.js';
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'videohub-open-test-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'takeloop-open-test-'));
 const file = path.join(dir, 'İstanbul (son & %100).mp4');
 fs.writeFileSync(file, 'test fixture');
 test.after(() => { fs.unlinkSync(file); fs.rmdirSync(dir); });
@@ -51,8 +51,8 @@ test('"text" opens only Markdown and text files', () => {
   } finally { fs.unlinkSync(md); fs.unlinkSync(js); }
 });
 test('test hubs validate paths without opening system applications', async () => {
-  const previous = process.env.VIDEOHUB_NO_WINDOW;
-  process.env.VIDEOHUB_NO_WINDOW = '1';
+  const previous = process.env.TAKELOOP_NO_WINDOW;
+  process.env.TAKELOOP_NO_WINDOW = '1';
   try { assert.deepEqual(await openFile(file, 'folder'), { ok: true, path: path.resolve(file), how: 'folder', select: true }); }
-  finally { if (previous === undefined) delete process.env.VIDEOHUB_NO_WINDOW; else process.env.VIDEOHUB_NO_WINDOW = previous; }
+  finally { if (previous === undefined) delete process.env.TAKELOOP_NO_WINDOW; else process.env.TAKELOOP_NO_WINDOW = previous; }
 });

@@ -1,6 +1,6 @@
 // Stored values (note statuses, note kinds, project statuses …) and their legacy aliases.
-// VideoHub writes the English values. Files written by older (Turkish) versions use the Turkish words; they are mapped
-// to the English ones when a file is read (server/legacy.js) and the hub_* tools accept them as input aliases.
+// TakeLoop writes the English values. Files written by older (Turkish) versions use the Turkish words; they are mapped
+// to the English ones when a file is read (server/legacy.js) and the tl_* tools accept them as input aliases.
 // A plain module: the UI (labels) and the server (normalising) both import it.
 
 export const NOTE_STATUSES = ['open', 'claude', 'fixed', 'approved', 'reopened'];
@@ -13,7 +13,7 @@ const LEGACY_NOTE_KIND = { 'görsel': 'visual', zamanlama: 'timing', ses: 'sound
 const LEGACY_PROJECT_STATUS = { 'yapım': 'in-progress', inceleme: 'review', revizyon: 'revision', 'onaylandı': 'approved', 'yayınlandı': 'published', 'arşiv': 'archived', 'tamamlandı': 'done' };
 const LEGACY_BY = { 'kullanıcı': 'user' };
 
-// the old words, accepted as input aliases (hub_* tools, API bodies)
+// the old words, accepted as input aliases (tl_* tools, API bodies)
 export const NOTE_STATUS_ALIASES = Object.keys(LEGACY_NOTE_STATUS);
 export const PROJECT_STATUS_ALIASES = Object.keys(LEGACY_PROJECT_STATUS);
 

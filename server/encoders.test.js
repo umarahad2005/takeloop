@@ -12,7 +12,7 @@ test('the render script template and its example copy use the same encoder argum
     assert.ok(m, f + ' has ENCODER_ARGS');
     const table = vm.runInNewContext('(' + m[1] + ')');
     for (const n of Object.keys(ENCODER_ARGS)) assert.deepEqual(JSON.parse(JSON.stringify(table[n])), ENCODER_ARGS[n], `${f}: ${n}`);
-    assert.match(src, /process\.env\.VIDEOHUB_ENCODER/);
+    assert.match(src, /process\.env\.TAKELOOP_ENCODER/);
   }
   assert.equal(fs.readFileSync(new URL('../templates/new-film/render.js', import.meta.url), 'utf8'), fs.readFileSync(new URL('../examples/hello-film/render.js', import.meta.url), 'utf8'));
 });
@@ -42,9 +42,9 @@ test('detectEncoders probes once and caches (memory and file, keyed by the ffmpe
 });
 
 test('render jobs get the configured encoder unless the job sets its own', () => {
-  assert.deepEqual(encoderEnv({}, 'amf'), { VIDEOHUB_ENCODER: 'amf' });
-  assert.deepEqual(encoderEnv({ VIDEOHUB_ENCODER: 'x264' }, 'amf'), {});
-  assert.deepEqual(encoderEnv({}, undefined), { VIDEOHUB_ENCODER: 'auto' }); assert.deepEqual(encoderEnv({}, 'bogus'), { VIDEOHUB_ENCODER: 'auto' });
+  assert.deepEqual(encoderEnv({}, 'amf'), { TAKELOOP_ENCODER: 'amf' });
+  assert.deepEqual(encoderEnv({ TAKELOOP_ENCODER: 'x264' }, 'amf'), {});
+  assert.deepEqual(encoderEnv({}, undefined), { TAKELOOP_ENCODER: 'auto' }); assert.deepEqual(encoderEnv({}, 'bogus'), { TAKELOOP_ENCODER: 'auto' });
 });
 
 // the render script's own selection and ffmpeg arguments, with ffmpeg mocked (no encode runs)
@@ -59,9 +59,9 @@ function renderScript(env, works) {
 test('render.js: auto probes nvenc, amf, qsv in that order and falls back to x264; raw input with BT.601 conversion', () => {
   let r = renderScript({}, ['amf']); assert.equal(r.pickEncoder().name, 'amf'); assert.deepEqual(r.probed, ['h264_nvenc', 'h264_amf']);
   r = renderScript({}, []); assert.equal(r.pickEncoder().name, 'x264'); assert.deepEqual(r.probed, ['h264_nvenc', 'h264_amf', 'h264_amf', 'h264_qsv']);   // amf: with and without B-frames
-  r = renderScript({ VIDEOHUB_ENCODER: 'nvenc' }, ['amf']); assert.equal(r.pickEncoder().name, 'x264');
-  r = renderScript({ VIDEOHUB_ENCODER: 'x264' }, ['nvenc']); assert.equal(r.pickEncoder().name, 'x264'); assert.equal(r.probed.length, 0);
-  r = renderScript({ VIDEOHUB_ENCODER: 'amf' }, ['amf']); r.setEnc(r.pickEncoder()); r.encoder('raw', 'c_000.mp4.tmp.mp4');
+  r = renderScript({ TAKELOOP_ENCODER: 'nvenc' }, ['amf']); assert.equal(r.pickEncoder().name, 'x264');
+  r = renderScript({ TAKELOOP_ENCODER: 'x264' }, ['nvenc']); assert.equal(r.pickEncoder().name, 'x264'); assert.equal(r.probed.length, 0);
+  r = renderScript({ TAKELOOP_ENCODER: 'amf' }, ['amf']); r.setEnc(r.pickEncoder()); r.encoder('raw', 'c_000.mp4.tmp.mp4');
   const a = [...r.spawned[0]], at = k => a[a.indexOf(k) + 1];
   assert.equal(at('-f'), 'rawvideo'); assert.equal(at('-pix_fmt'), 'rgba'); assert.equal(at('-s'), '1920x1080'); assert.equal(at('-c:v'), 'h264_amf');
   assert.match(at('-vf'), /out_color_matrix=bt601/); assert.equal(a.at(-1), 'c_000.mp4.tmp.mp4');
@@ -75,7 +75,7 @@ test('VideoToolbox chooses constant quality on Apple Silicon and bitrate on Inte
 });
 
 test('VAAPI render filtering keeps conversion and hardware upload in one filter chain', () => {
-  const r = renderScript({VIDEOHUB_ENCODER:'vaapi'}, ['vaapi']); r.setEnc(r.pickEncoder()); r.encoder('raw','vaapi.mp4'); const args = r.spawned[0];
+  const r = renderScript({TAKELOOP_ENCODER:'vaapi'}, ['vaapi']); r.setEnc(r.pickEncoder()); r.encoder('raw','vaapi.mp4'); const args = r.spawned[0];
   assert.equal(args.filter(a => a === '-vf').length, 1); assert.match(args[args.indexOf('-vf')+1], /out_color_matrix=bt601.*format=nv12,hwupload/);
 });
 
@@ -87,21 +87,21 @@ test('copied render scripts honor native browser overrides and discover macOS ap
     vm.createContext(ctx); vm.runInContext(body,ctx); return ctx.browserPath();
   }
   const mac = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  assert.equal(pick({VIDEOHUB_BROWSER:'/native/browser'}, ['/native/browser',mac]),'/native/browser');
+  assert.equal(pick({TAKELOOP_BROWSER:'/native/browser'}, ['/native/browser',mac]),'/native/browser');
   assert.equal(pick({},[mac]),mac);
   assert.equal(pick({PATH:'/usr/bin'},['/usr/bin/chromium']),'/usr/bin/chromium');
   assert.throws(()=>pick({PATH:'/snap/bin'},['/snap/bin/chromium']),/no browser/);
 });
 
-// run by VideoHub's queue (VIDEOHUB_JOB), the script makes only the chunks: the queue joins them and lays the sound, so the
+// run by TakeLoop's queue (TAKELOOP_JOB), the script makes only the chunks: the queue joins them and lays the sound, so the
 // script's own render/video.mp4 and render/<name>.mp4 (a second copy of the same film) are never written
-test('render.js: under the queue (VIDEOHUB_JOB) it stops after the chunks; by hand it joins them and adds the sound', () => {
+test('render.js: under the queue (TAKELOOP_JOB) it stops after the chunks; by hand it joins them and adds the sound', () => {
   const src = fs.readFileSync(new URL('../templates/new-film/render.js', import.meta.url), 'utf8');
   const ctx = {}; vm.createContext(ctx);
   vm.runInContext(/^const afterChunks = .+$/m.exec(src)[0] + '\nglobalThis.afterChunks = afterChunks;', ctx);
-  assert.equal(ctx.afterChunks({ VIDEOHUB_JOB: 'j1' }), 'queue');
-  assert.equal(ctx.afterChunks({ VIDEOHUB_JOB: 'j1', ONLY: '2,3' }), 'partial');
-  assert.equal(ctx.afterChunks({ VIDEOHUB_JOB: 'j1', PREVIEW: '1' }), 'preview', 'a preview still makes render/preview/video.mp4 (the queue reads it)');
+  assert.equal(ctx.afterChunks({ TAKELOOP_JOB: 'j1' }), 'queue');
+  assert.equal(ctx.afterChunks({ TAKELOOP_JOB: 'j1', ONLY: '2,3' }), 'partial');
+  assert.equal(ctx.afterChunks({ TAKELOOP_JOB: 'j1', PREVIEW: '1' }), 'preview', 'a preview still makes render/preview/video.mp4 (the queue reads it)');
   assert.equal(ctx.afterChunks({}), 'join');
   // the tail: the queue's stop comes before the concat and the mux
   const tail = src.slice(src.indexOf('const next = afterChunks(process.env)'));

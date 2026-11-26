@@ -1,4 +1,4 @@
-// Scene tweaks: small fixes the user makes in VideoHub's live editor, with no code change and no Claude.
+// Scene tweaks: small fixes the user makes in TakeLoop's live editor, with no code change and no Claude.
 // They live in scenes/<name>/tweaks.json and every frame (preview and render alike) is drawn with them:
 //
 //   { "v": 1, "shots": { "<shot name or *>": {
@@ -176,7 +176,7 @@ export function makeTweaks({ scene, camera, data, redraw, now = () => 0, step = 
     caps: () => ({ overlays: !!(window.__vhOverlays && window.__vhOverlays.length), cuts: true, sound: true }),
     get: () => JSON.parse(JSON.stringify(data)),
     set(d) { data.shots = (d && d.shots) || {}; data.cuts = (d && d.cuts) || []; data.sound = (d && d.sound) || []; cache.clear(); redraw(); },
-    // ---- sound: per-shot levels, applied to the mix by VideoHub (stems) — the page only keeps them
+    // ---- sound: per-shot levels, applied to the mix by TakeLoop (stems) — the page only keeps them
     soundSet(entry) { data.sound = data.sound.filter((x) => x.shot !== entry.shot); if (['music', 'sfx', 'vo', 'all'].some((k) => entry[k] != null && Math.abs(entry[k] - 1) > 1e-3)) data.sound.push(entry); data.sound.sort((a, b) => a.t0 - b.t0); },
     // ---- screen items: what was drawn this frame, each with its box (1920x1080 px, after its tweak)
     overlays() { const out = []; for (const ov of window.__vhOverlays || []) try { out.push(...ov.inspect()); } catch { } return out; },

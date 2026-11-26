@@ -1,5 +1,5 @@
 // Programs that hold a lot of RAM next to a render (an Android emulator once held 7.4 GB of a 16 GB PC during a render).
-// Renders, system services, agent apps and VideoHub are left out; the user decides what to close.
+// Renders, system services, agent apps and TakeLoop are left out; the user decides what to close.
 import { OS, processList } from './platform.js';
 
 const NAMES = {
@@ -18,7 +18,7 @@ const NAMES = {
 const SKIP_BY_OS = { win32: ['system', 'registry', 'memory compression', 'idle', 'secure system', 'smss', 'csrss', 'wininit', 'winlogon', 'services', 'lsass',
   'svchost', 'dwm', 'explorer', 'msmpeng', 'nissrv', 'searchhost', 'searchindexer', 'startmenuexperiencehost', 'shellexperiencehost', 'textinputhost',
   'runtimebroker', 'ctfmon', 'fontdrvhost', 'sihost', 'taskhostw', 'audiodg', 'conhost', 'powershell', 'pwsh', 'cmd', 'wmiprvse', 'spoolsv',
-  'claude', 'node', 'ffmpeg', 'ffprobe', 'renderguard', 'msedgewebview2', 'radeonsoftware', 'amdrssrcext', 'atieclxx', 'atiesrxx', 'amdfendrsr',
+  'claude', 'node', 'ffmpeg', 'ffprobe', 'msedgewebview2', 'radeonsoftware', 'amdrssrcext', 'atieclxx', 'atiesrxx', 'amdfendrsr',
   'nvcontainer', 'nvdisplay.container', 'lockapp', 'widgets', 'phoneexperiencehost', 'securityhealthservice', 'smartscreen', 'dllhost', 'applicationframehost'],
   linux: ['systemd', 'systemd-journald', 'systemd-logind', 'systemd-udevd', 'dbus-daemon', 'dbus-broker', 'xorg', 'xwayland', 'gnome-shell',
     'kwin_wayland', 'kwin_x11', 'plasmashell', 'pipewire', 'pipewire-pulse', 'wireplumber', 'pulseaudio', 'networkmanager', 'sshd',
@@ -37,7 +37,7 @@ async function scan() {
   try {
     const rows = await processList(); if (!rows) return null;
     const byPid = new Map(rows.map(r => [r.pid, r]));
-    // a browser process belongs to a headless render (or the VideoHub window) when the top process of its tree says so
+    // a browser process belongs to a headless render (or the TakeLoop window) when the top process of its tree says so
     const top = r => { let x = r, k = 0; while (k++ < 20) { const up = byPid.get(x.ppid), family = browserFamily(processKey(x.name)); if (!up || (up.name !== x.name && (!family || browserFamily(processKey(up.name)) !== family))) return x; x = up; } return x; };
     const groups = new Map();
     for (const r of rows) {

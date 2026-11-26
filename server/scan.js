@@ -9,9 +9,10 @@ import { outputsDir } from './ciktilar-dir.js';
 import { invalidateSource } from './source-revision.js';
 import { readNotes, readMeta, isOpenNote } from './legacy.js';
 import { DATA_DIR, timeSlice, idOf, readJson, writeJson, probe, flushProbeCache, fingerprint, pLimit, shortPath, run, TOOLS, now } from './util.js';
+import { filmMetaDir, FILM_DIRS, FILM_DIR_RE, isFilmDirName } from './compat.js';
 
 const VIDEO = /\.(mp4|mov|webm|mkv)$/i, IMAGE = /\.(jpe?g|png|webp)$/i, AUDIO = /\.(wav|mp3|m4a|flac|aac|ogg)$/i;
-const SKIP_DIRS = new Set(['node_modules', '.git', '.videohub-trash']);
+const SKIP_DIRS = new Set(['node_modules', '.git', ...FILM_DIRS.map(d => d + '-trash')]);
 const INDEX = path.join(DATA_DIR, 'index.json');
 
 // ---------- what a single file is
@@ -29,7 +30,7 @@ function category(rel, name) {
   return 'other';
 }
 
-// lets the hub answer requests in between: a project with 50k+ files once froze VideoHub for ~20 s
+// lets the hub answer requests in between: a project with 50k+ files once froze TakeLoop for ~20 s
 export const breather = () => new Promise(r => setImmediate(r));
 // one clock for every walk: the scan describes three projects at once, and each must give way when the stretch is used up
 const slice = timeSlice();
@@ -113,7 +114,7 @@ function roleOf(o) {
 // Short test renders and QA clips (e.g. 3-second checks in qa\ with sound) are not films: they must never
 // become the project's last video, the name of the next version or the sound source of a partial render.
 // A voiced file is a "clip" when it is under half the film's length, sits in a test folder or is named like one —
-// unless VideoHub registered it as a version (versions.json), which is always a film.
+// unless TakeLoop registered it as a version (versions.json), which is always a film.
 const CLIP_DIRS = /\\(qa|lookdev|tests?|tmp|temp|debug|bench|clips?|scratch|previews?|probe)\\/i;
 const CLIP_NAME = /(^|[_\-. ])(test|clip|qa|probe|bench|debug)([_\-. \d]|$)/i;
 function markClips(outs, filmDur, registered) {
@@ -154,9 +155,10 @@ async function describe(project) {
       .sort((a, b) => Math.abs(a.info.dur - o.info.dur) - Math.abs(b.info.dur - o.info.dur));
     for (const v of cands) if (await samePicture(o, v)) { o.coveredBy = v.rel; break; }
   }
-  const meta = readMeta(path.join(project.path, '.videohub', 'project.json'), {});
-  const notes = readNotes(path.join(project.path, '.videohub', 'notes.json'));
-  const versions = readJson(path.join(project.path, '.videohub', 'versions.json'), []);
+  const vh = filmMetaDir(project.path);
+  const meta = readMeta(path.join(vh, 'project.json'), {});
+  const notes = readNotes(path.join(vh, 'notes.json'));
+  const versions = readJson(path.join(vh, 'versions.json'), []);
   // the film's length: render manifest, the saved DUR, or the longest voiced video
   const vByRel = new Map(versions.filter(v => v.file).map(v => [casePath(v.file), v.v || 0]));
   const filmDur = Math.max(0, +readJson(path.join(project.outDir || project.path, 'render', 'manifest.json'))?.dur || 0, +meta.render?.env?.DUR || 0,
@@ -207,10 +209,10 @@ function studioScenes(d, mk) {
 }
 // Is a folder without any video still a video project? (Without this check about half of the listed "projects" had no
 // video: editor sources, voice/transcript steps of pipelines, text-only and picture-only folders, engines, backups.)
-// Yes when VideoHub can play or render it (render script, make.mjs, a page, a .snipp, at the top or one folder down),
+// Yes when TakeLoop can play or render it (render script, make.mjs, a page, a .snipp, at the top or one folder down),
 // when it is a film being started (STATE.md) or when the user left notes on it.
 const FILM_MARK = /^(render\.(m?js|py)|make\.mjs|index\.html|.*\.snipp|STATE\.md)$/i;
-const NOT_INSIDE = /^(node_modules|render|out|output|audio|snaps.*|qa|frames?|\.git|\.videohub|chunks.*)$/i;
+const NOT_INSIDE = new RegExp(String.raw`^(node_modules|render|out|output|audio|snaps.*|qa|frames?|\.git|${FILM_DIR_RE}|chunks.*)$`, 'i');
 function filmKind(dir) {
   let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return null; }
   const has = (list) => list.some(e => e.isFile() && FILM_MARK.test(e.name));
@@ -220,7 +222,7 @@ function filmKind(dir) {
     let sub = []; try { sub = fs.readdirSync(path.join(dir, e.name), { withFileTypes: true }); } catch { continue; }
     if (has(sub)) return 'code';
   }
-  if (fs.existsSync(path.join(dir, '.videohub', 'notes.json'))) return 'notes';
+  if (FILM_DIRS.some(d => fs.existsSync(path.join(dir, d, 'notes.json')))) return 'notes';
   return null;
 }
 // projects the user removed from the list (Settings → Hidden projects brings them back)
@@ -280,7 +282,7 @@ export function project(id) { return state.projects.find(p => p.id === id) || nu
 // new, overflowed (no file name) or failed.
 const watchers = new Map();    // lower-case root path -> { w, root, whole, full, all, dirty: Set of keys, at: key -> when it was last described }
 const described = new Map();   // project id -> { d, base }: every described project (also the ones the list leaves out)
-const VH_KEEP = /^(notes|versions|project)\.json$/i;   // .videohub files a card shows (counts, title, status)
+const VH_KEEP = /^(notes|versions|project)\.json$/i;   // .takeloop files a card shows (counts, title, status)
 const lc = p => norm(p);
 const wholeRoot = r => r.type === 'project' || (r.type !== 'media' && isStudio(r.path));
 // which part of a root a project lives in: its first folder below the root ('' = the root itself: loose media, whole roots)
@@ -294,7 +296,7 @@ function watchRoot(root) {
     if (rec.all) return;
     const segs = casePath(name).split(/[\\/]/).filter(Boolean);
     if (segs.some(s => SKIP_DIRS.has(s))) return;
-    const vh = segs.indexOf('.videohub'); if (vh >= 0 && (vh !== segs.length - 2 || !VH_KEEP.test(segs[vh + 1]))) return;
+    const vh = segs.findIndex(isFilmDirName); if (vh >= 0 && (vh !== segs.length - 2 || !VH_KEEP.test(segs[vh + 1]))) return;
     const keys = rec.whole ? [''] : segs.length > 1 ? [segs[0]] : ['', segs[0]];
     if (keys.every(k => rec.dirty.has(k))) return;
     const full = path.join(root.path, String(name));

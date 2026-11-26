@@ -3,7 +3,7 @@
 // The page-side tweaks API (window.VH_EDIT) drops a file without `shots`, so every write keeps `v: 1, shots`.
 import fs from 'node:fs';
 
-export const NOTE = 'VideoHub scene editor: the engine applies these over the scene code on every frame; sound = per-scene sound levels; items2d/actors2d = 2D layers; audio = audio edits';
+export const NOTE = 'TakeLoop scene editor: the engine applies these over the scene code on every frame; sound = per-scene sound levels; items2d/actors2d = 2D layers; audio = audio edits';
 const LEVELS = ['music', 'sfx', 'vo', 'all'];
 const fin = (v) => v != null && v !== '' && Number.isFinite(+v);
 

@@ -16,6 +16,7 @@ import { DATA_DIR, HUB_DIR, readJson, writeJson, run, TOOLS, now, pLimit, refers
 import { audioOf } from './live.js';
 import { ENCODERS, LABELS, PROBE_ORDER, encoderEnv } from './encoders.js';
 import { killTree, shellCommand, renderSpawnOptions, findBrowser } from './platform.js';
+import { applyLegacyEnv, withLegacyEnv, legacyEnvName } from './compat.js';
 
 const FILE = path.join(DATA_DIR, 'jobs.json');
 let jobs = readJson(FILE, []);
@@ -83,7 +84,7 @@ export async function create(body) {
   if (!Number.isInteger(workers) || workers < 1 || workers > (p.studio ? 4 : 8)) throw Object.assign(new Error('Invalid number of render workers.'), { code: 400 });
   const job = { id: 'j' + Date.now().toString(36) + '-' + randomUUID().slice(0, 8), project: p.id, projectName: p.title || p.name, path: p.path, mode, state: 'queued', createdAt: now(), session: body.session || null, notes: body.notes || [], env: { ...rc.env, ...(body.env || {}) }, workers, progress: 0 };
   if (mode === 'partial') {
-    if (p.studio && !rc.chunkSec) throw Object.assign(new Error(`This 3D scene has no chunked render yet (out\\${p.name}\\render\\manifest.json). Render it in full once first: hub_render({mode:"full"}) or node make.mjs ${p.name}.`), { code: 400 });
+    if (p.studio && !rc.chunkSec) throw Object.assign(new Error(`This 3D scene has no chunked render yet (out\\${p.name}\\render\\manifest.json). Render it in full once first: tl_render({mode:"full"}) or node make.mjs ${p.name}.`), { code: 400 });
     if (!p.studio && (p.family !== 'A' || !rc.chunkSec)) throw Object.assign(new Error(`Partial renders need a chunked render script (family A, see docs/PROJECT-CONTRACT.md) or a 3D studio scene; this project is "${p.family}". Use mode:"full", or mode:"command" with your own command.`), { code: 400 });
     let chunks = new Set(body.chunks || []);
     for (const [a, b] of body.seconds || []) for (let c = Math.floor(Math.max(0, a) / rc.chunkSec); c <= Math.floor(Math.max(a, b - 1e-6) / rc.chunkSec); c++) chunks.add(c);
@@ -97,7 +98,7 @@ export async function create(body) {
     // a custom command is any command line: it waits in the queue until the user approves it on the Renders page
     if (config().render?.confirmCommands !== false) { job.needsApproval = true; job.waiting = APPROVAL; }
   } else if (mode === 'preview') {
-    if (p.studio) throw Object.assign(new Error('3D scenes have no preview render; the live preview (hub_live) shows them without rendering.'), { code: 400 });
+    if (p.studio) throw Object.assign(new Error('3D scenes have no preview render; the live preview (tl_live) shows them without rendering.'), { code: 400 });
     job.env.PREVIEW = '1';
   }
   job.dur = +rc.env.DUR || null;
@@ -105,7 +106,7 @@ export async function create(body) {
     if (!path.isAbsolute(String(body.copyTo))) throw Object.assign(new Error('The copy folder must be a full path (e.g. D:\\Videos)'), { code: 400 });
     job.copyTo = path.resolve(String(body.copyTo));
   }
-  // big programs holding RAM (an Android emulator can take 8 GB of 16): hub_render tells Claude, Claude tells the user
+  // big programs holding RAM (an Android emulator can take 8 GB of 16): tl_render tells Claude, Claude tells the user
   job.ramNote = ramNote(await ramHogsNow().catch(() => []), guardState().ramAvailMB);
   // Check after the awaits too: simultaneous clicks from two windows must not queue the same film twice.
   if (jobs.some(j => j.project === p.id && (['queued', 'running'].includes(j.state) || executing.has(j.id)))) {
@@ -116,7 +117,7 @@ export async function create(body) {
 }
 
 // ---------- run
-const APPROVAL = 'waiting for your approval in VideoHub (custom command)';
+const APPROVAL = 'waiting for your approval in TakeLoop (custom command)';
 let pumping = false, waitTimer = null;   // one pending retry while a render elsewhere runs (not one more 5 s chain per call)
 // wait while a render started elsewhere is actually running; renders frozen for RAM only block
 // us while free RAM is short (otherwise a forgotten frozen render would block the queue forever)
@@ -209,7 +210,7 @@ function spawnLogged(job, cmd, args, opts = {}) {
 
 async function runJob(job) {
   const p = project(job.project); if (!p) throw new Error('The project is gone');
-  job.state = 'running'; job.startedAt = now(); job.log = path.join(rdir(p), 'render', `videohub-${job.id}.log`);
+  job.state = 'running'; job.startedAt = now(); job.log = path.join(rdir(p), 'render', `takeloop-${job.id}.log`);
   fs.mkdirSync(path.dirname(job.log), { recursive: true });
   job.ramNote = ramNote(await ramHogsNow().catch(() => []), guardState().ramAvailMB);
   if (job.ramNote) fs.appendFileSync(job.log, `\n# ${now()}  ${job.ramNote}\n`);
@@ -217,11 +218,15 @@ async function runJob(job) {
   setPhase(job, 'prepare');
   const rc = await recipe(p);
   assertActive(job);
-  // VIDEOHUB_DIR: render scripts may load puppeteer-core from VideoHub's node_modules; VIDEOHUB_ENCODER: the encoder chosen in
+  // TAKELOOP_DIR: render scripts may load puppeteer-core from TakeLoop's node_modules; TAKELOOP_ENCODER: the encoder chosen in
   // setup/Settings (render.encoder) unless the job sets its own (scripts that do not read it are not affected)
   const browser = findBrowser().path;
-  const env = { FFMPEG: TOOLS.ffmpeg, FFPROBE: TOOLS.ffprobe, VIDEOHUB_ENCODER_ORDER: PROBE_ORDER.join(','), ...process.env, ...(browser ? { VIDEOHUB_BROWSER: browser } : {}), ...(job.workers ? { WK: String(job.workers) } : {}), ...encoderEnv(job.env, config().render?.encoder), ...job.env, VIDEOHUB_JOB: job.id, VIDEOHUB_DIR: HUB_DIR };
-  if (!browser && !Object.hasOwn(job.env, 'VIDEOHUB_BROWSER')) delete env.VIDEOHUB_BROWSER;
+  // A film made with the upstream template reads the legacy names: job settings are read under both names and the script
+  // gets both (server/compat.js).
+  const jobEnv = applyLegacyEnv({ ...job.env });
+  const env = { FFMPEG: TOOLS.ffmpeg, FFPROBE: TOOLS.ffprobe, TAKELOOP_ENCODER_ORDER: PROBE_ORDER.join(','), ...process.env, ...(browser ? { TAKELOOP_BROWSER: browser } : {}), ...(job.workers ? { WK: String(job.workers) } : {}), ...encoderEnv(jobEnv, config().render?.encoder), ...jobEnv, TAKELOOP_JOB: job.id, TAKELOOP_DIR: HUB_DIR };
+  if (!browser && !Object.hasOwn(jobEnv, 'TAKELOOP_BROWSER')) { delete env.TAKELOOP_BROWSER; delete env[legacyEnvName('TAKELOOP_BROWSER')]; }
+  withLegacyEnv(env);
   const versions = readJson(path.join(vhDir(p), 'versions.json'), []);
   const vN = Math.max(versions.reduce((m, v) => Math.max(m, v.v || 0), 0), maxNameVersion(p)) + 1;
 
@@ -311,7 +316,7 @@ async function withAudio(p, video, out, rc = {}, job) {
     const r = await spawnLogged(job, TOOLS.ffmpeg, args, { cwd: p.path }); assertActive(job); if (r.code !== 0) throw new Error('Adding the sound (render.mux recipe) failed: ' + r.stderr.slice(0, 300));
     return out;
   }
-  // VideoHub rebuilt the film's mix (sound levels / added clips from the timeline, server/sound.js): that mix is the
+  // TakeLoop rebuilt the film's mix (sound levels / added clips from the timeline, server/sound.js): that mix is the
   // film's sound now. Copying the last film's track (below) would silently drop those edits (a real bug: "Apply to film"
   // never reached a render without a mux recipe).
   const en = [job?.env?.FILMLANG, job?.env?.LANG].some(v => String(v || '').toLowerCase() === 'en');
@@ -347,7 +352,7 @@ async function withAudio(p, video, out, rc = {}, job) {
   return out;
 }
 
-// the film's mix when VideoHub built it with edits in it (sound.json written for this very file, with levels or clips)
+// the film's mix when TakeLoop built it with edits in it (sound.json written for this very file, with levels or clips)
 export function editedMix(p) {
   try {
     const rec = readJson(path.join(vhDir(p), 'sound.json'), null);
@@ -367,7 +372,7 @@ async function register(p, job, file, vN, changedRanges, kind = 'final') {
   versions.push(entry); writeJson(vf, versions);
   job.linkedTo = linkOutput(file, { title: p.title || p.name, v: vN, kind });   // the global outputs folder: a hard link, no extra space
   job.output = entry.file; job.outputPath = file; job.version = vN;
-  for (const id of job.notes || []) try { updateNote(p, id, { fixedIn: entry.file }, 'videohub'); } catch { }
+  for (const id of job.notes || []) try { updateNote(p, id, { fixedIn: entry.file }, 'takeloop'); } catch { }
   // A real bug: v2's notes were fixed in v3 but nobody marked them, stayed "open", and the next request handed them
   // to Claude again together with v3's new notes. A new film version settles every note written before its render
   // started that is still open or with Claude: "fixed" (the user checks it in the tour, "Still there" reopens it).
@@ -375,7 +380,7 @@ async function register(p, job, file, vN, changedRanges, kind = 'final') {
     const startedAt = Date.parse(job.createdAt || '') || Date.now();
     for (const n of listNotes(p)) {
       if (!['open', 'claude'].includes(n.status) || n.file === entry.file || (Date.parse(n.createdAt) || 0) >= startedAt) continue;
-      try { updateNote(p, n.id, { status: 'fixed', fixedIn: entry.file, reply: n.reply || `counted as fixed in ${entry.file} (the note was written before this render)` }, 'videohub'); } catch { }
+      try { updateNote(p, n.id, { status: 'fixed', fixedIn: entry.file, reply: n.reply || `counted as fixed in ${entry.file} (the note was written before this render)` }, 'takeloop'); } catch { }
     }
   }
 }
@@ -430,7 +435,7 @@ export async function wait(id, maxSec = 540) {
 }
 
 // render settings a project supports, read from what its render script reads (process.env.X): PREVIEW (half size,
-// 30 fps), FPS, workers (WK or the script's first argument), the encoder (VIDEOHUB_ENCODER); a 3D studio scene: Chrome
+// 30 fps), FPS, workers (WK or the script's first argument), the encoder (TAKELOOP_ENCODER); a 3D studio scene: Chrome
 // copies + encoder (make.mjs)
 export async function renderOptions(p) { const o = await renderOptions0(p); o.info = await renderInfo(p).catch(() => ({})); return o; }
 // what the next render will be: size, fps, length, file name and folder, and time/size from earlier renders
@@ -453,10 +458,12 @@ async function renderOptions0(p) {
   if (p.studio) return { studio: true, partial: !!rc.chunkSec, preview: false, fps: null, workers: { default: rc.workers, max: 4 }, codecs: ['auto', 'x264', 'nvenc', 'amf'], dur: +rc.env.DUR || null };
   let src = ''; try { src = fs.readFileSync(path.join(p.path, rc.script), 'utf8'); } catch { }
   const env = new Set([...src.matchAll(/process\.env\.([A-Z_]+)/g)].map(m => m[1]));
+  const codecEnv = ['TAKELOOP_ENCODER', legacyEnvName('TAKELOOP_ENCODER')].find(n => env.has(n)) || null;
   return { studio: false, script: fs.existsSync(path.join(p.path, rc.script)) ? rc.script : null, partial: p.family === 'A' && !!rc.chunkSec,
     preview: env.has('PREVIEW'), fps: env.has('FPS') ? { default: rc.fps || 30 } : null, workers: { default: rc.workers || 2, max: 8, env: env.has('WK') ? 'WK' : null }, dur: +rc.env.DUR || null,
-    // a script that reads VIDEOHUB_ENCODER (the template's render.js) gets the encoder choice; default = Settings' choice
-    ...(env.has('VIDEOHUB_ENCODER') ? { codecs: ENCODERS.filter(n => n === 'auto' || n === 'x264' || PROBE_ORDER.includes(n)), codecEnv: 'VIDEOHUB_ENCODER', codecDefault: rc.env.VIDEOHUB_ENCODER || config().render?.encoder || 'auto', codecLabels: LABELS } : { codecs: null }) };
+    // a script that reads TAKELOOP_ENCODER (the template's render.js) gets the encoder choice; default = Settings' choice
+    // (a film made with the upstream template reads the legacy name: compat.js)
+    ...(codecEnv ? { codecs: ENCODERS.filter(n => n === 'auto' || n === 'x264' || PROBE_ORDER.includes(n)), codecEnv, codecDefault: rc.env[codecEnv] || rc.env.TAKELOOP_ENCODER || config().render?.encoder || 'auto', codecLabels: LABELS } : { codecs: null }) };
 }
 
 export function routes(route, readBody) {

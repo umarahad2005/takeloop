@@ -296,7 +296,7 @@ export async function reviewPage(page, id, relArg = '') {
   const helpBox = h('div', { class: 'rv2-help', hidden: true, onclick: () => toggleHelp(false) }, h('div', { class: 'panel', onclick: e => e.stopPropagation() }, h('h2', { style: { marginTop: 0 } }, 'Keyboard shortcuts'), h('div', { class: 'kv' }, HELP.flatMap(([k, d]) => [h('div', { class: 'k mono' }, k), h('div', {}, d)]))));
   const tourBar = h('div', { class: 'tourbar', hidden: true });
   view.append(capBar);
-  // one slim line while the agent waits for you in hub_wait, or a question of its is open (the drawer answers it)
+  // one slim line while the agent waits for you in tl_wait, or a question of its is open (the drawer answers it)
   const waitBar = h('div', { class: 'wait-line', hidden: true, role: 'status' });
   const drawWait = chan => {
     const w = waitLine(chan, agentName()), was = !waitBar.hidden;

@@ -5,7 +5,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { sourceRevision, invalidateSource } from './source-revision.js';
 test('nested sources, deletions and shared studio engines change the live revision', () => {
-const temp=fs.mkdtempSync(path.join(os.tmpdir(),'videohub-source-test-'));
+const temp=fs.mkdtempSync(path.join(os.tmpdir(),'takeloop-source-test-'));
 try {
 const base=path.join(temp,'source');
 fs.mkdirSync(path.join(base,'src','nested'),{recursive:true});
@@ -25,5 +25,5 @@ fs.writeFileSync(path.join(engine,'runtime.js'),'v1');const a=sourceRevision(stu
 fs.writeFileSync(path.join(engine,'runtime.js'),'v2-changed');invalidateSource(studio);
 assert.notEqual(sourceRevision(studio).revision,a);console.log('PASS studio engine changes invalidate scene thumbnails');
 
-} finally { if(path.dirname(temp)!==path.resolve(os.tmpdir()) || !path.basename(temp).startsWith('videohub-source-test-')) throw new Error('Unexpected test directory'); fs.rmSync(temp,{recursive:true}); }
+} finally { if(path.dirname(temp)!==path.resolve(os.tmpdir()) || !path.basename(temp).startsWith('takeloop-source-test-')) throw new Error('Unexpected test directory'); fs.rmSync(temp,{recursive:true}); }
 });

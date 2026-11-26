@@ -1,4 +1,6 @@
 // OS integration lives here so queue, cleanup and UI retain the same contracts.
+import { RETIRED_HELPER } from './compat.js';   // first: legacy environment names are copied to TAKELOOP_* before anything reads them
+import { BRAND } from './brand.js';
 import fsDefault from 'node:fs';
 import osDefault from 'node:os';
 import pathDefault from 'node:path';
@@ -10,7 +12,7 @@ function runDefault(file, args, opts = {}) { return new Promise(resolve => execF
 export function createPlatform({ osName = process.platform, env = process.env, home = osDefault.homedir(), temp = osDefault.tmpdir(), fs = fsDefault, os = osDefault, path = pathDefault, spawn = spawnDefault, run = runDefault, runSync = execFileSync, hubDir = install, kill = process.kill.bind(process), uid = () => process.getuid?.() ?? null, delay = ms => new Promise(r => setTimeout(r,ms)), now = Date.now, desktopDir = null, nodePath = process.execPath } = {}) {
 if (osName !== 'win32') return createUnixPlatform({ osName, env, home, temp, fs, os, path, spawn, run, runSync, hubDir, kill, delay, uid, now, nodePath });
 const OS = osName, IS_WIN = OS === 'win32', IS_MAC = OS === 'darwin', IS_LINUX = OS === 'linux';
-const HUB_DIR = hubDir, DATA_DIR = env.VIDEOHUB_DATA_DIR || path.join(HUB_DIR,'data');
+const HUB_DIR = hubDir, DATA_DIR = env.TAKELOOP_DATA_DIR || path.join(HUB_DIR,'data');
 const writeJson = (f,j) => { fs.mkdirSync(path.dirname(f),{recursive:true}); fs.writeFileSync(f,JSON.stringify(j)); };
 const HOME = home;
 const DESKTOP = (() => {
@@ -25,7 +27,7 @@ const DOCUMENTS = (() => {
 const APPDATA = env.APPDATA || path.join(HOME, 'AppData', 'Roaming');
 const TEMP = temp;
 
-const dirs = { home:HOME,desktop:DESKTOP,documents:DOCUMENTS,config:APPDATA,temp:TEMP,guard:path.join(APPDATA,'RenderGuard') };
+const dirs = { home:HOME,desktop:DESKTOP,documents:DOCUMENTS,config:APPDATA,temp:TEMP,guard:path.join(APPDATA,BRAND.guardFolder) };
 function which(name, extra = []) {
   const dirs = (env.PATH || '').split(path.delimiter).concat(extra);
   for (const d of dirs) { const f = path.join(d, name); if (d && fs.existsSync(f)) return f; }
@@ -42,17 +44,17 @@ const TOOLS = {
 
 const findTool = name => name === 'ffmpeg' || name === 'ffprobe' ? (which(name+'.exe',['C:\\ffmpeg\\bin'])) : which(name) || which(name+'.exe');
 const findBrowser = () => {
- let override=null; try { if(env.VIDEOHUB_BROWSER && path.isAbsolute(env.VIDEOHUB_BROWSER) && fs.statSync(env.VIDEOHUB_BROWSER).isFile()) override=env.VIDEOHUB_BROWSER; }catch{}
+ let override=null; try { if(env.TAKELOOP_BROWSER && path.isAbsolute(env.TAKELOOP_BROWSER) && fs.statSync(env.TAKELOOP_BROWSER).isFile()) override=env.TAKELOOP_BROWSER; }catch{}
  return {edge:TOOLS.edge,chrome:TOOLS.chrome,chromium:null,path:override||TOOLS.edge||TOOLS.chrome};
 };
-function detached(file,args,opts={}) { if(env.VIDEOHUB_NO_WINDOW) return Promise.resolve(); return new Promise((resolve,reject)=>{try { const c=spawn(file,args,{detached:true,stdio:'ignore',windowsHide:true,...opts}); c.once('error',reject); c.once('spawn',()=>{c.unref();resolve();}); }catch(e){reject(e);} }); }
+function detached(file,args,opts={}) { if(env.TAKELOOP_NO_WINDOW) return Promise.resolve(); return new Promise((resolve,reject)=>{try { const c=spawn(file,args,{detached:true,stdio:'ignore',windowsHide:true,...opts}); c.once('error',reject); c.once('spawn',()=>{c.unref();resolve();}); }catch(e){reject(e);} }); }
 function openUrlWindow(url) { const exe=findBrowser().path; return exe ? detached(exe,['--app='+url],{windowsHide:false}) : detached('cmd',['/c','start','',url]); }
 function fileOpenPlan(target,{select=false}={}) { return { command:'explorer.exe',args:[select?'/select,"'+target+'"':'"'+target+'"'],opts:{windowsVerbatimArguments:true} }; }
 function reveal(target,{select=false}={}) { const p=fileOpenPlan(target,{select}); return detached(p.command,p.args,p.opts); }
 const openPath = target => reveal(target);
 const q = (s) => "'" + String(s ?? '').replace(/'/g, "''") + "'";
 function pickFolder({ start, title = 'Choose folder' } = {}) {
-  if (env.VIDEOHUB_NO_WINDOW) return Promise.resolve(null);
+  if (env.TAKELOOP_NO_WINDOW) return Promise.resolve(null);
   const inputFile = path.join(temp, `vh-pick-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
   writeJson(inputFile, { title, start });
   const ps = [
@@ -60,7 +62,7 @@ function pickFolder({ start, title = 'Choose folder' } = {}) {
     '[Console]::OutputEncoding = [Text.Encoding]::UTF8',
     `$request = Get-Content -LiteralPath ${q(inputFile)} -Raw -Encoding UTF8 | ConvertFrom-Json`,
     // Loads the installed WinForms assembly (nothing is compiled). An invisible topmost owner keeps the dialog in
-    // front of the VideoHub app window; title and start folder stay JSON data, never PowerShell source.
+    // front of the TakeLoop app window; title and start folder stay JSON data, never PowerShell source.
     'Add-Type -AssemblyName System.Windows.Forms',
     "$owner = New-Object Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false; FormBorderStyle = 'None'; Opacity = 0; Width = 1; Height = 1; StartPosition = 'CenterScreen' }",
     '$owner.Show(); $owner.Activate()',
@@ -152,7 +154,7 @@ function sizeOf(file) { const st=fs.lstatSync(file); return st.isDirectory() && 
 async function trash(paths) { const out=[]; const items=[]; for(const p of paths){const item=typeof p==='string'?{path:p}:p; try{items.push({...item,size:item.size??sizeOf(item.path)});}catch(e){out.push({path:item.path,ok:false,error:e.message});}} await recycleStream(items,(i,code,error)=>out.push({path:i.path,ok:code===0,code,error:error||(code===0?null:'Could not move to the Recycle Bin.')})); return out; }
 async function volumes() { const r=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command','Get-CimInstance Win32_Volume | Select-Object DriveLetter,Capacity,FreeSpace | ConvertTo-Json -Compress']); try { return [].concat(JSON.parse(r.stdout)).filter(x=>x.DriveLetter).map(x=>({mount:x.DriveLetter,freeBytes:+x.FreeSpace,totalBytes:+x.Capacity})); }catch{return [];} }
 function notify(title, body) {
-  if (env.VIDEOHUB_NO_WINDOW) return;
+  if (env.TAKELOOP_NO_WINDOW) return;
   const q = (s) => "'" + String(s || '').replace(/'/g, "''").slice(0, 200) + "'";
   const ps = [
     '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null',
@@ -237,17 +239,17 @@ async function mutateRunValue(name,expected,command) {
 async function getAutostartState() {
  const empty={exists:false,owned:false,command:null,install:null};
  try {
-  const value=await readRunValue('VideoHub');
+  const value=await readRunValue('TakeLoop');
   const tokens=windowsArgs(value.command), recognized=tokens?.length?launcherInstall(tokens[0],tokens.slice(1)):null;
   return {...empty,exists:value.exists,command:value.command,install:recognized?.install||null,...installOwnership(recognized?.install)};
  }catch(e){return {...empty,exists:null,error:e.message};}
 }
-const shortcutFallback=path.join(desktopDir||DESKTOP,'VideoHub.lnk');
+const shortcutFallback=path.join(desktopDir||DESKTOP,'TakeLoop.lnk');
 async function shortcutCommand(data) {
  const file=path.join(DATA_DIR,`shortcut-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
  writeJson(file,{...data,desktop:desktopDir});
  const ps=["$ErrorActionPreference = 'Stop'",'[Console]::OutputEncoding = [Text.Encoding]::UTF8',`$request = Get-Content -LiteralPath ${q(file)} -Raw -Encoding UTF8 | ConvertFrom-Json`,
-  '$shell = New-Object -ComObject WScript.Shell',"$desktop = if ($request.desktop) { [string]$request.desktop } else { [string]$shell.SpecialFolders.Item('Desktop') }", "if (-not [IO.Path]::IsPathRooted($desktop)) { throw 'Desktop location is unavailable.' }", "$path = [IO.Path]::Combine($desktop, 'VideoHub.lnk')",'$exists = [IO.File]::Exists($path)',
+  '$shell = New-Object -ComObject WScript.Shell',"$desktop = if ($request.desktop) { [string]$request.desktop } else { [string]$shell.SpecialFolders.Item('Desktop') }", "if (-not [IO.Path]::IsPathRooted($desktop)) { throw 'Desktop location is unavailable.' }", "$path = [IO.Path]::Combine($desktop, 'TakeLoop.lnk')",'$exists = [IO.File]::Exists($path)',
   "if ([IO.Directory]::Exists($path) -or ($exists -and ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint))) { throw 'Desktop shortcut is not a regular file; left unchanged.' }",'$link = $shell.CreateShortcut($path)',
   "if ($request.action -eq 'write') {",
   " if ($path -ine [string]$request.expected.path -or $exists -ne [bool]$request.expected.exists) { throw 'Desktop shortcut changed; left unchanged.' }",
@@ -264,7 +266,7 @@ async function getShortcut() {
  const empty={path:shortcutFallback,exists:false,owned:false,install:null,target:null,arguments:null};
  try {
   const value=await shortcutCommand({action:'read'});
-  if(!value||typeof value.exists!=='boolean'||!path.isAbsolute(value.path)||path.basename(value.path).toLowerCase()!=='videohub.lnk')throw new Error('Windows returned an invalid Desktop shortcut location.');
+  if(!value||typeof value.exists!=='boolean'||!path.isAbsolute(value.path)||path.basename(value.path).toLowerCase()!=='takeloop.lnk')throw new Error('Windows returned an invalid Desktop shortcut location.');
   if(value.exists&&(typeof value.target!=='string'||typeof value.arguments!=='string'||typeof value.stamp!=='string'||!Number.isFinite(value.size)))throw new Error('Desktop shortcut metadata is unreadable; left unchanged.');
   const recognized=value.exists?launcherInstall(value.target,windowsArgs(value.arguments)):null;
   return {...empty,...value,install:recognized?.install||null,kind:recognized?.kind||null,...installOwnership(recognized?.install)};
@@ -275,7 +277,7 @@ async function setShortcut(on) {
  if(current.exists&&!current.owned)throw new Error('Desktop shortcut belongs to another install; left unchanged.');
  if(on) {
   const icon=path.join(HUB_DIR,'data','app.ico');
-  const saved=await shortcutCommand({action:'write',expected:current,target:TOOLS.node,arguments:'"'+path.join(HUB_DIR,'scripts','install.mjs')+'" open',workingDirectory:HUB_DIR,description:'VideoHub local review studio',icon:fs.existsSync(icon)?icon:TOOLS.node});
+  const saved=await shortcutCommand({action:'write',expected:current,target:TOOLS.node,arguments:'"'+path.join(HUB_DIR,'scripts','install.mjs')+'" open',workingDirectory:HUB_DIR,description:'TakeLoop local review studio',icon:fs.existsSync(icon)?icon:TOOLS.node});
   if(saved?.saved!==true)throw new Error('Windows did not confirm the Desktop shortcut was saved.');
   return {path:current.path,changed:true,owned:true,exists:true};
  }
@@ -290,12 +292,12 @@ async function setAutostart(on) {
  if(current.error)throw new Error(current.error);
  if(current.exists&&!current.owned) throw new Error('Autostart belongs to another install; left unchanged.');
  if(!on&&!current.exists) return;
- return mutateRunValue('VideoHub',current,on?`"${TOOLS.node}" "${path.join(HUB_DIR,'scripts','install.mjs')}" open --server`:null);
+ return mutateRunValue('TakeLoop',current,on?`"${TOOLS.node}" "${path.join(HUB_DIR,'scripts','install.mjs')}" open --server`:null);
 }
 async function cleanupLegacyAutostart() {
- const state=await readRunValue('RenderGuard');
+ const state=await readRunValue(RETIRED_HELPER.runValue);
  const executable=windowsArgs(state.command)?.[0];
- if(executable&&['videohubagent.exe','renderguard.exe'].includes(path.basename(executable).toLowerCase())&&path.basename(path.dirname(executable)).toLowerCase()==='guard'&&installOwnership(path.dirname(path.dirname(executable))).owned) return mutateRunValue('RenderGuard',state,null);
+ if(executable&&RETIRED_HELPER.exeName.test(path.basename(executable))&&path.basename(path.dirname(executable)).toLowerCase()==='guard'&&installOwnership(path.dirname(path.dirname(executable))).owned) return mutateRunValue(RETIRED_HELPER.runValue,state,null);
 }
 const shellCommand=cmd=>({file:'cmd.exe',args:['/d','/s','/c','"'+cmd+'"'],opts:{windowsVerbatimArguments:true}});
 const renderSpawnOptions={windowsHide:true};
@@ -330,7 +332,7 @@ function createUnixPlatform({ osName: OS, env, home, temp, fs, os, path, spawn, 
     return null;
   }
   function userDir(kind) { if (!IS_MAC) try { const tool = findTool('xdg-user-dir'); if (tool) { const s = String(runSync(tool, [kind], { encoding: 'utf8', timeout: 3000 })).trim(); if (path.isAbsolute(s)) return s; } } catch { } return path.join(home, kind === 'DESKTOP' ? 'Desktop' : 'Documents'); }
-  const dirs = { home, desktop: userDir('DESKTOP'), documents: userDir('DOCUMENTS'), config: IS_MAC ? path.join(home, 'Library', 'Application Support', 'VideoHub') : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'videohub'), temp };
+  const dirs = { home, desktop: userDir('DESKTOP'), documents: userDir('DOCUMENTS'), config: IS_MAC ? path.join(home, 'Library', 'Application Support', 'TakeLoop') : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'takeloop'), temp };
   dirs.guard = dirs.config;
   function nativeExecutable(file) {
     try {
@@ -346,19 +348,19 @@ function createUnixPlatform({ osName: OS, env, home, temp, fs, os, path, spawn, 
   function findBrowser() {
     const app = name => ['/Applications', path.join(home, 'Applications')].map(dir => path.join(dir, name + '.app', 'Contents', 'MacOS', name)).find(nativeExecutable) || null;
     const edge = IS_MAC ? app('Microsoft Edge') : nativeBrowser(['microsoft-edge', 'microsoft-edge-stable']), chrome = IS_MAC ? app('Google Chrome') : nativeBrowser(['google-chrome', 'google-chrome-stable']), chromium = IS_MAC ? app('Chromium') : nativeBrowser(['chromium', 'chromium-browser']);
-    const override = env.VIDEOHUB_BROWSER;
+    const override = env.TAKELOOP_BROWSER;
     return { edge, chrome, chromium, path: nativeExecutable(override) ? override : edge || chrome || chromium };
   }
   const browser = findBrowser();
   const TOOLS = { ffmpeg: findTool('ffmpeg') || 'ffmpeg', ffprobe: findTool('ffprobe') || 'ffprobe', node: nodePath, ...browser };
   function launch(file, args) {
-    if (env.VIDEOHUB_NO_WINDOW) return Promise.resolve();
+    if (env.TAKELOOP_NO_WINDOW) return Promise.resolve();
     return new Promise((resolve, reject) => { try { const c = spawn(file, args, { detached: true, stdio: 'ignore' }); c.once('error', reject); c.once('spawn', () => { c.unref(); resolve(); }); } catch (e) { reject(e); } });
   }
   function fileOpenPlan(target, { select = false } = {}) { return IS_MAC ? { command: 'open', args: [...(select ? ['-R'] : []), target] } : { command: 'xdg-open', args: [select ? path.dirname(target) : target] }; }
   const openPath = target => launch(IS_MAC ? 'open' : 'xdg-open', [target]);
   async function reveal(target, { select = false } = {}) {
-    if (env.VIDEOHUB_NO_WINDOW) return;
+    if (env.TAKELOOP_NO_WINDOW) return;
     if (!IS_MAC && select && findTool('gdbus')) {
       const uri = 'file://' + target.split('/').map(encodeURIComponent).join('/');
       const r = await run('gdbus', ['call', '--session', '--dest', 'org.freedesktop.FileManager1', '--object-path', '/org/freedesktop/FileManager1', '--method', 'org.freedesktop.FileManager1.ShowItems', JSON.stringify([uri]), '']);
@@ -373,7 +375,7 @@ function createUnixPlatform({ osName: OS, env, home, temp, fs, os, path, spawn, 
   };
   async function pickFolder({ title = 'Choose folder', start = '' } = {}) {
     if (IS_MAC) {
-      if (env.VIDEOHUB_NO_WINDOW) return null;
+      if (env.TAKELOOP_NO_WINDOW) return null;
       let initial = home; try { if (start && fs.statSync(start).isDirectory()) initial = start; } catch { }
       const script = 'on run argv\nreturn POSIX path of (choose folder with prompt (item 1 of argv) default location (POSIX file (item 2 of argv)))\nend run';
       const r = await run('osascript', ['-e', script, '--', String(title), initial]);
@@ -381,7 +383,7 @@ function createUnixPlatform({ osName: OS, env, home, temp, fs, os, path, spawn, 
     }
     const zenity = findTool('zenity'), kdialog = findTool('kdialog');
     if (!zenity && !kdialog) return { unsupported: true };
-    if (env.VIDEOHUB_NO_WINDOW) return null;
+    if (env.TAKELOOP_NO_WINDOW) return null;
     const r = zenity ? await run(zenity, ['--file-selection', '--directory', '--title=' + title, ...(start ? ['--filename=' + start.replace(/\/$/, '') + '/'] : [])]) : await run(kdialog, ['--getexistingdirectory', start || home, '--title', title]);
     return r.code === 0 ? r.stdout.replace(/\r?\n$/, '') || null : null;
   }
@@ -438,7 +440,7 @@ function createUnixPlatform({ osName: OS, env, home, temp, fs, os, path, spawn, 
   }
   async function recycleStream(items, onItem) { for (const item of items) { const [r] = await trash([item]); onItem(item, r.ok ? 0 : -3, r.error); } }
   function notify(title, body) {
-    if (env.VIDEOHUB_NO_WINDOW) return;
+    if (env.TAKELOOP_NO_WINDOW) return;
     const tool = IS_MAC ? 'osascript' : findTool('notify-send'); if (!tool) return;
     const args = IS_MAC ? ['-e', 'on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run', '--', String(title), String(body)] : [String(title), String(body)];
     try { Promise.resolve(run(tool, args)).catch(() => {}); } catch { }
@@ -499,17 +501,17 @@ function createUnixPlatform({ osName: OS, env, home, temp, fs, os, path, spawn, 
     if (failure) throw new Error(failure);
     return { cpuAffinity: !!taskset, priority: true };
   }
-  const startupFile = IS_MAC ? path.join(home, 'Library', 'LaunchAgents', 'com.videohub.hub.plist') : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'autostart', 'videohub.desktop');
+  const startupFile = IS_MAC ? path.join(home, 'Library', 'LaunchAgents', 'com.takeloop.hub.plist') : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'autostart', 'takeloop.desktop');
   const desktopQuote = s => '"' + String(s).replace(/[%]/g, '%%').replace(/[\\"$`]/g, '\\$&') + '"';
-  const desktopEntry = (server = false) => `[Desktop Entry]\nType=Application\nName=VideoHub\nComment=Local video review studio\nExec=${desktopQuote(process.execPath)} ${desktopQuote(path.join(hubDir,'scripts','install.mjs'))} open${server ? ' --server' : ''}\nIcon=${path.join(hubDir,'ui','icon.svg')}\nTerminal=false\nCategories=AudioVideo;Video;\nX-VideoHub-Install=${hubDir}\n`;
+  const desktopEntry = (server = false) => `[Desktop Entry]\nType=Application\nName=TakeLoop\nComment=Local video review studio\nExec=${desktopQuote(process.execPath)} ${desktopQuote(path.join(hubDir,'scripts','install.mjs'))} open${server ? ' --server' : ''}\nIcon=${path.join(hubDir,'ui','icon.svg')}\nTerminal=false\nCategories=AudioVideo;Video;\nX-TakeLoop-Install=${hubDir}\n`;
   const xml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-  const launchAgent = () => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>com.videohub.hub</string>\n<key>ProgramArguments</key><array><string>${xml(TOOLS.node)}</string><string>${xml(path.join(hubDir,'server','hub.js'))}</string></array>\n<key>WorkingDirectory</key><string>${xml(hubDir)}</string>\n<key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(toolDirs.join(':'))}</string></dict>\n<key>RunAtLoad</key><true/>\n<key>VideoHubInstall</key><string>${xml(hubDir)}</string>\n</dict></plist>\n`;
-  const ownsStartup = () => { try { const data = String(fs.readFileSync(startupFile, 'utf8')); return IS_MAC ? data.includes('<key>VideoHubInstall</key><string>' + xml(hubDir) + '</string>') : data.includes('X-VideoHub-Install=' + hubDir + '\n'); } catch { return false; } };
+  const launchAgent = () => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>com.takeloop.hub</string>\n<key>ProgramArguments</key><array><string>${xml(TOOLS.node)}</string><string>${xml(path.join(hubDir,'server','hub.js'))}</string></array>\n<key>WorkingDirectory</key><string>${xml(hubDir)}</string>\n<key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(toolDirs.join(':'))}</string></dict>\n<key>RunAtLoad</key><true/>\n<key>TakeLoopInstall</key><string>${xml(hubDir)}</string>\n</dict></plist>\n`;
+  const ownsStartup = () => { try { const data = String(fs.readFileSync(startupFile, 'utf8')); return IS_MAC ? data.includes('<key>TakeLoopInstall</key><string>' + xml(hubDir) + '</string>') : data.includes('X-TakeLoop-Install=' + hubDir + '\n'); } catch { return false; } };
   const launchDomain = () => { const id = uid(); if (id == null) throw new Error('The login user is unavailable; autostart was left unchanged.'); return 'gui/' + id; };
   const getAutostart = async () => {
     if (!ownsStartup()) return false;
     if (!IS_MAC) return true;
-    try { return (await run('launchctl', ['print', launchDomain() + '/com.videohub.hub'])).code === 0; } catch { return false; }
+    try { return (await run('launchctl', ['print', launchDomain() + '/com.takeloop.hub'])).code === 0; } catch { return false; }
   };
   async function setAutostart(on) {
     if (exists(startupFile) && !ownsStartup()) throw new Error('Autostart belongs to another install; left unchanged.');

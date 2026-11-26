@@ -11,6 +11,7 @@ import * as jobs from './jobs.js';
 import { guardState } from './guard.js';
 import { sameContent, isVersioned, freedBytes, refusal } from './finish.js';
 import { DATA_DIR, TEMP, timeSlice, fingerprint, processAlive, shortPath, now, isInside, norm } from './util.js';
+import { filmMetaDir } from './compat.js';
 
 const DONE = new Set(['approved', 'published', 'archived', 'done']);
 // Presets for "Clean render leftovers in all projects" (each candidate carries one):
@@ -28,7 +29,7 @@ const LOG = path.join(DATA_DIR, 'janitor-log.jsonl');
 let hooks = { linkGoes: () => false, skillDirs: () => [] };
 export const configure = o => { hooks = { ...hooks, ...o }; };
 const freedOf = (size, nlink, file) => freedBytes(size, nlink, file, f => { try { return !!hooks.linkGoes(f); } catch { return false; } });
-// the render leftovers VideoHub asks about by itself (server/leftovers.js, the banner's "Clean now"): intermediates and
+// the render leftovers TakeLoop asks about by itself (server/leftovers.js, the banner's "Clean now"): intermediates and
 // copies that are never needed again. QA pictures, old versions and note pictures stay on the Cleanup page only.
 export const PROMPT_RULES = new Set(['silent', 'renderCopy', 'oldChunks', 'leftover', 'staleChunks']);
 
@@ -72,7 +73,7 @@ const cid = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10);
 
 // a project with a render running right now is left alone
 function busyWhy(p) {
-  if (jobs.list().some(j => j.project === p.id && (j.state === 'running' || j.state === 'queued'))) return 'a render is in the VideoHub queue';
+  if (jobs.list().some(j => j.project === p.id && (j.state === 'running' || j.state === 'queued'))) return 'a render is in the TakeLoop queue';
   try { const g = guardState(); if (g.running && (g.renders || []).some(r => [r.project, r.dir, r.cwd, r.path].some(x => typeof x === 'string' && x && (isInside(x, p.path) || isInside(p.path, x))))) return 'currently rendering'; } catch { }
   for (const f of [path.join('render', 'log.txt'), 'render.log', 'render_log.txt']) { try { if (Date.now() - fs.statSync(path.join(p.path, f)).mtimeMs < 10 * 60e3) return 'render log updated in the last 10 minutes'; } catch { } }
   try { if (fs.readdirSync(path.join(p.outDir || p.path, 'render', 'chunks')).some(f => f.endsWith('.tmp.mp4') && Date.now() - fs.statSync(path.join(p.outDir || p.path, 'render', 'chunks', f)).mtimeMs < 10 * 60e3)) return 'unfinished render chunk found (a render may still be running)'; } catch { }
@@ -219,7 +220,7 @@ async function computeCandidates() {
       }
     }
     // 4b. approved notes: the small close-up stays, the full frames go once the note is old enough
-    const nf = path.join(p.path, '.videohub', 'notes.json');
+    const nf = path.join(filmMetaDir(p.path), 'notes.json');
     if (exists(nf)) {
       let ns = []; try { ns = JSON.parse(fs.readFileSync(nf, 'utf8')); } catch { }
       const cut = Date.now() - cfg.snapsMaxAgeDays * 864e5;
@@ -348,7 +349,7 @@ async function archiveOne(i) {
   return dest;
 }
 
-// project folders to the Recycle Bin (VideoHub's "Delete folder"): same SHFileOperation path, Bin size check, log
+// project folders to the Recycle Bin (TakeLoop's "Delete folder"): same SHFileOperation path, Bin size check, log
 export async function recyclePaths(items) {
   const res = new Map();
   await recycleStream(items, (it, code, err) => { res.set(it.path, code === 0 ? null : (err || why(code))); });

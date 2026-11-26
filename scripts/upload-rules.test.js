@@ -1,5 +1,5 @@
 // The repo is published by dragging files into GitHub's browser upload, which drops every name that starts with a dot.
-// Nothing VideoHub needs may have such a name, or it goes missing on GitHub without any error.
+// Nothing TakeLoop needs may have such a name, or it goes missing on GitHub without any error.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -11,12 +11,12 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LOCAL = new Set(['.git', '.github', '.test-tmp', 'node_modules', 'data']);   // .github is optional CI; browser uploads must add it separately.
 
 test('the browser-upload rule', () => {
-  assert.equal(droppedByBrowser('examples/hello-film/.videohub/project.json'), true);
+  assert.equal(droppedByBrowser('examples/hello-film/.takeloop/project.json'), true);
   assert.equal(droppedByBrowser('.gitignore'), true);
-  assert.equal(droppedByBrowser('examples/hello-film/videohub-project.json'), false);
+  assert.equal(droppedByBrowser('examples/hello-film/takeloop-project.json'), false);
 });
 
-test('no file VideoHub needs starts with a dot (GitHub\'s browser upload would drop it)', () => {
+test('no file TakeLoop needs starts with a dot (GitHub\'s browser upload would drop it)', () => {
   const bad = [];
   (function walk(d, rel) {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -31,7 +31,7 @@ test('no file VideoHub needs starts with a dot (GitHub\'s browser upload would d
 });
 
 test('the example film keeps its settings in a visible file', () => {
-  const pj = JSON.parse(fs.readFileSync(path.join(root, 'examples', 'hello-film', 'videohub-project.json'), 'utf8'));
+  const pj = JSON.parse(fs.readFileSync(path.join(root, 'examples', 'hello-film', 'takeloop-project.json'), 'utf8'));
   assert.equal(pj.render.env.DUR, '10');
 });
 
@@ -47,11 +47,14 @@ test('uploads leave out installed packages, data, scratch folders and .git', () 
 
 test('an upload needs the desktop shell sources, the docs and README\'s screenshots', () => {
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  // the upstream screenshots showed the old name and were removed; new ones come with the v0.1 screenshot pass
   const shots = readmeImages(readme);
-  assert.ok(shots.length >= 7, 'README shows the screenshots');
+  assert.deepEqual(readmeImages('![a](docs/screenshots/a.png) x ![b](docs/screenshots/b.png)'), ['docs/screenshots/a.png', 'docs/screenshots/b.png']);
   assert.deepEqual(missingFromUpload([...REQUIRED_IN_UPLOAD, ...shots], readme), []);
+  assert.deepEqual(missingFromUpload(REQUIRED_IN_UPLOAD, '![a](docs/screenshots/a.png)'), ['docs/screenshots/a.png']);
   assert.deepEqual(missingFromUpload(REQUIRED_IN_UPLOAD.filter(f => f !== 'desktop/main.js'), ''), ['desktop/main.js']);
   for (const f of [...REQUIRED_IN_UPLOAD, ...shots]) assert.ok(fs.existsSync(path.join(root, f)), f + ' exists');
-  const onDisk = fs.readdirSync(path.join(root, 'docs', 'screenshots')).filter(f => f.endsWith('.png') && !f.endsWith('.tmp.png')).map(f => 'docs/screenshots/' + f);
+  const dir = path.join(root, 'docs', 'screenshots');
+  const onDisk = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).filter(f => f.endsWith('.png') && !f.endsWith('.tmp.png')).map(f => 'docs/screenshots/' + f);
   assert.deepEqual(onDisk.filter(f => !shots.includes(f)), [], 'no screenshot is left unused');
 });

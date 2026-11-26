@@ -1,44 +1,44 @@
 // Renders the film to MP4 in 2-second chunks with headless Edge/Chrome (puppeteer-core) + ffmpeg.
 //
 //   node render.js [workers]          → render/chunks/c_000.mp4 … (+ render/video.mp4 and render/<name>.mp4 when run by hand)
-//   ONLY=2,3 node render.js           → re-renders only chunks 2 and 3 (VideoHub's partial re-render)
+//   ONLY=2,3 node render.js           → re-renders only chunks 2 and 3 (TakeLoop's partial re-render)
 //   PREVIEW=1 node render.js          → half size, 30 fps, render/preview/video.mp4 (quick look)
 //   node render.js snap 1.5 4 8.2     → snaps/<t>.jpg stills
 //
-// What VideoHub reads from this file (docs/PROJECT-CONTRACT.md): FPS, CH (frames per chunk) and the word "chunks" make
+// What TakeLoop reads from this file (docs/PROJECT-CONTRACT.md): FPS, CH (frames per chunk) and the word "chunks" make
 // it a chunked ("family A") script; process.env.ONLY means it can re-render single chunks; VW/VH give the size;
-// PAGE is the page it opens. VideoHub runs it as `node render.js <workers>` in this folder with DUR, WK, ONLY, PREVIEW,
-// FPS, VIDEOHUB_ENCODER and VIDEOHUB_JOB in the environment, then joins the chunks and adds the sound itself (audio/mix.wav,
-// or .videohub/project.json render.mux): with VIDEOHUB_JOB set this script stops after the chunks. Keep those names if you
+// PAGE is the page it opens. TakeLoop runs it as `node render.js <workers>` in this folder with DUR, WK, ONLY, PREVIEW,
+// FPS, TAKELOOP_ENCODER and TAKELOOP_JOB in the environment, then joins the chunks and adds the sound itself (audio/mix.wav,
+// or .takeloop/project.json render.mux): with TAKELOOP_JOB set this script stops after the chunks. Keep those names if you
 // adapt this script.
 //
-// Speed (docs/RENDER-SPEED.md in the VideoHub folder):
+// Speed (docs/RENDER-SPEED.md in the TakeLoop folder):
 // - Frames: when the page has one canvas of exactly VW x VH that holds the whole picture (this template does), its
 //   pixels are read straight from the canvas, handed to a Web Worker and sent to this script over a local WebSocket;
 //   ffmpeg gets raw RGBA (lossless, no JPEG). Any other page is captured as PNG screenshots (also lossless).
-//   VIDEOHUB_TRANSPORT=png forces screenshots (the WebSocket server is built in: no package needed). Every frame is a pure function of t, so workers can render in parallel.
-// - Encoder: VIDEOHUB_ENCODER = auto | nvenc | amf | qsv | x264 (auto: the first graphics-card encoder whose test
+//   TAKELOOP_TRANSPORT=png forces screenshots (the WebSocket server is built in: no package needed). Every frame is a pure function of t, so workers can render in parallel.
+// - Encoder: TAKELOOP_ENCODER = auto | nvenc | amf | qsv | x264 (auto: the first graphics-card encoder whose test
 //   encode works, else x264). A named encoder that does not work here falls back to x264.
 'use strict';
 const fs = require('fs'), path = require('path'), os = require('os');
 const { spawn, spawnSync, execFileSync } = require('child_process');
 const { pathToFileURL } = require('url');
 
-// a package from this folder's node_modules, else the one VideoHub ships with (VIDEOHUB_DIR is set by the queue)
+// a package from this folder's node_modules, else the one TakeLoop ships with (TAKELOOP_DIR is set by the queue)
 function load(name, near) {
   const tries = [() => require(name)];
-  for (const d of [process.env.VIDEOHUB_DIR, process.env.VIDEOHUB_HOME, near].filter(Boolean)) tries.push(() => require(require.resolve(name, { paths: [d] })));
+  for (const d of [process.env.TAKELOOP_DIR, process.env.TAKELOOP_HOME, near].filter(Boolean)) tries.push(() => require(require.resolve(name, { paths: [d] })));
   for (const t of tries) { try { return t(); } catch (e) { } }
   return null;
 }
 function loadPuppeteer() {
   const p = load('puppeteer-core'); if (p) return p;
-  console.error('puppeteer-core not found: run "npm install" in this folder (or render through VideoHub, which ships it).');
+  console.error('puppeteer-core not found: run "npm install" in this folder (or render through TakeLoop, which ships it).');
   process.exit(2);
 }
-// the browser: CHROME env (the film's own choice), else the hub's browser (VIDEOHUB_BROWSER), else Edge/Chrome/Chromium
+// the browser: CHROME env (the film's own choice), else the hub's browser (TAKELOOP_BROWSER), else Edge/Chrome/Chromium
 function browserPath() {
-  const c = [process.env.CHROME, process.env.VIDEOHUB_BROWSER,
+  const c = [process.env.CHROME, process.env.TAKELOOP_BROWSER,
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', 'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
     'C:/Program Files/Google/Chrome/Application/chrome.exe', path.join(os.homedir(), 'AppData/Local/Google/Chrome/Application/chrome.exe')].filter(Boolean);
   for (const dir of (process.env.PATH || '').split(path.delimiter)) for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'microsoft-edge', 'microsoft-edge-stable']) { if (dir && !/snap|flatpak/i.test(dir)) c.push(path.join(dir, name)); }
@@ -48,7 +48,7 @@ function browserPath() {
     try { const real = fs.realpathSync(x), st = fs.statSync(real); if (!st.isFile() || /[\\/](snap|flatpak)[\\/]/i.test(real)) return false; fs.accessSync(real, fs.constants.X_OK); if (st.size < 65536 && /snap run|\/snap\/|flatpak run/.test(String(fs.readFileSync(real, 'utf8')))) return false; } catch { return false; }
     return true;
   });
-  if (!f) { console.error('No native Edge, Chrome or Chromium found (set VIDEOHUB_BROWSER to its executable).'); process.exit(2); }
+  if (!f) { console.error('No native Edge, Chrome or Chromium found (set TAKELOOP_BROWSER to its executable).'); process.exit(2); }
   return f;
 }
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
@@ -58,12 +58,12 @@ const FPS = +(process.env.FPS || 30), DUR = +(process.env.DUR || 10), CH = 60, V
 const PAGE = process.env.PAGE || 'index.html';
 const fps = PREVIEW ? Math.min(FPS, 30) : FPS, scale = PREVIEW ? 0.5 : 1, TOTAL = Math.round(DUR * fps);
 const OUT = PREVIEW ? path.resolve('render/preview') : path.resolve('render/chunks');
-// what happens once the chunks are made: a preview is renamed, a partial render stops, a render run by VideoHub's queue
-// (VIDEOHUB_JOB) stops too (the queue joins the chunks and lays the sound itself: doing it here as well only wrote the
+// what happens once the chunks are made: a preview is renamed, a partial render stops, a render run by TakeLoop's queue
+// (TAKELOOP_JOB) stops too (the queue joins the chunks and lays the sound itself: doing it here as well only wrote the
 // same film a second time), and a render run by hand joins the chunks and adds audio/mix.wav
-const afterChunks = env => env.PREVIEW === '1' ? 'preview' : env.ONLY ? 'partial' : env.VIDEOHUB_JOB ? 'queue' : 'join';
+const afterChunks = env => env.PREVIEW === '1' ? 'preview' : env.ONLY ? 'partial' : env.TAKELOOP_JOB ? 'queue' : 'join';
 
-// ---------- encoders (the same table as VideoHub's server/encoders.js; quality checked against a lossless reference)
+// ---------- encoders (the same table as TakeLoop's server/encoders.js; quality checked against a lossless reference)
 const ENCODER_ARGS = {
   nvenc: [['-c:v', 'h264_nvenc', '-preset', 'p7', '-tune', 'hq', '-rc', 'vbr', '-cq', '20', '-b:v', '0', '-maxrate', '250M', '-bufsize', '500M', '-level', '5.2', '-spatial-aq', '1', '-temporal-aq', '1', '-rc-lookahead', '32', '-bf', '3', '-b_ref_mode', 'middle']],
   amf: [['-c:v', 'h264_amf', '-usage', 'transcoding', '-quality', 'quality', '-rc', 'cqp', '-qp_i', '14', '-qp_p', '16', '-qp_b', '18', '-bf', '3'],
@@ -76,10 +76,10 @@ const ENCODER_ARGS = {
 };
 const probe = args => spawnSync(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=gray:s=640x360:r=30', '-frames:v', '5', '-pix_fmt', 'yuv420p', ...args, '-f', 'null', '-'], { stdio: 'ignore', timeout: 20000, windowsHide: true }).status === 0;
 function pickEncoder() {
-  const want = String(process.env.VIDEOHUB_ENCODER || 'auto').toLowerCase();
+  const want = String(process.env.TAKELOOP_ENCODER || 'auto').toLowerCase();
   const works = n => { const candidates = ENCODER_ARGS[n] || []; return (n === 'videotoolbox' && os.arch?.() !== 'arm64' ? [...candidates].reverse() : candidates).find(probe) || null; };
   if (want === 'x264' || want === 'lossless') return { name: want, args: ENCODER_ARGS[want][0] };
-  for (const n of want === 'auto' ? (process.env.VIDEOHUB_ENCODER_ORDER?.split(',') || ({ Linux: ['nvenc', 'vaapi', 'qsv'], Darwin: ['videotoolbox'] })[os.type?.()] || ['nvenc', 'amf', 'qsv']) : [want]) { const a = works(n); if (a) return { name: n, args: a }; }
+  for (const n of want === 'auto' ? (process.env.TAKELOOP_ENCODER_ORDER?.split(',') || ({ Linux: ['nvenc', 'vaapi', 'qsv'], Darwin: ['videotoolbox'] })[os.type?.()] || ['nvenc', 'amf', 'qsv']) : [want]) { const a = works(n); if (a) return { name: n, args: a }; }
   if (want !== 'auto') console.log(`encoder ${want} does not work on this PC: using x264`);
   return { name: 'x264', args: ENCODER_ARGS.x264[0] };
 }
@@ -169,7 +169,7 @@ async function openPage(br, sockets, id) {
     return Buffer.from(data, 'base64');
   };
   let raw = null;
-  if (sockets && process.env.VIDEOHUB_TRANSPORT !== 'png') {
+  if (sockets && process.env.TAKELOOP_TRANSPORT !== 'png') {
     const why = await p.evaluate(pageRaw, VW, VH, `ws://127.0.0.1:${sockets.port}/?w=${id}`).catch(e => 'page check failed: ' + e.message);
     if (why) console.log(`[w${id}] frames: PNG screenshots (${why})`);
     else {
@@ -286,12 +286,12 @@ async function shotChunk(w, a, b, tmp, hold) {
   const chunkFrames = PREVIEW ? TOTAL : CH, nCh = Math.ceil(TOTAL / chunkFrames);
   const cf = c => path.join(OUT, `c_${String(c).padStart(3, '0')}.mp4`);
   const only = !PREVIEW && process.env.ONLY ? process.env.ONLY.split(',').map(Number) : null;
-  // a chunk already on disk is kept (a stopped render resumes); VideoHub moves the chunks it wants again out of the way
+  // a chunk already on disk is kept (a stopped render resumes); TakeLoop moves the chunks it wants again out of the way
   const queue = []; for (let c = 0; c < nCh; c++) if ((PREVIEW || !fs.existsSync(cf(c))) && (!only || only.includes(c))) queue.push(c);
-  console.log(`${queue.length}/${nCh} chunks to render`);   // VideoHub reads this line and the "chunk N ok — D done" ones for its progress bar
+  console.log(`${queue.length}/${nCh} chunks to render`);   // TakeLoop reads this line and the "chunk N ok — D done" ones for its progress bar
   if (!queue.length) { console.log('done 0s'); return; }
   ENC = pickEncoder(); console.log(`encoder: ${ENC.name} (${ENC.args[1]})`);
-  const sockets = process.env.VIDEOHUB_TRANSPORT === 'png' ? null : await frameServer().catch(e => { console.log('frames: PNG screenshots (' + e.message + ')'); return null; });
+  const sockets = process.env.TAKELOOP_TRANSPORT === 'png' ? null : await frameServer().catch(e => { console.log('frames: PNG screenshots (' + e.message + ')'); return null; });
   const T0 = Date.now(); let done = 0, frames = 0;
   // a chunk that takes far longer than it should (a hung page or ffmpeg) is killed and rendered again, up to 3 times
   const budget = n => 60000 + n * 2000;
@@ -328,7 +328,7 @@ async function shotChunk(w, a, b, tmp, hold) {
   const next = afterChunks(process.env);
   if (next === 'preview') { fs.renameSync(cf(0), path.join(OUT, 'video.mp4')); console.log('preview done: render/preview/video.mp4'); return; }
   if (next === 'partial') { console.log('partial done'); return; }
-  if (next === 'queue') { console.log('chunks done: VideoHub joins them and adds the sound'); return; }
+  if (next === 'queue') { console.log('chunks done: TakeLoop joins them and adds the sound'); return; }
   // run by hand: the joined picture, and the film with its sound
   fs.writeFileSync('render/list.txt', Array.from({ length: nCh }, (_, c) => `file '${cf(c).split(path.sep).join('/')}'`).join('\n'));
   execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', 'render/list.txt', '-c', 'copy', 'render/video.mp4']);

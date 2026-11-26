@@ -26,7 +26,7 @@ function film() {
   for (let i = 0; i < 40; i++) put(path.join(dir, 'node_modules', 'pkg', `f${i}.js`), 1, 3);
   put(path.join(dir, '.git', 'HEAD'), 10); put(path.join(dir, '.git', 'objects', 'aa'), 10);
   for (let i = 0; i < 450; i++) put(path.join(dir, 'dump', `x${i}.txt`), 1, 3);   // an unknown folder with very many files
-  put(path.join(dir, '.videohub', 'notes.json'), 10, 3);
+  put(path.join(dir, '.takeloop', 'notes.json'), 10, 3);
   const outputs = [
     { path: path.join(dir, 'watch_v2.mp4'), rel: 'watch_v2.mp4', name: 'watch_v2.mp4', size: 2100, mtime: NOW, role: 'final', dur: 42 },
     { path: path.join(dir, 'watch_v1.mp4'), rel: 'watch_v1.mp4', name: 'watch_v1.mp4', size: 2000, mtime: NOW - 2 * DAY, role: 'final', dur: 41 },
@@ -67,7 +67,7 @@ test('a film folder grouped: renders from the scan, leftovers exactly as janitor
   assert.equal(L.rows.find(x => x.leftover.id === 'c2').leftover.partial, true, 'scripts in the QA folder stay');
   // generated folders: one row each, counted; qa keeps only its script; .git is not looked at
   const gen = Object.fromEntries(G(r, 'generated').rows.map(x => [x.rel, x.count]));
-  assert.deepEqual(gen, { 'render/chunks': 30, node_modules: 40, dump: 450, qa: 1, '.videohub': 1 });
+  assert.deepEqual(gen, { 'render/chunks': 30, node_modules: 40, dump: 450, qa: 1, '.takeloop': 1 });
   assert.equal(G(r, 'generated').rows.find(x => x.rel === 'dump').hint, 'Many files');
   assert.ok(!JSON.stringify(r).includes('.git'), '.git is skipped');
   assert.deepEqual(rels(r, 'other'), ['weird.bin']);

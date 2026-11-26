@@ -1,4 +1,4 @@
-// VideoHub desktop shell (optional): one window on the local hub. It reuses a running hub or starts one the way
+// TakeLoop desktop shell (optional): one window on the local hub. It reuses a running hub or starts one the way
 // open.cmd does (installed Node, detached, hidden) and never stops it: renders may be running, and the hub exits by
 // itself when nothing uses it. Only the hub's own address opens inside the window; other web links go to the default
 // browser. Run it with `npm install` and `npm start` in this folder.
@@ -10,14 +10,14 @@ import { fileURLToPath } from 'node:url';
 import { hubPort, hubOrigin, isHubUrl, externalUrl, findNode, hubLaunch, ping, restoreBounds, backgroundColor } from './hub-link.js';
 
 const HUB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const log = (...a) => console.log('[VideoHub desktop]', ...a);
+const log = (...a) => console.log('[TakeLoop desktop]', ...a);
 const delay = ms => new Promise(r => setTimeout(r, ms));
 
-// Electron's own files (cache, window place) live in "VideoHub Desktop", apart from the hub's settings folders.
+// Electron's own files (cache, window place) live in "TakeLoop Desktop", apart from the hub's settings folders.
 // --user-data-dir=<folder> points it elsewhere (tests); the single-instance lock belongs to that folder.
-app.setName('VideoHub');
+app.setName('TakeLoop');
 const userDir = app.commandLine.getSwitchValue('user-data-dir');
-app.setPath('userData', userDir ? path.resolve(userDir) : path.join(app.getPath('appData'), 'VideoHub Desktop'));
+app.setPath('userData', userDir ? path.resolve(userDir) : path.join(app.getPath('appData'), 'TakeLoop Desktop'));
 const stateFile = () => path.join(app.getPath('userData'), 'window-state.json');
 
 let win = null, origin = '';
@@ -41,7 +41,7 @@ async function start() {
   const bg = backgroundColor(readText(path.join(HUB_DIR, 'ui', 'style.css')));
   const place = restoreBounds(readJson(stateFile()), screen.getAllDisplays().map(d => d.workArea));
   win = new BrowserWindow({
-    ...place, minWidth: 800, minHeight: 560, show: false, backgroundColor: bg, title: 'VideoHub', autoHideMenuBar: true,
+    ...place, minWidth: 800, minHeight: 560, show: false, backgroundColor: bg, title: 'TakeLoop', autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false },
   });
   if (place.maximized) win.maximize();
@@ -53,7 +53,7 @@ async function start() {
   win.on('close', () => { clearTimeout(saveTimer); saveState(win); });
   win.on('closed', () => { clearTimeout(saveTimer); win = null; });
   appIcon().then(img => { if (img && win) win.setIcon(img); }).catch(() => { });
-  await win.loadURL(splash(bg, 'Starting VideoHub…'));
+  await win.loadURL(splash(bg, 'Starting TakeLoop…'));
   try { await ensureHub(); }
   catch (e) { return fail(e.message); }
   if (win) win.loadURL(origin + '/');
@@ -62,10 +62,10 @@ async function start() {
 // a running hub on the port, or start one and wait for it (20 s)
 async function ensureHub() {
   let p = await ping(origin);
-  if (p?.other) throw new Error(`Another program answers on ${origin}. Set "port" in VideoHub's data/config.json or close that program.`);
+  if (p?.other) throw new Error(`Another program answers on ${origin}. Set "port" in TakeLoop's data/config.json or close that program.`);
   if (p) return p;
   const node = findNode();
-  if (!node) throw new Error('Node.js was not found on this computer. Install Node.js 22 or newer, or start VideoHub with open.cmd / open.sh first.');
+  if (!node) throw new Error('Node.js was not found on this computer. Install Node.js 22 or newer, or start TakeLoop with open.cmd / open.sh first.');
   const l = hubLaunch({ hubDir: HUB_DIR, node });
   log('starting the hub:', l.args[0]);
   let failed = null;
@@ -78,7 +78,7 @@ async function ensureHub() {
     if (p?.other) throw new Error(`Another program took ${origin}.`);
     if (p) return p;
   }
-  throw new Error('VideoHub did not start: ' + (failed?.message || 'check Node.js and data/config.json'));
+  throw new Error('TakeLoop did not start: ' + (failed?.message || 'check Node.js and data/config.json'));
 }
 
 // every page and popup: the hub's address stays inside, web links go to the default browser, nothing else opens
@@ -141,12 +141,12 @@ async function appIcon() {
 }
 
 function splash(bg, text) {
-  const html = `<!doctype html><meta charset="utf-8"><title>VideoHub</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:${bg};color:#8a8f9c;font:14px system-ui,sans-serif">${text}</body>`;
+  const html = `<!doctype html><meta charset="utf-8"><title>TakeLoop</title><body style="margin:0;height:100vh;display:grid;place-items:center;background:${bg};color:#8a8f9c;font:14px system-ui,sans-serif">${text}</body>`;
   return 'data:text/html;base64,' + Buffer.from(html).toString('base64');
 }
 function fail(message) {
   log(message);
-  dialog.showErrorBox('VideoHub', message);
+  dialog.showErrorBox('TakeLoop', message);
   app.quit();
 }
 function readText(f) { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } }

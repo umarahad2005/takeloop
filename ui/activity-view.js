@@ -55,7 +55,7 @@ export function estimateText(est, now = Date.now()) {
 }
 // one sentence: what the session is doing (or did last)
 export function doingText(s) {
-  if (s.state === 'waiting' && s.hubWait) return 'Waiting for you in VideoHub: notes, answers or approvals';
+  if (s.state === 'waiting' && s.hubWait) return 'Waiting for you in TakeLoop: notes, answers or approvals';
   if (s.state === 'waiting') return s.step?.text ? `Needs your answer · ${s.step.text}` : `Needs your answer in ${s.agentName || 'the agent'}`;
   if (s.state === 'working') {
     if (s.step?.text) return s.step.text;

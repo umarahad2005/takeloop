@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 
 // Run the real source with a controlled frame scheduler and same-origin film iframe.
-// No film rendering, browser, audio file or running VideoHub server is required.
+// No film rendering, browser, audio file or running TakeLoop server is required.
 const source = fs.readFileSync(new URL('./live.js', import.meta.url), 'utf8')
   .replace(/^import .+;\r?$/gm, '')
   .replace('export function createLiveSource', 'function createLiveSource');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
-// hub_wait: how long one call may block per agent (docs/AGENT-WAIT.md) and the text the agent gets back
+// tl_wait: how long one call may block per agent (docs/AGENT-WAIT.md) and the text the agent gets back
 const { waitDefault, codexToolTimeout, inboxText, WAIT_CAP } = await import('./tools.js');
 const view = await import('../ui/channel-view.js');
 
@@ -21,9 +21,9 @@ test('the wait stays under each client\'s tool time limit', () => {
 test('Codex\'s tool_timeout_sec is read from our table only', () => {
   const home = fs.mkdtempSync(path.join(path.resolve('.test-tmp'), 'codex-home-'));
   try {
-    fs.writeFileSync(path.join(home, 'config.toml'), '[mcp_servers.other]\ntool_timeout_sec = 5\n\n[mcp_servers.videohub]\ncommand = "node"\ntool_timeout_sec = 600\n\n[tui]\n');
+    fs.writeFileSync(path.join(home, 'config.toml'), '[mcp_servers.other]\ntool_timeout_sec = 5\n\n[mcp_servers.takeloop]\ncommand = "node"\ntool_timeout_sec = 600\n\n[tui]\n');
     assert.equal(codexToolTimeout({ CODEX_HOME: home }), 600);
-    fs.writeFileSync(path.join(home, 'config.toml'), '[mcp_servers.videohub]\ncommand = "node"\n[mcp_servers.other]\ntool_timeout_sec = 5\n');
+    fs.writeFileSync(path.join(home, 'config.toml'), '[mcp_servers.takeloop]\ncommand = "node"\n[mcp_servers.other]\ntool_timeout_sec = 5\n');
     assert.equal(codexToolTimeout({ CODEX_HOME: home }), null);
     assert.equal(codexToolTimeout({ CODEX_HOME: path.join(home, 'missing') }), null);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
@@ -42,7 +42,7 @@ test('what the user did reads as one text the agent can act on', () => {
   assert.match(text, /Answer to your question q2 \("Warm or cool\?"\): "Warm" — in their words: "softer"/);
   assert.match(text, /APPROVED plan v3 \(4 scenes, 0:42\.00\)/);
   assert.match(text, /approved scene 2 "Gears"/);
-  assert.match(text, /call hub_wait again/);
+  assert.match(text, /call tl_wait again/);
 });
 
 test('the Review line and the pill count follow the channel', () => {

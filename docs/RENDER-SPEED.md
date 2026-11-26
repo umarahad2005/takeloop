@@ -13,27 +13,27 @@ render fast without losing quality, how to pick the encoder, how to check qualit
    `drain` (and before closing ffmpeg's input, so the last frame is never held back).
    Any other page (several canvases, HTML text over the canvas, transparency) is captured as **PNG screenshots** —
    lossless as well, only slower. A frame with transparent pixels switches that worker to screenshots (a screenshot
-   shows the page behind the canvas, the raw pixels would not). `VIDEOHUB_TRANSPORT=png` forces screenshots.
+   shows the page behind the canvas, the raw pixels would not). `TAKELOOP_TRANSPORT=png` forces screenshots.
    Each worker prints which path it uses: `[w0] frames: raw canvas pixels` or `[w0] frames: PNG screenshots (why)`.
 2. **2D canvases are drawn in software** (`--disable-accelerated-2d-canvas`): Chromium moves a canvas that is read back
    often to software drawing anyway, and with both paths on the same rasteriser raw frames and screenshots are
    pixel-identical. WebGL is not affected.
-3. **Encoder** from `VIDEOHUB_ENCODER` (below). RGB is converted to YUV 4:2:0 with the BT.601 matrix (what renders
+3. **Encoder** from `TAKELOOP_ENCODER` (below). RGB is converted to YUV 4:2:0 with the BT.601 matrix (what renders
    used before, so old and new chunks of a film match) and the file is tagged so.
 4. **Watchdog:** a chunk that takes longer than 60 s + 2 s per frame is killed and rendered again in a fresh browser,
    up to 3 times.
-5. **Parallel browser copies** (`node render.js <workers>`, VideoHub's "Parallel" setting): 2 is the sweet spot
+5. **Parallel browser copies** (`node render.js <workers>`, TakeLoop's "Parallel" setting): 2 is the sweet spot
    (measured below; 3 was not faster). Parallel copies need frames that depend only on `t` (docs/PROJECT-CONTRACT.md §2).
 
-Everything VideoHub reads from the script is unchanged: `FPS`, `CH`, `VW`, `VH`, `PAGE`, chunks in `render/chunks`,
+Everything TakeLoop reads from the script is unchanged: `FPS`, `CH`, `VW`, `VH`, `PAGE`, chunks in `render/chunks`,
 `ONLY`, `PREVIEW`, `DUR`, `WK`, the progress lines, `.tmp.mp4` then rename, resume, `snap`. At the end it prints
 `rendered N frames in S s (F fps, encoder E)`.
 
 ## Choosing the encoder
-`VIDEOHUB_ENCODER` = `auto` | `nvenc` | `amf` | `qsv` | `x264` (default `auto`).
+`TAKELOOP_ENCODER` = `auto` | `nvenc` | `amf` | `qsv` | `x264` (default `auto`).
 - `auto` tries a tiny test encode with NVIDIA NVENC, then AMD AMF, then Intel Quick Sync, and uses the first that
   works; otherwise x264 on the processor. A named encoder that does not work on the PC falls back to x264 (and says so).
-- VideoHub passes the choice from setup / **Settings → Render speed** (`render.encoder` in `data\config.json`) to every
+- TakeLoop passes the choice from setup / **Settings → Render speed** (`render.encoder` in `data\config.json`) to every
   render job, unless the job sets its own (the render dialog's *Encoder*). Scripts that ignore the variable are not
   affected. `GET /api/encoders` (and `node scripts\init-config.mjs --detect`) shows what this PC can use; the result is
   cached in `data\encoders.json` (`?refresh=1` probes again, e.g. after a driver update).
@@ -50,7 +50,7 @@ The table lives in `server/encoders.js` and, because films copy the script, agai
 the same.
 
 ## Checking quality yourself
-1. Render the same frames twice: `VIDEOHUB_ENCODER=lossless` → a lossless reference; then with the encoder to check.
+1. Render the same frames twice: `TAKELOOP_ENCODER=lossless` → a lossless reference; then with the encoder to check.
 2. Compare as pictures, each decoded with its own colour tags, then to one YUV format:
    ```
    ffmpeg -i test.mp4 -i reference.mp4 -lavfi "[0:v]format=gbrp,scale=out_color_matrix=bt709,format=yuv444p[d];[1:v]format=gbrp,scale=out_color_matrix=bt709,format=yuv444p[r];[d][r]libvmaf" -f null -
@@ -58,8 +58,8 @@ the same.
    (`ssim` / `psnr` in place of `libvmaf` if your ffmpeg has no libvmaf.) Lower than x264 on the same reference means
    the setting loses quality. If the file size does not change when you change the quality setting, the encoder is on a
    bitrate ceiling.
-3. Raw path = screenshots: render with `VIDEOHUB_TRANSPORT=png VIDEOHUB_ENCODER=lossless` and with
-   `VIDEOHUB_ENCODER=lossless`, then compare `ffmpeg -i video.mp4 -pix_fmt rgb24 -f framemd5 -` of both: every line equal.
+3. Raw path = screenshots: render with `TAKELOOP_TRANSPORT=png TAKELOOP_ENCODER=lossless` and with
+   `TAKELOOP_ENCODER=lossless`, then compare `ffmpeg -i video.mp4 -pix_fmt rgb24 -f framemd5 -` of both: every line equal.
 
 ## What was measured (one test PC)
 A desktop PC with a 12-thread processor and an AMD RDNA2-class graphics card (no NVIDIA, no Intel GPU), Windows 11,

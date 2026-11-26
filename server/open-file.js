@@ -12,7 +12,7 @@ export function openPlan(file, how = 'file') {
   if (!['file', 'folder', 'text'].includes(how)) throw Object.assign(new Error('Invalid open action'), { code: 400 });
   const target = path.resolve(file);
   let st; try { st = fs.statSync(target); } catch { throw Object.assign(new Error('The file has been moved or deleted. Refresh the list.'), { code: 404 }); }
-  if (how === 'file' && st.isFile() && !OPENABLE.has(path.extname(target).toLowerCase())) throw Object.assign(new Error('Only videos, sounds and pictures can be opened from VideoHub; use "Show in folder".'), { code: 400 });
+  if (how === 'file' && st.isFile() && !OPENABLE.has(path.extname(target).toLowerCase())) throw Object.assign(new Error('Only videos, sounds and pictures can be opened from TakeLoop; use "Show in folder".'), { code: 400 });
   if (how === 'text' && (!st.isFile() || !TEXT_OPENABLE.has(path.extname(target).toLowerCase()))) throw Object.assign(new Error('Only Markdown and text files open in the editor.'), { code: 400 });
   const select = how === 'folder' && st.isFile();
   const { command, args } = fileOpenPlan(target, { select, how });
@@ -21,6 +21,6 @@ export function openPlan(file, how = 'file') {
 
 export async function openFile(file, how) {
   const plan = openPlan(file, how);
-  if (!process.env.VIDEOHUB_NO_WINDOW) await (plan.how === 'folder' ? reveal(plan.target, { select: plan.select }) : openPath(plan.target));
+  if (!process.env.TAKELOOP_NO_WINDOW) await (plan.how === 'folder' ? reveal(plan.target, { select: plan.select }) : openPath(plan.target));
   return { ok: true, path: plan.target, how: plan.how, select: plan.select };
 }

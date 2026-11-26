@@ -3,7 +3,7 @@
 //
 // classifyFilm(p, ctx) reads one film folder (never writes) and puts every file and folder in one of four kinds:
 //   keep     the film's code and text, fonts, models, vendored libraries, inputs, the voice-over and its timings, the
-//            final sound mix, anything the film's code refers to, .videohub/, and one copy of the newest video
+//            final sound mix, anything the film's code refers to, .takeloop/, and one copy of the newest video
 //   remove   render intermediates, byte-for-byte copies of the newest video, silent intermediates, Chrome profiles and
 //            temporary folders, QA / test / snapshot folders, loose test stills and clips at the film root that the
 //            code does not use, logs and hidden tool files  → Recycle Bin / Trash
@@ -23,6 +23,7 @@
 import fsDefault from 'node:fs';
 import pathDefault from 'node:path';
 import crypto from 'node:crypto';
+import { FILM_DIRS, isFilmDirName } from './compat.js';
 
 export const DONE = new Set(['approved', 'published', 'archived', 'done']);
 export const LOOKS_DAYS = 7;             // a final video and no file changed for this long: "looks finished"
@@ -106,7 +107,7 @@ const findNode = (top, rel) => { let d = top; for (const s of String(rel).replac
 // ---------- 2. the film's source text, read once (vendored libraries, installed packages and check scripts left out)
 function readSources(top, { fs }) {
   const out = []; let total = 0;
-  const skipDir = n => /^(node_modules|vendor|\.git|\.videohub|render|chunks.*)$/.test(n) || QA_DIR.test(n) || TEMP_DIR.test(n) || PROFILE_DIR.test(n) || THUMB_DIR.test(n);
+  const skipDir = n => /^(node_modules|vendor|\.git|render|chunks.*)$/.test(n) || isFilmDirName(n) || QA_DIR.test(n) || TEMP_DIR.test(n) || PROFILE_DIR.test(n) || THUMB_DIR.test(n);
   const walk = d => {
     for (const k of d.kids) {
       if (total >= SRC_TOTAL_MAX) return;
@@ -258,7 +259,7 @@ export async function classifyFilm(p, ctx = {}) {
   const filmRel = hasFinal ? nodeOf([...keepers][0] || latest).rel : null;   // the film as it stays (a copy swap may keep the other name)
   // copies of the kept videos that sit outside the version groups (in an unknown folder, or the scan did not describe them)
   if (hasFinal) for (const f of files(top)) {
-    if (!VIDEO.test(f.name) || decided.has(f) || inInput(f.rel) || f.rel.toLowerCase().startsWith('.videohub/')) continue;
+    if (!VIDEO.test(f.name) || decided.has(f) || inInput(f.rel) || FILM_DIRS.some(d => f.rel.toLowerCase().startsWith(d + '/'))) continue;
     const k = [...keepers].map(nodeOf).find(kn => kn && kn !== f && kn.size === f.size);
     if (k && await sameContent(k, f, { fs })) say(f, 'remove', 'copy', `Byte-for-byte copy of ${k.rel} (same size, same content at the start, middle and end), which stays.`);
   }
@@ -296,11 +297,11 @@ export async function classifyFilm(p, ctx = {}) {
     if (/\.npy$/i.test(n)) return ['optional', 'stems', 'Synthesized sound stem (numpy): regenerable by the film’s sound script; the mix stays.'];
     if (VO.test(n.replace(/\.[^.]+$/, '')) || /^vo\.|^st_vo\./i.test(n)) return ['keep', 'keep', 'Voice-over.'];
     if (MIX.test(n)) {
-      if (/\.vhorig\./i.test(n)) return ['optional', 'stems', 'VideoHub’s copy of the mix before sound edits (needed only to undo them).'];
+      if (/\.vhorig\./i.test(n)) return ['optional', 'stems', 'TakeLoop’s copy of the mix before sound edits (needed only to undo them).'];
       if (OLD.test(n.replace(/\.[^.]+$/, ''))) return ['optional', 'stems', 'An older copy of the mix; the current mix stays.'];
       return ['keep', 'keep', 'The final sound mix.'];
     }
-    if (/\.(wav|flac|aiff?)$/i.test(n) && STEM.test(n.replace(/\.[^.]+$/, ''))) return ['optional', 'stems', 'Sound stem used to build the mix; the mix stays. Needed only to rebuild the mix or for per-layer levels in VideoHub.'];
+    if (/\.(wav|flac|aiff?)$/i.test(n) && STEM.test(n.replace(/\.[^.]+$/, ''))) return ['optional', 'stems', 'Sound stem used to build the mix; the mix stays. Needed only to rebuild the mix or for per-layer levels in TakeLoop.'];
     return ['keep', 'keep', 'Sound file (an input or the mix); kept.'];
   }
   function fileRule(f, where) {
@@ -372,7 +373,7 @@ export async function classifyFilm(p, ctx = {}) {
     const nm = d.name.toLowerCase();
     if (holdsGuarded(d) && !guarded.some(g => key(g) === key(d.path))) return descend(d, 'other');
     if (guarded.some(g => key(g) === key(d.path))) return say(d, 'keep', 'keep', 'A watched folder or skills folder: never tidied.');
-    if (nm === '.videohub') return say(d, 'keep', 'keep', 'VideoHub’s notes, plan and versions.');
+    if (isFilmDirName(nm)) return say(d, 'keep', 'keep', 'TakeLoop’s notes, plan and versions.');
     if (nm === '.git') return say(d, 'keep', 'keep', 'Version history (git).');
     if (isStudioDir(d.path, { fs, path })) return say(d, 'keep', 'keep', 'A studio engine with several scenes: never tidied.');
     if (isTop && nm === 'render') return renderDir(d);
@@ -472,7 +473,7 @@ export function pick(c, { ids = null, optional = [] } = {}) {
   return c.items.filter(it => it.kind !== 'keep' && (want ? want.has(it.id) : it.kind === 'optional' ? opt.has(it.id) : true));
 }
 
-// the summary hub_finish prints
+// the summary tl_finish prints
 export function summaryText(title, c, GB) {
   if (c.refused) return `"${title}": ${c.refused}`;
   const T = c.totals, line = (it) => `- ${GB(it.size)} ${it.rel}${it.dir ? '/' : ''} — ${it.reason}${it.note ? ' ' + it.note : ''}`;

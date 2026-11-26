@@ -1,6 +1,6 @@
-# VideoHub · Thumbnail Template Format (SCHEMA.md)
+# TakeLoop · Thumbnail Template Format (SCHEMA.md)
 
-This document describes the JSON structure of VideoHub Thumbnail Studio templates. Both developers and AI (Claude) can follow this specification to create new templates.
+This document describes the JSON structure of TakeLoop Thumbnail Studio templates. Both developers and AI (Claude) can follow this specification to create new templates.
 
 ---
 

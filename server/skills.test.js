@@ -34,7 +34,7 @@ test('skill folders: each agent root, its own overrides, and namespaced names', 
   assert.deepEqual(r.map(x => [x.agent, x.dir]), [['claude', '/h/.claude/skills'], ['codex', '/h/.codex/skills'], ['opencode', '/h/.config/opencode/skills'], ['shared', '/h/.agents/skills']]);
   const o = skillRoots({ home, env: { CLAUDE_CONFIG_DIR: '/c', CODEX_HOME: '/x', XDG_CONFIG_HOME: '/cfg' }, path: P, key: x => x });
   assert.deepEqual(o.map(x => x.dir), ['/h/.claude/skills', '/c/skills', '/h/.codex/skills', '/x/skills', '/cfg/opencode/skills', '/h/.agents/skills']);
-  assert.equal(bareName('anthropic-skills:docx'), 'docx'); assert.equal(bareName('videohub'), 'videohub');
+  assert.equal(bareName('anthropic-skills:docx'), 'docx'); assert.equal(bareName('takeloop'), 'takeloop');
   assert.equal(skillHash('a\r\nb\r\n'), skillHash('a\nb'));
 });
 

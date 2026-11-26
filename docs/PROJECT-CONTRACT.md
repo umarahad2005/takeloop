@@ -1,16 +1,16 @@
 # The project contract
 
-What a film project must look like for each VideoHub feature. Everything here is read from the code
+What a film project must look like for each TakeLoop feature. Everything here is read from the code
 (`server/scan.js`, `live.js`, `jobs.js`, `layers.js`, `transcript.js`, `scenes.js`, `ui/review/scenes.js`).
 `examples/hello-film` follows all of it and is the quickest way to see it working; `templates/new-film` is the starter
 Claude copies for a new film.
 
 | Feature | Needs |
 |---|---|
-| Listed on the Projects page | a folder inside a watched folder that has a video, or code VideoHub can play/render (§1) |
+| Listed on the Projects page | a folder inside a watched folder that has a video, or code TakeLoop can play/render (§1) |
 | Live preview (no render), notes on live frames | a page with `window.renderOut(t)` + `window.READY` (§2) |
 | Notes on a rendered video, compare versions | any MP4 in the project (§3) |
-| Render queue, full renders | a `render.js` / `render.mjs` / `render.py` VideoHub can run (§4), or `mode:"command"` |
+| Render queue, full renders | a `render.js` / `render.mjs` / `render.py` TakeLoop can run (§4), or `mode:"command"` |
 | Partial re-render of only the fixed chunks | a *chunked* render script ("family A", §4.2) |
 | Sound in renders | `audio/mix.wav` (or `render.mux`, §4.4) |
 | Scene lane on the timeline | `window.VH_SCENES` or `shots.json` (§5.1) |
@@ -20,10 +20,10 @@ Claude copies for a new film.
 
 ## 1. What makes a folder a project
 
-VideoHub scans the folders listed in Settings → Folders ("roots"). A root has a type:
+TakeLoop scans the folders listed in Settings → Folders ("roots"). A root has a type:
 
 - **container** — every sub-folder is a project (the default films folder, `<workspace>\films`, is one; the
-  workspace is chosen in setup, default `Documents\VideoHub`).
+  workspace is chosen in setup, default `Documents\TakeLoop`).
   Sub-folders named in `config.skipFolders` (default `tools, fonts, test, render, videos, thumbnails, assets`) and
   folders starting with `_` or `.` are skipped, unless they have their own `render.js`.
 - **project** — the folder itself is one project.
@@ -31,14 +31,22 @@ VideoHub scans the folders listed in Settings → Folders ("roots"). A root has 
 
 A sub-folder of a container is listed when it has a video (`.mp4 .mov .webm .mkv` anywhere inside), or — with no video
 yet — when it (or a folder one level down) has `render.js` / `render.mjs` / `render.py` / `make.mjs` / `index.html` /
-a `.snipp` file / `STATE.md`, or a `.videohub/notes.json`. Empty folders are not listed. A folder with `make.mjs`,
+a `.snipp` file / `STATE.md`, or a `.takeloop/notes.json`. Empty folders are not listed. A folder with `make.mjs`,
 `scenes/` and `engine/index.html` is a *studio* (one engine, many scenes): each `scenes/<name>/scene.js` is a project.
 
-VideoHub keeps its own files for a project in `<project>/.videohub/`: `notes.json` (+ `notes/` pictures),
+TakeLoop keeps its own files for a project in `<project>/.takeloop/`: `notes.json` (+ `notes/` pictures),
 `versions.json`, `project.json`, `scenes.json`, `autoscan.json`. They travel with the project folder.
 
-### `.videohub/project.json`
-Optional; Claude writes it with `hub_project({set:{…}})`. Keys:
+<!-- rebrand:keep-start -->
+A film made with VideoHub that has `.videohub/` and no `.takeloop/` keeps using `.videohub/` (same files); wherever
+this document says `.takeloop/`, read the film's `.videohub/` instead. Change title, status and render settings with
+`tl_project`, which writes to the right folder; edit any other key (such as `live`) in `.videohub/project.json`
+(`tl_live` names the file when the preview cannot open). Never create `.takeloop/` next to an existing `.videohub/`:
+once `.takeloop/` holds notes or versions of its own it wins, and the old notes, versions and plan are no longer read.
+<!-- rebrand:keep-end -->
+
+### `.takeloop/project.json`
+Optional; Claude writes it with `tl_project({set:{…}})`. Keys:
 
 ```json
 {
@@ -51,7 +59,7 @@ Optional; Claude writes it with `hub_project({set:{…}})`. Keys:
 ```
 
 `status` is one of `in-progress`, `review`, `revision`, `approved`, `published`, `archived`, `done` (without one,
-VideoHub guesses: no final → in-progress; a final older than a week → done; else review). Only an explicit
+TakeLoop guesses: no final → in-progress; a final older than a week → done; else review). Only an explicit
 `approved` / `published` / `archived` / `done` lets the Disk page offer the film's current chunks for cleanup.
 
 ## 2. Live preview contract
@@ -68,18 +76,18 @@ The live preview plays the film from its page in an iframe — no MP4 — and re
 
 `renderOut` is found in the page itself, in a `<script src>` next to it, or in any `.js`/`.mjs` under `src/`.
 
-**How VideoHub finds the rest** (first match wins):
+**How TakeLoop finds the rest** (first match wins):
 
 | | Source |
 |---|---|
 | page | `project.json` `live.page` → `PAGE` in `render.env` → the render script's `PAGE = process.env.PAGE \|\| 'x.html'`, `goto(…/x.html)` or `resolve('x.html')` → `index.html` |
 | fps | `live.fps` → the render recipe's fps when not 60 → `FPS = …` in the render script → 60 |
 | size | `"width": …, "height": …` in `data.js`/`data.json` next to the page → `VW = …` / `VH = …` in the render script → 1920×1080; the player then also adopts `window.__config`, `window.DATA`, or the page's largest canvas |
-| length | `live.dur` → `render.env.DUR` → the audio file's length → the newest video's length → 60 s (then `hub_live` asks Claude to save `DUR`) |
+| length | `live.dur` → `render.env.DUR` → the audio file's length → the newest video's length → 60 s (then `tl_live` asks Claude to save `DUR`) |
 | sound | `live.audio` → `audio/mix.wav`, `audio/mix.mp3`, `audio/final.wav`, `audio/master.wav`, `mix.wav`, `audio/mix.m4a` → an `-i` input of `render.mux` → the biggest audio file in `audio/` or the top folder (names with mix/final/master first) → the newest final video |
 
 The page is served at `/live/<id>/…` from the project folder (absolute `src`/`href` and importmap paths are pointed into
-the project). Folders `render, out, snaps, chunks*, node_modules, .videohub, tmp, profiles, vh2d, vhaudio` and
+the project). Folders `render, out, snaps, chunks*, node_modules, .takeloop, tmp, profiles, vh2d, vhaudio` and
 `tweaks.json` do not trigger a reload.
 
 ## 3. Outputs: how videos are classified
@@ -102,7 +110,7 @@ video** is the newest final (then web, then preview) — never a clip, part or s
 
 ## 4. Render scripts the queue understands
 
-The queue (`hub_render` / "🎬 Render" / `POST /api/jobs`) runs one render at a time on the PC. For a project with a
+The queue (`tl_render` / "🎬 Render" / `POST /api/jobs`) runs one render at a time on the PC. For a project with a
 render script it runs, in the project folder:
 
 ```
@@ -111,9 +119,9 @@ node render.js <workers>          (render.mjs the same; render.py is listed but 
 
 with these environment variables: `DUR` (from `project.json` `render.env`, else the manifest, else worked out from
 existing chunks), `WK` (= workers), `ONLY` (partial renders), `PREVIEW=1` (preview mode), `FPS` (if the user picked
-one), `VIDEOHUB_ENCODER` (`auto | nvenc | amf | qsv | x264`: Settings → Render speed, or the render dialog; a script may
-ignore it), `VIDEOHUB_JOB` (the job id) and `VIDEOHUB_DIR` (the VideoHub folder — e.g. to load its `puppeteer-core`).
-With `VIDEOHUB_JOB` set a chunked script should stop once its chunks are made: the queue joins them and lays the sound
+one), `TAKELOOP_ENCODER` (`auto | nvenc | amf | qsv | x264`: Settings → Render speed, or the render dialog; a script may
+ignore it), `TAKELOOP_JOB` (the job id) and `TAKELOOP_DIR` (the TakeLoop folder — e.g. to load its `puppeteer-core`).
+With `TAKELOOP_JOB` set a chunked script should stop once its chunks are made: the queue joins them and lays the sound
 itself, so a script that also writes `render/video.mp4` and its own `film_final.mp4` / `render/<name>.mp4` only puts a
 second copy of the same film on disk (the template's `render.js` stops there; run by hand it still joins and mixes).
 A preview (`PREVIEW=1`) still writes `render/preview/video.mp4`, which the queue reads.
@@ -130,7 +138,7 @@ Any other `render.env` keys are passed too. Progress is read from stdout lines l
 
 Read from the source: `FPS = 60` or `FPS = +(process.env.FPS || 60)` (fps), `CH = 120` (chunk frames),
 `VW = 1920` / `VH = 1080` (size), `process.env.ONLY` (can re-render single chunks), `process.env.PREVIEW` and
-`process.env.FPS` (offered in the render dialog), `process.env.WK` (workers), `process.env.VIDEOHUB_ENCODER` (the
+`process.env.FPS` (offered in the render dialog), `process.env.WK` (workers), `process.env.TAKELOOP_ENCODER` (the
 render dialog offers the encoder). How the template's script renders fast without losing quality (frames straight from
 a single full-size canvas, else PNG screenshots; graphics-card encoders): [RENDER-SPEED.md](RENDER-SPEED.md).
 
@@ -143,7 +151,7 @@ a single full-size canvas, else PNG screenshots; graphics-card encoders): [RENDE
   ±0.5 s, its range, its drawing frame) are moved to `render/chunks_v<N-1>/`, the script runs with `ONLY=3,4` and must
   render only the missing chunks it is asked for (a script should skip chunks that already exist and are not in
   `ONLY`), then the film is joined again. Without `process.env.ONLY` support the script renders every missing chunk.
-- Partial renders need a known length (`DUR`): save it once with `hub_project({set:{render:{env:{DUR:"…"}}}})`.
+- Partial renders need a known length (`DUR`): save it once with `tl_project({set:{render:{env:{DUR:"…"}}}})`.
 
 ### 4.3 Preview renders
 `mode:"preview"` runs the script with `PREVIEW=1` and expects `render/preview/video.mp4` (or `render/preview.mp4`).
@@ -152,18 +160,18 @@ Saved as `<name>_preview_vN.mp4`.
 ### 4.4 Sound (mux)
 After joining, the queue lays the sound under the picture, in this order:
 1. `project.json` `render.mux` — your ffmpeg arguments with `{video}` and `{out}` (runs in the project folder);
-2. the mix VideoHub rebuilt itself (sound levels or clips added on the review timeline, see §5.3);
+2. the mix TakeLoop rebuilt itself (sound levels or clips added on the review timeline, see §5.3);
 3. the previous final's audio track, copied as is (only from a film about as long as the new picture);
 4. the film's own audio file — the same one the live preview plays (`audio/mix.wav` …) — for a first render;
 5. otherwise the result is silent.
 
 ### 4.5 Versions
 Each render is saved as `<base>_vN.mp4` in the project (base = the latest film's name without `_vN`/`_web`, else the
-folder name) and recorded in `.videohub/versions.json` (`v, file, kind, created, job, mode, parent, changedRanges,
+folder name) and recorded in `.takeloop/versions.json` (`v, file, kind, created, job, mode, parent, changedRanges,
 chunks, notes`). Registering a final also marks every older note that was still open/with Claude as `fixed`
 (the user re-checks them in the review's check tour). Each version is also hard-linked into the outputs folder
 (`<outputs>\YYYY-MM-DD\YYYY-MM-DD <title> vN.mp4`, no extra disk space). A video made outside the queue can be
-registered with `hub_register_version`.
+registered with `tl_register_version`.
 
 ### 4.6 Studio scenes
 A studio (`make.mjs` + `scenes/` + `engine/`) renders with `node make.mjs <scene> --chunks [--only a,b] --jobs N`
@@ -174,7 +182,7 @@ one full render first (its `out/<scene>/render/manifest.json`).
 
 ### 5.1 Scenes on the timeline
 `window.VH_SCENES = [{name, t0, t1}, …]` (or a function returning it) on the live page. Also understood: `SHOTS`,
-`EVENTS.shots` with `PIECES`, `__qaShotAt(t)`. The live preview stores what it found in `.videohub/scenes.json` so
+`EVENTS.shots` with `PIECES`, `__qaShotAt(t)`. The live preview stores what it found in `.takeloop/scenes.json` so
 rendered videos show the lane too; without it `data/shots.json` or `shots.json` is read.
 
 ### 5.2 Narration text
@@ -190,12 +198,12 @@ audio/st_sfx.wav, stems/sfx.wav`; and every other `stems/*.wav`. Cue marks: `dat
 `audio/cues.json` `{cues: [{t, name, gain}]}`. With music + effects stems next to a WAV mix, "Apply to film" rebuilds
 the mix (the original is kept as `<mix>.vhorig.wav`).
 
-### 5.4 Edits the user makes in VideoHub (`tweaks.json`)
-The film's `tweaks.json` holds what the user changed in VideoHub without code: `sound` (levels, "Remove music",
+### 5.4 Edits the user makes in TakeLoop (`tweaks.json`)
+The film's `tweaks.json` holds what the user changed in TakeLoop without code: `sound` (levels, "Remove music",
 ducking), `audio.clips` (sounds added on the timeline; files copied into `vhaudio/`), and — for engines with the hooks
 in `engine-hooks/` — `shots`/`cuts` (scene editor: `window.VH_EDIT`), `items2d` / `actors2d` (2D layers: `window.VH2D`,
 pictures in `vh2d/`). A page that wants these edits in its renders must apply them itself (the hooks show how);
-sound edits are applied by VideoHub when it builds the mix. Never delete or overwrite these keys when editing the film.
+sound edits are applied by TakeLoop when it builds the mix. Never delete or overwrite these keys when editing the film.
 
 ### 5.5 Quick checks ("🔍 Scan")
 Pages with `window.qaFrame` get engine-specific frame checks; every live page gets brightness/freeze checks from its
@@ -203,12 +211,12 @@ canvases.
 
 ## 6. Finish film (tidying a finished film)
 
-"Finish film…" (Files tab, Film details, Cleanup → Films with leftovers, `hub_finish`) sorts the film folder
+"Finish film…" (Files tab, Film details, Cleanup → Films with leftovers, `tl_finish`) sorts the film folder
 (`server/finish.js`) and moves nothing until the user confirms the list:
 
 - **stays**: code and text, fonts, models, `vendor`/`lib`/`kit`/`engine`/`src*`/`assets`/`clips`/`ref` and other input
   folders, the voice-over and its timings, the final mix (`audio/mix*.wav`, the `live.audio` / `render.mux` inputs),
-  `.videohub/`, `render/manifest.json`, and one copy of the newest video. Anything the film's code names stays too: a
+  `.takeloop/`, `render/manifest.json`, and one copy of the newest video. Anything the film's code names stays too: a
   folder or file mentioned on a code line that reads it (not a comment, not a line that writes there; scripts named
   like `snap`/`check`/`test`/`qa`/`sheet` do not count);
 - **Recycle Bin / Trash**: `render/` leftovers once a finished video exists (chunks, old chunks, `video.mp4`, concat

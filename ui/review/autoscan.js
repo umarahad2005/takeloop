@@ -181,7 +181,7 @@ export function createAutoScan({ src, projectId, frame, panelHost, onOpen, onClo
         h('div', { class: 'ascan-txt' },
           h('div', {}, h('b', {}, KIND[r.kind][0]), h('span', { class: 'dim' }, ` · ${TC(r.t0)}${r.t1 > r.t0 ? '–' + TC(r.t1) : ''}${r.shot ? ' · ' + r.shot : ''}${r.n > 1 ? ' · ×' + r.n : ''}`)),
           h('div', { class: 'dim mono ascan-info', title: r.infos.join('\n') }, r.infos.join(' | '))),
-        added.has(i) ? h('span', { class: 'dim' }, '✓ note') : b('→ note', `Create a VideoHub note (you can send it to ${agentName()})`, () => toNote(r, i), 'ghost'));
+        added.has(i) ? h('span', { class: 'dim' }, '✓ note') : b('→ note', `Create a TakeLoop note (you can send it to ${agentName()})`, () => toNote(r, i), 'ghost'));
     })));
   }
 

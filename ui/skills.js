@@ -73,12 +73,12 @@ export async function skillsPage(page, agentArg = null, nameArg = null) {
         h('div', { class: 'sk-meta' },
           h('span', { class: 'sk-agents', 'aria-label': 'Agents: ' + r.agents.map(a => AGENT_TITLE[a.agent]).join(', ') }, r.agents.map(a => chip(a.agent))),
           r.differs ? h('span', { class: 'sk-differs', title: 'The SKILL.md of these copies are not the same' }, 'differ') : null,
-          filmsText(r), h('span', { class: 'spacer' }), r.usage ? h('span', { title: r.usage.last ? 'Last used ' + new Date(r.usage.last).toLocaleString('en-US') : 'Not used in a session VideoHub can read' }, r.usage.last ? ago(r.usage.last) : 'not used') : null));
+          filmsText(r), h('span', { class: 'spacer' }), r.usage ? h('span', { title: r.usage.last ? 'Last used ' + new Date(r.usage.last).toLocaleString('en-US') : 'Not used in a session TakeLoop can read' }, r.usage.last ? ago(r.usage.last) : 'not used') : null));
     }));
     if (!rows.length) list.append(h('div', { class: 'n-empty' }, icon('search'), data.skills.length ? `No skill matches “${q}”.` : 'No skills found.', data.skills.length ? null : rootsNote()));
   }
   function rootsNote() {
-    return h('div', { class: 'roots-note' }, 'VideoHub looks in:', (data.roots || []).map(r => h('div', { class: 'mono' }, `${r.label}: ${r.short}${r.exists ? '' : ' (not there)'}`)));
+    return h('div', { class: 'roots-note' }, 'TakeLoop looks in:', (data.roots || []).map(r => h('div', { class: 'mono' }, `${r.label}: ${r.short}${r.exists ? '' : ' (not there)'}`)));
   }
   async function select(name, agent) {
     if (sel && sel.name === name && sel.agent === agent) return;
@@ -132,9 +132,9 @@ export async function skillsPage(page, agentArg = null, nameArg = null) {
   }
   function usedIn() {
     const u = detail.usage, us = detail.usageState;
-    if (!us.enabled) return h('div', { class: 'sd-films-empty' }, 'Usage is off: VideoHub reads the agents’ session files only while ', h('a', { href: '#/settings' }, 'Show agent activity'), ' is on.');
+    if (!us.enabled) return h('div', { class: 'sd-films-empty' }, 'Usage is off: TakeLoop reads the agents’ session files only while ', h('a', { href: '#/settings' }, 'Show agent activity'), ' is on.');
     if (!u) return h('div', { class: 'sd-films-empty' }, icon('spin', { cls: 'spin' }), us.total ? ` Counting… ${us.done} of ${us.total} sessions read.` : ' Counting…');
-    if (!u.films.length) return h('div', { class: 'sd-films-empty' }, u.uses ? `Used ${u.uses} time${u.uses === 1 ? '' : 's'}, not in a film VideoHub knows.` : 'No session VideoHub can read used this skill.');
+    if (!u.films.length) return h('div', { class: 'sd-films-empty' }, u.uses ? `Used ${u.uses} time${u.uses === 1 ? '' : 's'}, not in a film TakeLoop knows.` : 'No session TakeLoop can read used this skill.');
     return h('div', { class: 'sd-films' }, u.films.map(f => h('button', { class: 'sd-film', title: 'Open this film', onclick: () => openProject({ id: f.id, outputsCount: f.outputs || 0, latest: f.latest || null }) },
       h('span', { class: 'sd-film-ph' }, icon('video')), h('span', { class: 'sd-film-t' }, h('b', {}, f.title), h('small', {}, `${ago(f.last)}${f.uses > 1 ? ` · ${f.uses} uses` : ''}`)), icon('chevr'))),
       u.filmsCount > u.films.length ? h('div', { class: 'dim' }, `and ${u.filmsCount - u.films.length} more`) : null,

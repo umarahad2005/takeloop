@@ -5,16 +5,16 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 
 // A notes.json that came with a downloaded project may point its pictures at any file on the PC: those files must never be
-// deleted (single delete, bulk approve/remove) nor served by the picture route. Only files in .videohub\notes are the hub's.
+// deleted (single delete, bulk approve/remove) nor served by the picture route. Only files in .takeloop\notes are the hub's.
 fs.mkdirSync(path.resolve('.test-tmp'), { recursive: true });
 const root = fs.mkdtempSync(path.join(path.resolve('.test-tmp'), 'notes-images-'));
-const dir = path.join(root, 'film'), outside = path.join(root, 'precious.txt'), own = path.join(dir, '.videohub', 'notes', 'n001_frame.jpg');
+const dir = path.join(root, 'film'), outside = path.join(root, 'precious.txt'), own = path.join(dir, '.takeloop', 'notes', 'n001_frame.jpg');
 const p = { id: 'notes-img-test', path: dir, name: 'film', title: 'film', outputs: [], render: {} };
-const notesFile = path.join(dir, '.videohub', 'notes.json');
+const notesFile = path.join(dir, '.takeloop', 'notes.json');
 const note = (id, images) => ({ id, t: 1, t2: null, kind: 'general', text: 'x', images, status: 'open', history: [], createdAt: '2020-01-01T00:00:00.000Z' });
 const seed = () => {
   fs.mkdirSync(path.dirname(own), { recursive: true }); fs.writeFileSync(outside, 'keep me'); fs.writeFileSync(own, 'jpg');
-  fs.writeFileSync(notesFile, JSON.stringify([note(1, { frame: own, crop: outside }), note(2, { frame: outside, annotated: path.join(dir, '.videohub', 'notes', '..', '..', '..', 'precious.txt') })]));
+  fs.writeFileSync(notesFile, JSON.stringify([note(1, { frame: own, crop: outside }), note(2, { frame: outside, annotated: path.join(dir, '.takeloop', 'notes', '..', '..', '..', 'precious.txt') })]));
 };
 test.after(() => { try { fs.rmSync(root, { recursive: true }); } catch { } });
 
@@ -34,7 +34,7 @@ test('pictures outside the notes folder survive remove and bulk, and are not ser
 
 test('old notes: none before the first version, then only notes older than the newest version', async () => {
   const notes = await import('./notes.js');
-  const film = path.join(root, 'old-film'), vh = path.join(film, '.videohub'), q = { ...p, id: 'notes-old-test', path: film };
+  const film = path.join(root, 'old-film'), vh = path.join(film, '.takeloop'), q = { ...p, id: 'notes-old-test', path: film };
   fs.mkdirSync(vh, { recursive: true });
   fs.writeFileSync(path.join(vh, 'notes.json'), JSON.stringify([{ ...note(1, {}), createdAt: '2026-01-01T00:00:00.000Z' }, { ...note(2, {}), createdAt: '2026-03-01T00:00:00.000Z' }]));
   assert.deepEqual(notes.oldNotes(q), []);

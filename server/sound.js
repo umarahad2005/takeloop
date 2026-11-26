@@ -3,7 +3,7 @@
 //   studio  3D studio scene: the engine builds its mix itself (node make.mjs <scene> --audio reads tweaks.json)
 //   stems   a mix with music.wav + sfx.wav beside it (spotlight-shorts score): rebuilt from the untouched mix + stems
 //   all     any other WAV mix: one overall level per shot
-// The untouched mix is kept as <mix>.vhorig.wav. When the film's own score writes a new mix (newer than VideoHub's
+// The untouched mix is kept as <mix>.vhorig.wav. When the film's own score writes a new mix (newer than TakeLoop's
 // last write), that new one becomes the untouched mix. No sound entries left = the untouched mix is put back.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -13,8 +13,9 @@ import { TOOLS, isInside } from './util.js';
 import { audioOf, quietFile } from './live.js';
 import { readJson, writeJson } from './util.js';
 import { readTweaksStrict } from './tweaks.js';
+import { filmMetaDir } from './compat.js';
 
-const vh = (p) => path.join(p.path, '.videohub');
+const vh = (p) => filmMetaDir(p.path);
 export function soundInfo(p) {
   if (p.studio) {
     // stale: the engine's last mix was built with other levels / clips than tweaks.json has now (its .vh key, make.mjs)

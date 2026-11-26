@@ -1,12 +1,13 @@
 // The narration's text with timings, from whatever the project already has: words.json ([[s,e,w]] or
 // [{w|word|text, s|start, e|end}]), words.js (export const WORDS = [[s,e,"w"], ...]) or an .srt.
 // Words are grouped into sentences for the timeline; a note remembers the sentence spoken at its moment.
-// .videohub/project.json may set transcript: {file, offset} (offset = seconds of film before the narration starts).
+// .takeloop/project.json may set transcript: {file, offset} (offset = seconds of film before the narration starts).
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJson } from './util.js';
+import { filmMetaDir, FILM_DIRS } from './compat.js';
 
-const SKIP = new Set(['node_modules', 'render', 'snaps', 'out', '.videohub', '.git', 'chunks', 'qa', 'lookdev', 'previews', 'profiles', 'tmp']);
+const SKIP = new Set(['node_modules', 'render', 'snaps', 'out', ...FILM_DIRS, '.git', 'chunks', 'qa', 'lookdev', 'previews', 'profiles', 'tmp']);
 const cache = new Map();   // file -> {mtime, data}
 
 // best candidate file: word files first (words.json, then words_tr / other languages), then phrase SRTs, then any SRT
@@ -70,7 +71,7 @@ function sentences(words) {
 }
 
 export function transcript(p) {
-  const meta = readJson(path.join(p.path, '.videohub', 'project.json'), {});
+  const meta = readJson(path.join(filmMetaDir(p.path), 'project.json'), {});
   const conf = meta.transcript || {};
   const file = conf.file ? path.resolve(p.path, conf.file) : findFile(p.path);
   if (!file || !fs.existsSync(file)) return { ok: false, reason: 'No narration transcript (words.json / words.js / .srt) found in this project.' };

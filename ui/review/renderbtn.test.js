@@ -37,7 +37,7 @@ test('the render dialog offers a probed VideoToolbox encoder without starting a 
     api: async (url, opts) => {
       if (url === '/api/jobs') { if (opts) queued++; return []; }
       if (url.endsWith('/recipe')) return { script: 'render.js', env: {} };
-      return { script: 'render.js', workers: { default: 1, max: 1 }, codecs: ['auto', 'videotoolbox', 'x264'], codecEnv: 'VIDEOHUB_ENCODER', codecLabels: { videotoolbox: 'Mac graphics (VideoToolbox)' }, info: {} };
+      return { script: 'render.js', workers: { default: 1, max: 1 }, codecs: ['auto', 'videotoolbox', 'x264'], codecEnv: 'TAKELOOP_ENCODER', codecLabels: { videotoolbox: 'Mac graphics (VideoToolbox)' }, info: {} };
     }, confirmBox: async (title, content) => { body = content; return false; } };
   vm.createContext(ctx); vm.runInContext(code, ctx);
   const { el } = ctx.createRenderButton({ id: 'mac-template' }, { notes: () => [] });

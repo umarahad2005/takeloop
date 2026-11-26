@@ -57,7 +57,7 @@ export function createLiveSource(info, { onStatus } = {}) {
       } else if (performance.now() - t0 > 120000) { clearInterval(wait); status({ state: 'error', error: 'The page was not ready within 2 minutes (no READY signal).' }); }
     }, 100);
     f.addEventListener('load', () => { try { f.contentWindow.addEventListener('error', e => { f.contentWindow.__vhError = e.message; }); } catch { } });
-    // keys pressed while the focus is inside the film page (a click that landed on it) still drive VideoHub (Space = play)
+    // keys pressed while the focus is inside the film page (a click that landed on it) still drive TakeLoop (Space = play)
     f.addEventListener('load', () => { try {
       const fw = (e) => {
         if (e.target?.closest?.('input, textarea, select, [contenteditable]')) return;

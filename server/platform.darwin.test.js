@@ -4,7 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createPlatform } from './platform.js';
 
-function harness({ files: initial = {}, env = {}, answer, sync, uid = 501, hubDir = '/opt/VideoHub', priorityError = false } = {}) {
+function harness({ files: initial = {}, env = {}, answer, sync, uid = 501, hubDir = '/opt/TakeLoop', priorityError = false } = {}) {
   const files = new Map(Object.entries(initial)), calls = [], syncCalls = [], spawned = [], priorities = [], signals = [], delays = [];
   let time = 1000, loaded = false;
   for (const name of ['/Users/me', '/Users/me/Films']) files.set(name, { dir: true });
@@ -37,7 +37,7 @@ test('macOS folders and browser discovery use system and user Applications indep
   const edge = '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge';
   const h = harness({ env: { XDG_CONFIG_HOME: '/ignored' }, files: { [chrome]: 'binary', [edge]: 'binary' } });
   assert.equal(h.dirs.desktop, '/Users/me/Desktop'); assert.equal(h.dirs.documents, '/Users/me/Documents');
-  assert.equal(h.dirs.guard, '/Users/me/Library/Application Support/VideoHub'); assert.equal(h.syncCalls.length, 0);
+  assert.equal(h.dirs.guard, '/Users/me/Library/Application Support/TakeLoop'); assert.equal(h.syncCalls.length, 0);
   assert.equal(h.findBrowser().chrome, chrome); assert.equal(h.findBrowser().path, edge);
   assert.equal(h.capabilities().cpuAffinity, false); assert.equal(h.capabilities().fileManager, 'Finder'); assert.match(h.capabilities().cpuLimitReason, /macOS.*CPU-core/);
   assert.deepEqual(await h.gpuNames(), []);
@@ -47,7 +47,7 @@ test('macOS login services find Homebrew media tools with a minimal PATH', async
   const h = harness({ env: { PATH: '/usr/bin:/bin' }, files: { '/opt/homebrew/bin/ffmpeg': 'binary', '/usr/local/bin/ffprobe': 'binary' } });
   assert.equal(h.findTool('ffmpeg'), '/opt/homebrew/bin/ffmpeg'); assert.equal(h.TOOLS.ffmpeg, '/opt/homebrew/bin/ffmpeg');
   assert.equal(h.TOOLS.ffprobe, '/usr/local/bin/ffprobe'); await h.setAutostart(true);
-  const plist = h.files.get('/Users/me/Library/LaunchAgents/com.videohub.hub.plist').text;
+  const plist = h.files.get('/Users/me/Library/LaunchAgents/com.takeloop.hub.plist').text;
   assert.match(plist, /<key>PATH<\/key><string>\/usr\/bin:\/bin:\/opt\/homebrew\/bin:\/usr\/local\/bin:/);
 });
 
@@ -57,7 +57,7 @@ test('macOS opens app windows by bundle path and falls back to the default brows
   assert.equal(h.spawned[0].file, 'open'); assert.deepEqual(h.spawned[0].args, ['-na', '/Users/me/Applications/Google Chrome.app', '--args', '--app=http://127.0.0.1:7799']);
   const fallback = harness(); await fallback.openUrlWindow('http://127.0.0.1:7799');
   assert.deepEqual(fallback.spawned[0].args, ['http://127.0.0.1:7799']);
-  const override = harness({ env: { VIDEOHUB_BROWSER: '/custom/browser' }, files: { '/custom/browser': 'binary' } });
+  const override = harness({ env: { TAKELOOP_BROWSER: '/custom/browser' }, files: { '/custom/browser': 'binary' } });
   await override.openUrlWindow('http://127.0.0.1:7799'); assert.equal(override.spawned[0].file, '/custom/browser');
 });
 
@@ -89,9 +89,9 @@ test('macOS folder picker passes prompt as data, preserves spaces and maps cance
 
 test('macOS notification errors are best effort and text never enters the AppleScript program', async () => {
   const h = harness({ answer: () => { throw new Error('unavailable'); } });
-  assert.doesNotThrow(() => h.notify('VideoHub "title"', 'Film\\body')); await Promise.resolve();
-  assert.deepEqual(h.calls[0].args.slice(2), ['--', 'VideoHub "title"', 'Film\\body']);
-  const quiet = harness({ env: { VIDEOHUB_NO_WINDOW: '1' } }); quiet.notify('A', 'B'); await quiet.openPath('/Users/me/Films'); assert.equal(await quiet.pickFolder(), null);
+  assert.doesNotThrow(() => h.notify('TakeLoop "title"', 'Film\\body')); await Promise.resolve();
+  assert.deepEqual(h.calls[0].args.slice(2), ['--', 'TakeLoop "title"', 'Film\\body']);
+  const quiet = harness({ env: { TAKELOOP_NO_WINDOW: '1' } }); quiet.notify('A', 'B'); await quiet.openPath('/Users/me/Films'); assert.equal(await quiet.pickFolder(), null);
   assert.equal(quiet.calls.length, 0); assert.equal(quiet.spawned.length, 0);
 });
 
@@ -126,22 +126,22 @@ test('macOS disk information shares df byte conversion and Stop handles the full
 });
 
 test('macOS LaunchAgent autostart requires an owned plist and loaded service and disables by bootout plus Trash', async () => {
-  const file = '/Users/me/Library/LaunchAgents/com.videohub.hub.plist', h = harness({ hubDir: '/opt/VideoHub & review' });
+  const file = '/Users/me/Library/LaunchAgents/com.takeloop.hub.plist', h = harness({ hubDir: '/opt/TakeLoop & review' });
   assert.equal(await h.getAutostart(), false); await h.setAutostart(true);
   const plist = h.files.get(file).text; assert.match(plist, /<key>RunAtLoad<\/key><true\/>/); assert.match(plist, /<key>ProgramArguments<\/key><array>/);
   assert.match(plist, /<key>EnvironmentVariables<\/key><dict><key>PATH<\/key><string>\/opt\/homebrew\/bin:\/usr\/local\/bin:\/usr\/bin:/);
-  assert.match(plist, /\/opt\/VideoHub &amp; review\/server\/hub.js/); assert.equal(await h.getAutostart(), true);
+  assert.match(plist, /\/opt\/TakeLoop &amp; review\/server\/hub.js/); assert.equal(await h.getAutostart(), true);
   assert.deepEqual(h.calls.find(c => c.args[0] === 'bootstrap').args, ['bootstrap', 'gui/501', file]);
   await h.setAutostart(true); assert.equal(h.calls.filter(c => c.args[0] === 'bootstrap').length, 1);
   await h.setAutostart(false); assert.deepEqual(h.calls.find(c => c.args[0] === 'bootout').args, ['bootout', 'gui/501', file]);
   assert.equal(h.files.has(file), false); assert.equal(await h.getAutostart(), false);
   const foreign = harness({ files: { [file]: 'another install' } }); foreign.setLoaded(true);
   assert.equal(await foreign.getAutostart(), false); await assert.rejects(foreign.setAutostart(true), /another install/); assert.equal(foreign.calls.length, 0);
-  const notLoaded = harness({ files: { [file]: plist }, hubDir: '/opt/VideoHub & review' }); assert.equal(await notLoaded.getAutostart(), false);
+  const notLoaded = harness({ files: { [file]: plist }, hubDir: '/opt/TakeLoop & review' }); assert.equal(await notLoaded.getAutostart(), false);
 });
 
 test('macOS failed startup registration stays observable and missing login ownership is refused', async () => {
   const h = harness({ answer: () => ({ code: 113, stdout: '', stderr: 'No GUI session' }) });
   await assert.rejects(h.setAutostart(true), /Could not enable login startup/); assert.equal(await h.getAutostart(), false);
-  const unknown = harness({ uid: null }); await assert.rejects(unknown.setAutostart(true), /login user is unavailable/); assert.equal(unknown.files.has('/Users/me/Library/LaunchAgents/com.videohub.hub.plist'), false);
+  const unknown = harness({ uid: null }); await assert.rejects(unknown.setAutostart(true), /login user is unavailable/); assert.equal(unknown.files.has('/Users/me/Library/LaunchAgents/com.takeloop.hub.plist'), false);
 });

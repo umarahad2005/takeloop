@@ -1,6 +1,7 @@
 import { trashName, setSystemCapabilities, sameFolder } from './system.js';
 import { agentName, setAgentName } from './agent.js';
-// VideoHub UI: hash router + pages. No build step.
+import { BRAND } from './brand.js';
+// TakeLoop UI: hash router + pages. No build step.
 import { reviewPage } from './review.js';
 import { outputsPanel, outputActions } from './outputs-panel.js';
 import { activeRenders, elapsedSeconds, timeText, remainingText } from './render-status.js';
@@ -67,9 +68,9 @@ const statusPill = (p, auto = p.statusAuto) => pill(p.status, (PROJECT_STATUS_LA
 // ---------- live data (SSE)
 let rendersCache = null; const renderSubs = new Set();
 const es = new EventSource('/api/events');
-// VideoHub closes itself when unused; if this window outlived it, say how to bring it back (EventSource keeps retrying)
+// TakeLoop closes itself when unused; if this window outlived it, say how to bring it back (EventSource keeps retrying)
 let downTimer = null;
-const downBar = h('div', { class: 'downbar', hidden: true }, 'The VideoHub server is off (it shut down because it was idle). Click the VideoHub shortcut on your desktop; this window will reconnect automatically.');
+const downBar = h('div', { class: 'downbar', hidden: true }, `The ${BRAND.name} server is off (it shut down because it was idle). Click the ${BRAND.name} shortcut on your desktop; this window will reconnect automatically.`);
 document.body.append(downBar);
 es.addEventListener('error', () => { if (!downTimer) downTimer = setTimeout(() => { downBar.hidden = false; }, 4000); });
 es.addEventListener('open', () => { clearTimeout(downTimer); downTimer = null; if (!downBar.hidden) location.reload(); });
@@ -142,7 +143,7 @@ function refreshNewCount(n) {
 }
 window.__vhNewCount = refreshNewCount;
 refreshNewCount(); setInterval(() => refreshNewCount(), 60000);
-// Claude asked to show a page (hub_live): go there, unless a note is being written
+// Claude asked to show a page (tl_live): go there, unless a note is being written
 es.addEventListener('navigate', e => {
   let d = null; try { d = JSON.parse(e.data); } catch { } if (!d?.hash || location.hash === d.hash) return;
   if (busyWriting()) { toast(h('span', {}, `${agentName()} wants to open a page. After saving your note: `, h('a', { href: d.hash }, 'open'))); return; }
@@ -202,8 +203,8 @@ async function welcomePanel() {
   const c = await api('/api/config').catch(() => ({ roots: [] }));
   const on = (c.roots || []).filter(r => r.enabled !== false), ex = c.example || {};
   const box = h('div', { class: 'panel welcome' },
-    h('h2', {}, h('span', { class: 'ph-icon' }, icon('films')), 'Welcome to VideoHub'),
-    h('p', {}, `VideoHub lists the film projects in the folders it watches. Ask ${agentName()} for a video: it builds the film as code in one of these folders, opens it here in the live preview (no render), and you leave notes on the frames and press "Send to ${agentName()}".`),
+    h('h2', {}, h('span', { class: 'ph-icon' }, icon('films')), 'Welcome to ' + BRAND.name),
+    h('p', {}, `${BRAND.name} lists the film projects in the folders it watches. Ask ${agentName()} for a video: it builds the film as code in one of these folders, opens it here in the live preview (no render), and you leave notes on the frames and press "Send to ${agentName()}".`),
     h('div', { class: 'sub' }, on.length ? 'Watched now:' : 'No folder is watched yet.'),
     on.length ? h('ul', { style: { margin: '4px 0 10px' } }, on.map(r => h('li', { class: 'mono', style: { fontSize: '12.5px' } }, r.path))) : null,
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
@@ -219,7 +220,7 @@ async function welcomePanel() {
   return box;
 }
 
-// the encoder renders use (config render.encoder → VIDEOHUB_ENCODER for render scripts): a select that saves at once,
+// the encoder renders use (config render.encoder → TAKELOOP_ENCODER for render scripts): a select that saves at once,
 // with what this PC can use (GET /api/encoders probes once, then it is cached)
 function renderSpeedControl(c) {
   const cur = c.render?.encoder || 'auto';
@@ -345,7 +346,7 @@ export async function removeProject(p, after) {
   const ok = await confirmBox(`Remove "${p.title || p.name}"?`, h('div', {},
     h('div', { class: 'mono', style: { fontSize: '12.5px', wordBreak: 'break-all', margin: '4px 0 8px' } }, where),
     h('div', { class: 'muted' }, `Size: ${GB(p.sizes?.total || 0)}`),
-    opt('hide', 'Remove from list', 'VideoHub will hide this project without changing any files. Restore it from Settings → Hidden projects.'),
+    opt('hide', 'Remove from list', 'TakeLoop will hide this project without changing any files. Restore it from Settings → Hidden projects.'),
     opt('delete', `Delete folder (${trashName()})`, p.group ? `This film’s files go to the ${trashName()}, where you can restore them.` : `The entire project folder goes to the ${trashName()}, where you can restore it. Unavailable while rendering.`)), 'Apply');
   if (!ok) return false;
   try {
@@ -488,7 +489,7 @@ function drawCleanBox() {
     putClean(h('b', {}, st.phase === 'list' ? 'Preparing cleanup…' : `Cleaning · ${st.done}/${st.total}`),
       h('div', { class: 'bar' }, h('i', { style: { width: pct + '%' } })),
       h('div', { class: 'muted' }, `${GB(st.freed)} freed`, st.current ? h('div', { class: 'ellip dim', title: st.current }, st.current.split(/[\\/]/).slice(-3).join('/')) : null),
-      h('div', { class: 'dim', style: { fontSize: '12px' } }, 'You can keep using VideoHub; cleanup continues even if you close the page.'));
+      h('div', { class: 'dim', style: { fontSize: '12px' } }, 'You can keep using TakeLoop; cleanup continues even if you close the page.'));
   } else {
     const rs = st.results || [], bad = rs.filter(r => r.status === 'error'), other = rs.filter(r => r.status === 'skipped' || r.status === 'gone');
     const binned = rs.some(r => r.status === 'ok' && !r.to);   // (archived items have a destination)
@@ -593,7 +594,7 @@ async function rendersPage(page) {
             h('button', { onclick: () => cmd(r.slow ? 'normal' : 'slow', r.rootPid) }, r.slow ? 'Normal speed' : 'Slow down'),
             h('button', { class: 'danger', onclick: async () => { if (await confirmBox('Stop this render?', h('p', {}, label), 'Stop')) { if (j) await api('/api/jobs/' + j.id + '/cancel', { method: 'POST' }).catch(e => toast(e.message, true)); else await cmd('kill', r.rootPid); } } }, 'Stop')
           ] : j ? [
-            j.needsApproval ? h('button', { class: 'primary', title: `${agentName()} asked to run this command in the project folder. Run it only if you know what it does.`, onclick: async () => { if (await confirmBox('Run this command?', h('div', {}, h('p', {}, `${agentName()} asked VideoHub to run this command in the folder of "` + label + '":'), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, j.cmd), h('p', { class: 'dim' }, 'A command can do anything on this computer. Approve it only if it is what you expected.')), 'Run it')) await api('/api/jobs/' + j.id + '/approve', { method: 'POST' }).catch(e => toast(e.message, true)); } }, 'Approve') : null,
+            j.needsApproval ? h('button', { class: 'primary', title: `${agentName()} asked to run this command in the project folder. Run it only if you know what it does.`, onclick: async () => { if (await confirmBox('Run this command?', h('div', {}, h('p', {}, `${agentName()} asked TakeLoop to run this command in the folder of "` + label + '":'), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, j.cmd), h('p', { class: 'dim' }, 'A command can do anything on this computer. Approve it only if it is what you expected.')), 'Run it')) await api('/api/jobs/' + j.id + '/approve', { method: 'POST' }).catch(e => toast(e.message, true)); } }, 'Approve') : null,
             h('button', { class: 'danger', onclick: () => api('/api/jobs/' + j.id + '/cancel', { method: 'POST' }).catch(e => toast(e.message, true)) }, 'Cancel')] : null));
     });
     live.append(rows.length ? h('div', { class: 'panel active-render-table' }, h('table', { class: 't' },
@@ -605,7 +606,7 @@ async function rendersPage(page) {
   const cmd = async (action, rootPid) => { const r = await api('/api/renders/cmd', { method: 'POST', body: { action, rootPid } }); if (r.note) toast(r.note, true); };
   const d = await api('/api/renders').catch(e => { clearInterval(clock); outs.dispose(); throw e; }); draw(d);
   const jobsDone = (d.jobs || []).filter(j => !['queued', 'running'].includes(j.state)).slice(0, 15);
-  const hrows = [...jobsDone.map(j => ({ at: j.finishedAt || j.createdAt, event: j.state === 'done' ? 'FINISHED' : j.state.toUpperCase(), session: j.session?.title || '', project: j.projectName, detail: `VideoHub ${j.mode}${j.chunks?.length ? ' · ' + j.chunks.length + ' chunks' : ''}${j.durationSec ? ' · ' + DUR(j.durationSec) : ''}` })), ...(d.history || [])].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const hrows = [...jobsDone.map(j => ({ at: j.finishedAt || j.createdAt, event: j.state === 'done' ? 'FINISHED' : j.state.toUpperCase(), session: j.session?.title || '', project: j.projectName, detail: `TakeLoop ${j.mode}${j.chunks?.length ? ' · ' + j.chunks.length + ' chunks' : ''}${j.durationSec ? ' · ' + DUR(j.durationSec) : ''}` })), ...(d.history || [])].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   hist.append(hrows.length ? h('div', { class: 'panel', style: { padding: '4px 6px' } }, h('table', { class: 't' },
     h('tr', {}, h('th', {}, 'Time'), h('th', {}, 'Event'), h('th', {}, 'Session'), h('th', {}, 'Project'), h('th', {}, 'Details')),
     hrows.slice(0, 200).map(x => h('tr', {}, h('td', { class: 'num muted' }, String(x.at).replace('T', ' ').slice(0, 16)), h('td', {}, x.event), h('td', {}, x.session), h('td', { class: 'muted' }, x.project), h('td', { class: 'muted' }, x.detail))))) : h('div', { class: 'empty' }, 'No history yet.'));
@@ -616,12 +617,12 @@ async function rendersPage(page) {
 // ---------- dedicated recent-render history
 async function outputsPage(page) {
   const panel = outputsPanel();
-  page.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Recent renders'), h('p', { class: 'sub' }, 'Your finished videos, newest first. Open a video, find it in its folder or review it in VideoHub.')),
+  page.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Recent renders'), h('p', { class: 'sub' }, 'Your finished videos, newest first. Open a video, find it in its folder or review it in TakeLoop.')),
     h('span', { class: 'spacer' }), h('a', { class: 'btn', href: '#/renders' }, ic('back', 'Running renders'))), panel.el);
   return panel.dispose;
 }
 
-// ---------- render settings (RenderGuard): presets, a temporary full-power window, and the sliders
+// ---------- render settings (render protection): presets, a temporary full-power window, and the sliders
 const PRESETS = [
   ['Full power', 'every core, normal priority', { CapActive: 100, LowPrio: false }],
   ['Balanced', '90% of the cores, low priority (default)', { CapActive: 90, LowPrio: true }],
@@ -653,21 +654,21 @@ function guardPanel(gs, { full = false } = {}) {
     temp ? [h('span', { class: 'accent' }, `Full power until ${hhmm(temp.until)}, then previous settings`), h('button', { onclick: async () => { await api('/api/guard/temp', { method: 'POST', body: { cancel: true } }); toast('Previous settings restored'); redraw(); } }, 'End now')]
       : [h('span', { class: 'dim' }, 'Full power, then automatically restore previous settings:'), [1, 2, 4, 8].map(hr => h('button', { onclick: async () => { const r = await api('/api/guard/temp', { method: 'POST', body: { hours: hr } }); toast(`Full power until ${hhmm(r.until)}`); redraw(); } }, `${hr} h`))]);
   box.append(
-    h('div', { class: 'sub', style: { marginBottom: '8px' } }, affinity ? 'Render protection is part of VideoHub: renders started from VideoHub get a CPU limit and low priority, and slow down when free RAM runs low.' : 'Render protection is part of VideoHub: renders started from VideoHub use low priority and slow down when available RAM runs low.'),
+    h('div', { class: 'sub', style: { marginBottom: '8px' } }, affinity ? 'Render protection is part of TakeLoop: renders started from TakeLoop get a CPU limit and low priority, and slow down when free RAM runs low.' : 'Render protection is part of TakeLoop: renders started from TakeLoop use low priority and slow down when available RAM runs low.'),
     ...(affinity ? [presets, tempRow, slider('CapActive', 'Render power', 10, 100, 5, pct)] : [h('p', { class: 'dim' }, limitReason)]),
     toggle('LowPrio', 'Run renders at low priority', 'keeps open apps responsive; rendering slows slightly'));
   const more = h('div', {},
     slider('PauseMB', 'Slow down when free RAM reaches', 300, Math.max(4000, Math.round((gs.ramTotalMB || 16384) / 4 / 100) * 100), 100, v => `${(v / 1024).toFixed(1)} GB free`, 'the newest render slows down; the oldest continues'),
     ...(affinity ? [slider('SlowCapPct', 'Speed in slow mode', 1, 30, 1, v => `${v}% CPU`, 'rendering continues at a lower speed')] : []),
     slider('CriticalMB', 'Critical RAM', 200, 2000, 100, v => `${(v / 1024).toFixed(1)} GB`, 'below this, the oldest render also slows down'),
-    toggle('Startup', 'Start VideoHub at login and keep it running', 'opens no window and starts render protection immediately; when disabled, starts when you open VideoHub and exits 2 min after closing the window if no renders are running'));
+    toggle('Startup', 'Start TakeLoop at login and keep it running', 'opens no window and starts render protection immediately; when disabled, starts when you open TakeLoop and exits 2 min after closing the window if no renders are running'));
   if (full) box.append(more);
   else { more.hidden = true; const link = h('button', { class: 'ghost', onclick: () => { more.hidden = !more.hidden; link.textContent = more.hidden ? 'RAM and other settings ▾' : 'Show less ▴'; } }, 'RAM and other settings ▾'); box.append(link, more); }
   return box;
 }
 
 // ---------- Disk
-// #/disk/leftovers: the banner's "Review" (and the Films page's tile): exactly the render leftovers VideoHub asked about
+// #/disk/leftovers: the banner's "Review" (and the Films page's tile): exactly the render leftovers TakeLoop asked about
 // are selected (without a question open: every item of those rules), their groups open, one button above cleans them
 async function diskPage(page, mode) {
   const asked = mode === 'leftovers';
@@ -798,7 +799,7 @@ async function settingsPage(page) {
   const [c, gs] = await Promise.all([api('/api/config'), api('/api/guard/settings').catch(() => null)]);
   setSystemCapabilities(c.capabilities);
   page.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Settings'), h('p', { class: 'sub' }, 'Settings for this computer.'))));
-  // ---- render protection (RenderGuard runs in the background; the same panel is on the Renders page)
+  // ---- render protection (it runs inside the hub; the same panel is on the Renders page)
   if (gs) page.append(h('h2', {}, 'Render protection'), guardPanel(gs, { full: true }));
   // ---- projects removed from the list ("Remove from list"), with their folders untouched
   const hidden = await api('/api/hidden').catch(() => []);
@@ -817,12 +818,12 @@ async function settingsPage(page) {
     h('span', { class: 'dim' }, ' · The Now page and the Skills page’s “used in” films read the session files Claude Code and Codex already write on this computer. It never asks an agent anything, costs no tokens, and nothing leaves this PC.'))));
   // ---- render leftovers: the banner's question (server/leftovers.js) and when old chunks count; saved at once
   const saveNow = async (patch, ok, undo) => { try { await api('/api/config', { method: 'POST', body: patch }); toast(ok); } catch (err) { undo(); toast('Could not save: ' + err.message, true); } };
-  const askBox = h('input', { type: 'checkbox', checked: c.autoCleanPrompt !== false, onchange: e => { const on = e.target.checked; saveNow({ autoCleanPrompt: on }, on ? 'VideoHub will ask about render leftovers' : 'VideoHub will no longer ask about render leftovers', () => { e.target.checked = !on; }); } });
+  const askBox = h('input', { type: 'checkbox', checked: c.autoCleanPrompt !== false, onchange: e => { const on = e.target.checked; saveNow({ autoCleanPrompt: on }, on ? 'TakeLoop will ask about render leftovers' : 'TakeLoop will no longer ask about render leftovers', () => { e.target.checked = !on; }); } });
   const days = h('input', { type: 'number', min: '1', max: '365', step: '1', value: String(c.chunkDays || 7), style: { width: '76px' }, 'aria-label': 'Days without a render before chunks count as leftovers',
     onchange: e => { const v = Math.round(+e.target.value); if (!(v >= 1 && v <= 365)) { e.target.value = String(c.chunkDays || 7); return; } const was = c.chunkDays; c.chunkDays = v; saveNow({ chunkDays: v }, `Chunks count as leftovers after ${v} day${v === 1 ? '' : 's'} without a render`, () => { c.chunkDays = was; e.target.value = String(was || 7); }); } });
   page.append(h('h2', {}, 'Render leftovers'),
     h('label', { class: 'check-row' }, askBox, h('span', {}, h('b', {}, 'Ask about render leftovers'),
-      h('span', { class: 'dim' }, ` · After a scan, after each finished render and every 6 hours, VideoHub looks for silent intermediate renders, copies the render script made, replaced chunks, temporary files and old chunks, and asks with a strip at the top of the window when they would free ${c.autoCleanMinMB ?? 500} MB or more. Nothing is moved until you click; files go to the ${trashName()}.`))),
+      h('span', { class: 'dim' }, ` · After a scan, after each finished render and every 6 hours, TakeLoop looks for silent intermediate renders, copies the render script made, replaced chunks, temporary files and old chunks, and asks with a strip at the top of the window when they would free ${c.autoCleanMinMB ?? 500} MB or more. Nothing is moved until you click; files go to the ${trashName()}.`))),
     h('div', { class: 'row', style: { marginTop: '10px', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } }, h('span', {}, 'Chunks of a film count as leftovers after'), days, h('span', {}, 'days without a render'),
       h('span', { class: 'dim', style: { fontSize: '12.5px' } }, '(the film stays and a full render still works; a partial re-render needs them)')));
   const roots = c.roots.map(r => ({ ...r }));
@@ -846,7 +847,7 @@ async function settingsPage(page) {
   };
   const arch = h('input', { value: c.archiveDir, style: { width: '420px' } });
   const par = h('select', {}, [1, 2].map(n => h('option', { value: n, selected: c.maxParallelRenders === n }, n === 1 ? 'One render at a time (recommended)' : `2 renders if ${Math.round(c.secondRenderMinFreeMB / 1024)} GB+ RAM is free`)));
-  // the other folders VideoHub writes to or reads from (defaults under Documents\VideoHub)
+  // the other folders TakeLoop writes to or reads from (defaults under Documents\TakeLoop)
   const dirField = (label, value, help) => { const inp = h('input', { value: value || '', placeholder: 'not set', style: { width: '420px' } }); return { inp, row: h('div', { class: 'row', style: { margin: '6px 0' } }, h('span', { style: { width: '220px' } }, label), inp, folderButton(() => inp.value.trim(), (p) => { inp.value = p; }, label), help ? h('span', { class: 'dim', style: { fontSize: '12px' } }, help) : null) }; };
   const dOut = dirField('Outputs folder', c.outputsDir, 'every render as a hard link, one folder per day');
   const dSnd = dirField('Sound library', c.soundLibDir, 'your music beds and effects for "Add sound"');
@@ -861,7 +862,7 @@ async function settingsPage(page) {
     okRow('Ready-made sound effects', I.sfx?.ok, I.sfx?.ok ? 'available' : I.sfx?.why || 'not available')));
   page.append(h('h2', {}, 'Workspace'), h('div', { class: 'sub' }, 'The folder chosen in setup: the default home of every folder below (films, outputs, sounds, archive). Each folder can still be changed on its own here.'),
     h('div', { class: 'row', style: { marginTop: '6px' } }, h('span', { class: 'mono' }, c.workspace || '—')),
-    h('h2', {}, 'Render speed'), h('div', { class: 'sub' }, 'The encoder for films whose render script reads VIDEOHUB_ENCODER (every film made from the template). Automatic uses the graphics card when it can, with the same picture quality as the processor. Saved at once; the render dialog can still pick another one for a single render.'),
+    h('h2', {}, 'Render speed'), h('div', { class: 'sub' }, 'The encoder for films whose render script reads TAKELOOP_ENCODER (every film made from the template). Automatic uses the graphics card when it can, with the same picture quality as the processor. Saved at once; the render dialog can still pick another one for a single render.'),
     h('div', { style: { marginTop: '6px' } }, renderSpeedControl(c)));
   page.append(h('h2', {}, 'Watched folders'), list,
     h('div', { class: 'row', style: { marginTop: '10px' } }, addIn, folderButton(() => addIn.value.trim(), addRoot, 'Choose a folder to watch', 'Choose folder…'), h('button', { onclick: () => addRoot(addIn.value) }, 'Add')),

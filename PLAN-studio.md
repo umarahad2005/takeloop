@@ -1,4 +1,4 @@
-# VideoHub Studio: plan
+# TakeLoop Studio: plan
 
 Goal: one calm window for making videos with a coding agent (Claude Code, Codex, OpenCode), so the user stops reading
 and copying text. The user sees what the agent is doing, its plan, its questions, the film's files and the skills, and
@@ -48,17 +48,17 @@ Done: `server/film-files.js` + Files tab; `server/skills.js`, `server/skill-usag
   Read-only; every path checked to stay inside its skill folder.
 
 ## Phase 4: agent channel (no more copy-paste) (done)
-Done: `server/channel.js`, `hub_plan` / `hub_ask` / `hub_wait` (limits in `docs/AGENT-WAIT.md`), agent drawer, Plan tab, Send to agent; Codex in the installer.
+Done: `server/channel.js`, `tl_plan` / `tl_ask` / `tl_wait` (limits in `docs/AGENT-WAIT.md`), agent drawer, Plan tab, Send to agent; Codex in the installer.
 - **Wait tool first.** Measure how long a tool call may block in Claude Code, Codex (`tool_timeout_sec`) and OpenCode.
-  `hub_wait` long-polls: it returns as soon as the user sends notes, answers a question or approves / comments the plan,
+  `tl_wait` long-polls: it returns as soon as the user sends notes, answers a question or approves / comments the plan,
   and on timeout returns "nothing yet, call again", so a short client limit still works.
-- **Tools.** `hub_plan` (scene cards: title, seconds, narration), `hub_ask` (question with options, optional preview
-  pictures, a recommended option), `hub_wait`. Stored in the film's `.videohub/`.
+- **Tools.** `tl_plan` (scene cards: title, seconds, narration), `tl_ask` (question with options, optional preview
+  pictures, a recommended option), `tl_wait`. Stored in the film's `.takeloop/`.
 - **UI.** "Send to agent" delivers straight to a waiting agent (copy remains as fallback); the agent drawer (status from
   Phase 2, open questions answered by click, plan approval); the Plan tab (cards, side detail, approve scene / plan,
   note per scene).
 - **Codex** joins the installer next to Claude Code and OpenCode (MCP entry, skill, optional rule), with tests on a
-  fake home. The skill and the global rule teach the loop: plan → build → live preview → `hub_wait` → fix.
+  fake home. The skill and the global rule teach the loop: plan → build → live preview → `tl_wait` → fix.
 
 ## Phase 5: desktop shell and docs (done)
 Done: `desktop/` (Electron 44.9.3, tried for real on a test hub), README / CLAUDE.md / AGENTS.md / ARCHITECTURE / MIGRATING, seven new screenshots from a fake home, upload rules.
