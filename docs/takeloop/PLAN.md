@@ -23,7 +23,7 @@ Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not st
 | 0 | Import upstream, first commit, baseline tests | ✅ | commit `3f87dca`, tag `upstream-2026-11-21`; baseline 367/369 (2 upstream failures) |
 | 0b | HyperFrames spike | ✅ PASS with conditions | commit `a1e6975`; [spike-hyperframes/REPORT.md](spike-hyperframes/REPORT.md) |
 | 1 | Rebrand → TakeLoop, VideoHub compat, CI/CONTRIBUTING/SECURITY | ✅ | commit `7fce80d`; 382/382 tests; 3 review rounds, 12 issues fixed |
-| 2 | Real install into Claude Code | ⏸ needs your OK (it writes your Claude config) | — |
+| 2 | Real install into Claude Code | ✅ installed from `86cb86f`; first real film test pending | clean copy `D:\personal\projects\takeloop-app`; MCP `takeloop` (user scope) connected; skill copied; workspace `Documents\TakeLoop`; no global rule / startup / shortcut |
 | 3 | HyperFrames as a first-class film type | ✅ | Phase 3 commit; 466/466 tests; 3 review rounds (48 issues) + 8 small fixes |
 | 4 | Review quality: safe zones, `tl_check`, version compare | ⬜ | — |
 | 5 | Export pack + multi-format | ⬜ | — |
