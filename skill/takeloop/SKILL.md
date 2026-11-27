@@ -52,6 +52,7 @@ options (stills you saved in the film folder), not into the chat; collect the an
    film goes into another film's folder. Finished renders are collected in `<workspace>/outputs` by TakeLoop itself
    (`tl_project` on any folder tells you whether TakeLoop sees it). Start from the template:
    copy `{{TAKELOOP_DIR}}/templates/new-film` (see its README) — or study `{{TAKELOOP_DIR}}/examples/hello-film`.
+   For a HyperFrames composition follow section 2b instead.
 2. Follow the project contract (`{{TAKELOOP_DIR}}/docs/PROJECT-CONTRACT.md`). The essentials:
    - the page defines `window.renderOut(t)`: draws second `t` **synchronously** on **fixed-size** canvases
      (e.g. 1920×1080), as a pure function of `t` (no `Date.now()`, no state between frames, no unseeded random);
@@ -65,6 +66,43 @@ options (stills you saved in the film folder), not into the chat; collect the an
    If the sound is mastered with its own ffmpeg command, save it as `render.mux` (array of ffmpeg args with `{video}`
    and `{out}`); otherwise the queue puts `audio/mix.wav` (first render) or the previous final's sound under the picture.
 4. Check it yourself cheaply if you need to (a few stills: `node render.js snap 1 4.5 9`), never a full render.
+
+### 2b. A HyperFrames film (HTML + GSAP compositions)
+
+Use this when the user asks for a HyperFrames video reviewed in TakeLoop, or the film folder's `index.html` has a root
+`data-composition-id`. The contract is `PROJECT-CONTRACT.md` §2.1; the loop (sections 3–5) is the same.
+1. `tl_workspace`, then make the film folder in its films folder as above. Build the composition with the user's own
+   HyperFrames workflow (their HyperFrames skills, if they have them) or start from
+   `{{TAKELOOP_DIR}}/templates/hyperframes-film` (a starter with the chunked `render.js`) or
+   `{{TAKELOOP_DIR}}/examples/hello-hyperframes` (a root `index.html` plus `compositions/scenes.html` and `render.js`).
+   A composition made elsewhere without a `render.js` renders with that template script from the TakeLoop folder.
+2. The composition needs no `renderOut`, `READY` or `render.js` to play live: TakeLoop injects the HyperFrames runtime
+   from this PC and its bridge (`renderOut`, `renderOutAsync`, `READY`) when it serves the page. Do not add them yourself.
+   - The root element carries `data-composition-id`, `data-duration`, `data-width`, `data-height`; fps comes from `data-fps` (an integer like 30 or a fraction like 30000/1001), 30 when unset.
+   - Each composition registers one paused timeline: `window.__timelines["<id>"] = gsap.timeline({paused:true})`.
+   - Use `fromTo`/`set` at explicit times; no `Date`, `requestAnimationFrame` or unseeded `Math.random`.
+   - `window.VH_SCENES` still fills the scene lane.
+3. **Never copy GSAP (or the HyperFrames runtime) into the film or into TakeLoop.** GSAP is not open source: load it
+   from its CDN at an exact version (`https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js`).
+4. Run every `hyperframes` command (`npx hyperframes lint`, `check`, `--version`) with `HYPERFRAMES_NO_TELEMETRY=1` and
+   `DO_NOT_TRACK=1` set; never run `hyperframes events`. When HyperFrames is on this PC, lint before `tl_live` and fix its
+   errors.
+5. `tl_live` → `tl_wait` exactly as in section 3. If it says "HyperFrames runtime not found", ask the user to run
+   `npx hyperframes --version` once (with `HYPERFRAMES_NO_TELEMETRY=1` and `DO_NOT_TRACK=1` set) or set Settings →
+   HyperFrames path; do not download anything yourself. A warning that
+   the film pins a version not on this PC is not an error.
+6. Check instead of assuming, and tell the user what is missing:
+   - the composition's own `<audio>`/`<video>` sound becomes `audio/mix.wav` (built in the background when the film
+     is first opened live, rebuilt by every render); an `audio/mix.wav` you make is used instead;
+   - if a note arrives without a picture, work from its time and text;
+   - a film without `render.js` renders through the queue with TakeLoop's template script; copy
+     `{{TAKELOOP_DIR}}/templates/hyperframes-film/render.js` into the film only to change it. Do not run a full
+     `hyperframes render` yourself;
+   - a partial render with `notes` re-renders the whole clip each note is on (TakeLoop reads the clips from the
+     composition markup when the render is queued); a fix that reaches other clips needs their spans as `seconds` too;
+   - every font the film uses comes from its own `@font-face` (a woff2 in `assets/`) or a Google Fonts `<link>`:
+     TakeLoop does not run the HyperFrames CLI's font injection, so an undeclared family plays and renders in a fallback
+     font (`tl_live` names such families).
 
 ## 3. It plays → open it in TakeLoop and wait
 

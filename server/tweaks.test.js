@@ -1,4 +1,5 @@
 // tweaks.json writer: key-by-key merge, field-level sound ops, cleaners, strict read, atomic write
+import './test-env.js';   // first: keeps a lone `node --test` run out of the install's data/ folder
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

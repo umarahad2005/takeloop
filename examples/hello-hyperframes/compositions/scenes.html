@@ -1,0 +1,79 @@
+<template>
+  <style>
+    #scenes-root { position: absolute; inset: 0; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; color: #f4f6fb; overflow: hidden; }
+    .center { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+    /* clip 1: title */
+    #c1 .center { top: 360px; }
+    #t1 { font-size: 148px; font-weight: 800; letter-spacing: -0.03em; }
+    #t1 span { display: inline-block; }
+    #s1 { margin-top: 18px; font-size: 48px; color: #9fb0d0; }
+    #bar1 { margin-top: 44px; width: 640px; height: 10px; border-radius: 5px; background: #4f8cff; }
+    /* clip 2: three cards */
+    #c2 .center { top: 250px; }
+    #h2 { font-size: 72px; font-weight: 700; }
+    .cards { display: flex; gap: 48px; margin-top: 80px; }
+    .card { width: 420px; height: 300px; border-radius: 28px; background: #18213a; border: 4px solid #2d3a5e; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+    .card b { font-size: 120px; line-height: 1; }
+    .card i { font-style: normal; font-size: 40px; color: #9fb0d0; margin-top: 18px; }
+    #k1 b { color: #4f8cff; } #k2 b { color: #ffb547; } #k3 b { color: #35d49a; }
+    /* clip 3: end card */
+    #c3 .center { top: 380px; }
+    #ring { width: 220px; height: 220px; border-radius: 50%; border: 18px solid #35d49a; }
+    #t3 { margin-top: 56px; font-size: 96px; font-weight: 800; }
+  </style>
+  <!-- Each .clip is shown only between data-start and data-start + data-duration (seconds, on this composition's clock). -->
+  <div id="scenes-root" data-composition-id="scenes" data-width="1920" data-height="1080">
+    <div id="c1" class="clip" data-start="0" data-duration="2.8">
+      <div class="center">
+        <div id="t1"><span>Hello,</span> <span>HyperFrames</span></div>
+        <div id="s1">reviewed live in TakeLoop</div>
+        <div id="bar1"></div>
+      </div>
+    </div>
+
+    <div id="c2" class="clip" data-start="2.8" data-duration="2.8">
+      <div class="center">
+        <div id="h2">Watch, note, fix</div>
+        <div class="cards">
+          <div class="card" id="k1"><b>1</b><i>watch live</i></div>
+          <div class="card" id="k2"><b>2</b><i>leave a note</i></div>
+          <div class="card" id="k3"><b>3</b><i>the agent fixes</i></div>
+        </div>
+      </div>
+    </div>
+
+    <div id="c3" class="clip" data-start="5.6" data-duration="2.4">
+      <div class="center">
+        <div id="ring"></div>
+        <div id="t3">Your turn</div>
+      </div>
+    </div>
+  </div>
+  <script>
+    // One paused GSAP timeline per composition, registered under its data-composition-id. The runtime seeks it; the
+    // page never plays it itself. Every tween is a fromTo with explicit values at an explicit time, so any frame looks
+    // the same whichever way it was reached (no Date, requestAnimationFrame or Math.random).
+    (function () {
+      var tl = gsap.timeline({ paused: true });
+
+      // clip 1 (0 - 2.8 s)
+      tl.fromTo('#t1 span', { y: 60, opacity: 0 }, { y: 0, opacity: 1, duration: 0.6, ease: 'power3.out', stagger: 0.18 }, 0.1);
+      tl.fromTo('#s1', { opacity: 0 }, { opacity: 1, duration: 0.5, ease: 'power1.out' }, 0.7);
+      tl.fromTo('#bar1', { scaleX: 0 }, { scaleX: 1, duration: 1.2, ease: 'power2.inOut' }, 0.9);
+      tl.fromTo('#c1 .center', { opacity: 1 }, { opacity: 0, duration: 0.3, ease: 'power1.in' }, 2.5);
+
+      // clip 2 (2.8 - 5.6 s)
+      tl.fromTo('#h2', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 2.9);
+      tl.fromTo('.card', { y: 80, opacity: 0, scale: 0.9 }, { y: 0, opacity: 1, scale: 1, duration: 0.55, ease: 'back.out(1.6)', stagger: 0.22 }, 3.2);
+      tl.fromTo('#k3', { borderColor: '#2d3a5e' }, { borderColor: '#35d49a', duration: 0.3 }, 4.6);
+      tl.fromTo('#c2 .center', { opacity: 1 }, { opacity: 0, duration: 0.3, ease: 'power1.in' }, 5.3);
+
+      // clip 3 (5.6 - 8 s)
+      tl.fromTo('#ring', { scale: 0.2, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.7, ease: 'back.out(1.8)' }, 5.7);
+      tl.fromTo('#t3', { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: 'power2.out' }, 6.1);
+
+      window.__timelines = window.__timelines || {};
+      window.__timelines['scenes'] = tl;
+    })();
+  </script>
+</template>

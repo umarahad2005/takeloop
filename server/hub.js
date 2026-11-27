@@ -13,7 +13,7 @@ import { findCandidates, startClean, startCleanItems, cleanStatus, onClean, busy
 import { createLeftovers, AFTER_RENDER_MS, EVERY_MS } from './leftovers.js';
 import { createFinish, RULES as FINISH_RULES } from './finish.js';
 import { guardState, guardHistory, guardCommand, snippRenders, guardSettings, saveGuardSettings, ensureGuard, quitGuard, guardExe } from './guard.js';
-import { HUB_DIR, DATA_DIR, TOOLS, isInside, readJson, writeJson, shortPath } from './util.js';
+import { HUB_DIR, DATA_DIR, TOOLS, isInside, readJson, writeJson, shortPath, sendFileRange } from './util.js';
 import { readMeta, normalizeMeta } from './legacy.js';
 import * as example from './example.js';
 import * as notesApi from './notes.js';
@@ -21,6 +21,7 @@ import * as channel from './channel.js';
 import * as jobs from './jobs.js';
 import * as media from './media.js';
 import * as live from './live.js';
+import * as hfshot from './hfshot.js';
 import { refreshSources } from './source-revision.js';
 import * as sound from './sound.js';
 import * as outputsApi from './outputs.js';
@@ -39,6 +40,7 @@ import { createSkills, SKILL_AGENTS, bareName, skillRoots } from './skills.js';
 import { createSkillUsage } from './skill-usage.js';
 import { nowRenders } from '../ui/render-status.js';
 import { filmMetaDir } from './compat.js';
+import { hyperframesStatus, clearRuntimeCache } from './hyperframes.js';
 
 const UI = path.join(HUB_DIR, 'ui');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.json': 'application/json', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.aac': 'audio/aac', '.flac': 'audio/flac' };
@@ -116,17 +118,7 @@ function allowedFile(p) {
 function serveFile(req, res, file) {
   let st; try { st = fs.statSync(file); } catch { return send(res, 404, { error: 'not found' }); }
   const type = MIME[path.extname(file).toLowerCase()] || 'application/octet-stream';
-  // one range "bytes=a-b" / "a-" / "-n"; anything else (malformed, several ranges) gets the whole file
-  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
-  if (m && (m[1] || m[2])) {
-    const a = m[1] ? +m[1] : Math.max(0, st.size - +m[2]), b = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
-    if (a >= st.size || b < a) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}`, 'Accept-Ranges': 'bytes' }); return res.end(); }
-    res.writeHead(206, { 'Content-Type': type, 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Accept-Ranges': 'bytes', 'Content-Length': b - a + 1 });
-    fs.createReadStream(file, { start: a, end: b }).on('error', () => res.destroy()).pipe(res);
-  } else {
-    res.writeHead(200, { 'Content-Type': type, 'Content-Length': st.size, 'Accept-Ranges': 'bytes' });
-    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
-  }
+  sendFileRange(req, res, file, st, type);   // range requests: media seek
 }
 function lite(p) {
   const { outputs, meta, ...rest } = p;
@@ -135,13 +127,15 @@ function lite(p) {
   return { ...rest, label: shortPath(p.path) + (p.group ? ' · ' + p.group : ''), latestDur: (lo?.role === 'final' ? lo.dur : p.filmDur || lo?.dur) || 0, outputsCount: outputs.length, live: canLive, thumbVersion: canLive ? live.codeRevision(p) : String(p.latest || '') + ':' + String(lo?.mtime || p.updated || 0), silentCovered: outputs.filter(o => o.role === 'silent' && o.coveredBy).length };
 }
 // what this PC has of the required and optional parts (Settings shows it; features without their part explain why)
-function integrations() {
+async function integrations() {
   const studio = config().studioDir && fs.existsSync(path.join(config().studioDir, 'engine', 'audio', 'synth.js'));
   return {
     ffmpeg: fs.existsSync(TOOLS.ffmpeg) || TOOLS.ffmpeg !== 'ffmpeg',
     browser: findBrowser().path,
     agent: { ok: true, builtIn: true, exe: null, why: null },   // render protection is part of the hub (no helper program since Nov 2026)
     sfx: { ok: !!studio, why: studio ? null : 'Ready-made sound effects need the optional 3D studio engine (studioDir). Your own sound folder works without it.' },
+    // HyperFrames runtime (film type 'hyperframes'): newest npx-cache copy, else Settings → HyperFrames path; cached lookup
+    hyperframes: await hyperframesStatus(config()).catch(e => ({ ok: false, version: null, path: null, source: null, why: String(e?.message || e) })),
   };
 }
 function projectMetaPath(p) { return p.group ? path.join(DATA_DIR, 'meta', p.id + '.json') : path.join(filmMetaDir(p.path), 'project.json'); }
@@ -235,6 +229,8 @@ route('PATCH', '/api/project/:id/tweaks', async (req, url, { id }) => {
 });
 route('POST', '/api/project/:id/live-thumb', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
+  // the player copies a cover from the page's canvases; a HyperFrames page is DOM, so that copy would be black
+  if (p.filmType === 'hyperframes') throw Object.assign(new Error('A HyperFrames film has no canvas to copy a cover from.'), { code: 409 });
   const body = await readBody(req);
   const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(body.data || '');
   if (!m) throw Object.assign(new Error('not a JPEG'), { code: 400 });
@@ -245,12 +241,40 @@ route('POST', '/api/project/:id/live-thumb', async (req, url, { id }) => {
   writeJson(path.join(LIVE_THUMBS, 'live-' + p.id + '.json'), { revision: body.revision || null });
   return { ok: true };
 });
+// A HyperFrames film's cover: its page is DOM (no canvas the player could copy), so the hub shoots one frame itself
+// with the note-picture browser (hfshot.js, one shot at a time, waits for the render protection) the first time a card
+// asks and whenever the code changed since. One shot per film at a time; a failed one is not retried for a minute.
+const hfCovers = new Map();   // project id -> { revision, promise } while shooting, { revision, failedAt } after a failure
+function hfCover(p) {
+  const revision = live.codeRevision(p), cur = hfCovers.get(p.id);   // the cached revision (the cards' thumbVersion): no walk here
+  if (cur && cur.revision === revision && (cur.promise || Date.now() - cur.failedAt < 60e3)) return cur.promise || Promise.resolve(false);
+  const dur = +p.hyperframes?.duration || 3;
+  const lf = path.join(LIVE_THUMBS, 'live-' + p.id + '.jpg');
+  const promise = (async () => {
+    fs.mkdirSync(LIVE_THUMBS, { recursive: true });
+    const tmp = lf + '.tmp';
+    const [buf] = await hfshot.shoot(p, [{ t: Math.min(1, dur / 3) }], { quality: 82 });
+    if (!buf) throw new Error('no frame');
+    fs.writeFileSync(tmp, buf); fs.renameSync(tmp, lf);
+    writeJson(path.join(LIVE_THUMBS, 'live-' + p.id + '.json'), { revision, source: 'hfshot' });
+    hfCovers.delete(p.id);
+    return true;
+  })().catch(e => { console.error('[cover]', p.id, e?.message || e); hfCovers.set(p.id, { revision, failedAt: Date.now() }); return false; });
+  hfCovers.set(p.id, { revision, promise });
+  return promise;
+}
 route('GET', '/api/thumb/:id', async (req, url, { id }, res) => {
   const p = project(id); if (!p) return send(res, 404, { error: 'Project not found' });
+  hfshot.setHubPort(req?.socket?.localPort);   // a cover shot opens this same hub, on the port the request came in on
   const wantsLive = url.searchParams.get('source') === 'live' || !p.latest;
   if (wantsLive && live.liveCapable(p)) {
     const lf = path.join(LIVE_THUMBS, 'live-' + p.id + '.jpg');
-    const meta = readJson(path.join(LIVE_THUMBS, 'live-' + p.id + '.json'), {});
+    let meta = readJson(path.join(LIVE_THUMBS, 'live-' + p.id + '.json'), {});
+    if (p.filmType === 'hyperframes' && meta.revision !== live.codeRevision(p)) {
+      // no cover yet: wait for the shot (async, the hub stays free); a stale one is served now and refreshed behind it
+      const shot = hfCover(p);
+      if (!fs.existsSync(lf)) { await shot; meta = readJson(path.join(LIVE_THUMBS, 'live-' + p.id + '.json'), {}); }
+    }
     if (fs.existsSync(lf)) {
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'X-Thumb-Source': 'live', 'X-Stale': meta.revision === live.codeRevision(p) ? '0' : '1' });
       return fs.createReadStream(lf).on('error', () => res.destroy()).pipe(res);
@@ -482,9 +506,9 @@ route('GET', '/api/activity', async () => {
   if (Date.now() - activityAt > 3000) await Promise.race([refreshActivity(), new Promise(r => setTimeout(r, 1500))]).catch(() => { });
   return { ...activityPayload(), reader: activity.stats() };
 });
-route('GET', '/api/config', () => ({ ...config(), workspace: baseDir(), capabilities: capabilities(), discovered: discoverRoots(), tools: TOOLS, example: example.info(), integrations: integrations() }));
+route('GET', '/api/config', async () => ({ ...config(), workspace: baseDir(), capabilities: capabilities(), discovered: discoverRoots(), tools: TOOLS, example: example.info(), integrations: await integrations() }));
 example.routes(route, readBody, () => scan());
-route('POST', '/api/config', async (req) => { const body = await readBody(req); const c = saveConfig(body); scan().catch(() => { }); if ('agentActivity' in body) refreshActivity().catch(() => { });
+route('POST', '/api/config', async (req) => { const body = await readBody(req); const c = saveConfig(body); scan().catch(() => { }); if ('hyperframes' in body) clearRuntimeCache(); if ('agentActivity' in body) refreshActivity().catch(() => { });
   if (['autoCleanPrompt', 'chunkDays', 'autoCleanMinMB'].some(k => k in body)) scanSettled().then(() => new Promise(r => setTimeout(r, 1500))).then(() => lookForLeftovers('settings'));   // the banner follows the switch
   return c; });
 // render encoders this PC can use (one tiny test encode each, cached in data/encoders.json; ?refresh=1 probes again)
@@ -527,9 +551,25 @@ route('POST', '/api/show', async (req) => {
 route('GET', '/api/project/:id/live', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
   const info = await live.liveInfo(p);
-  if (info.ok && !url.searchParams.get('probe')) live.watch(p, ev => broadcast('live-changed', ev));
+  if (info.ok && !url.searchParams.get('probe')) { live.watch(p, ev => { broadcast('live-changed', ev); liveMixAfterEdit(ev.project); }); liveMix(p, info); }   // a HyperFrames film's sound: (re)built in the background
   return info;
 });
+// HyperFrames sound (live.startLiveMix): built when a player asks for the film, rebuilt when its code changes (a sound
+// edit in the composition); a rebuilt mix tells open players to load it again ('live-audio', no page reload)
+const liveMix = (p, info) => live.startLiveMix(p, info, { onRebuilt: () => broadcast('live-audio', { project: p.id }) });
+function liveMixAfterEdit(id) {
+  const p = project(id); if (!p || p.filmType !== 'hyperframes') return;
+  live.liveInfo(p).then(info => { if (info.ok) liveMix(p, info); }).catch(() => { });
+}
+
+// HyperFrames films: the bridge and the runtime the hub injects into their root page (live.serve). The runtime is the
+// film's own (?p=<id> on the injected tag, else the page's Referer or vhlive cookie, else the newest copy on this PC).
+const hfProject = (req, url) => {
+  const id = url.searchParams.get('p') || ((req.headers.referer || '').match(/\/live\/([0-9a-f]{12})\//) || [])[1] || ((req.headers.cookie || '').match(/(?:^|;\s*)vhlive=([0-9a-f]{12})/) || [])[1];
+  return id ? project(id) : null;
+};
+route('GET', '/__tl/hf-bridge.js', (req, url, _, res) => live.serveHf(req, res, 'bridge', null));
+route('GET', '/__tl/hf-runtime.js', (req, url, _, res) => live.serveHf(req, res, 'runtime', hfProject(req, url)));
 
 route('GET', '/api/events', (req, url, _, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
@@ -581,7 +621,7 @@ async function alwaysOn() {
 }
 setInterval(async () => {
   const g = guardState();
-  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
+  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || hfshot.busy() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
   if (Date.now() - lastUse < IDLE_MS || await alwaysOn()) return;
   console.log('TakeLoop: not in use, closing together with the render protection.');
   if (!GUARD_OFF) await quitGuard().catch(() => { });

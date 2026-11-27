@@ -1,0 +1,11 @@
+{
+  "name": "hyperframes-film",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "render": "node render.js",
+    "lint": "node hf.mjs hyperframes@0.9.72 lint",
+    "preview": "node hf.mjs hyperframes@0.9.72 preview"
+  },
+  "optionalDependencies": { "puppeteer-core": "^25.17.0" }
+}

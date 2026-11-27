@@ -282,7 +282,7 @@ export async function reviewPage(page, id, relArg = '') {
     parkedDrafts: () => S.parkedDrafts, restoreDraft: entry => restoreDraft(entry),
     gotoDraft: () => S.draft && seekFrame(S.draft.frame), cancelDraft: () => cancelDraft(), saveDraft: () => saveDraft(),
     startTour: () => startTour(),
-    liveCapture: liveSrc ? (a, b) => ({ start: liveSrc.capture((a + 0.5) / fps()), end: liveSrc.capture((b + 0.5) / fps()) }) : null,
+    liveCapture: liveSrc ? (a, b) => liveSrc.exact ? {} : ({ start: liveSrc.capture((a + 0.5) / fps()), end: liveSrc.capture((b + 0.5) / fps()) }) : null,   // exact (HyperFrames): the hub shoots them
     range: () => S.range, rangeOk: () => rangeOk(), setRange: (a, b) => setRange(a, b), frame: () => S.frame, parseFrame: v => parseFrame(v), playRange: n => playRange(n),
     changed: () => { notesPanel.render(); timeline.draw(); redraw(); }, removeNote: nid => { notes = notes.filter(n => n.id !== nid); notesPanel.render(); timeline.draw(); redraw(); },
     reloadNotes: async () => { notes = await api(`/api/project/${id}/notes`); notesPanel.render(); timeline.draw(); redraw(); notesPanel.refreshOld(); },
@@ -543,7 +543,8 @@ export async function reviewPage(page, id, relArg = '') {
     }
     const r = d.useRange && rangeOk() ? { ...S.range } : null, tAt = (d.frame + 0.5) / fps();
     // live: the page draws the moments now (before playback goes on); JPEG encoding happens after
-    const shots = liveSrc ? { frame: liveSrc.snap(tAt), ...(r ? { start: liveSrc.snap((r.a + 0.5) / fps()), end: liveSrc.snap((r.b + 0.5) / fps()) } : {}) } : null;
+    // (a HyperFrames page has no canvases: the hub shoots its pictures, server/hfshot.js)
+    const shots = liveSrc && !liveSrc.exact ? { frame: liveSrc.snap(tAt), ...(r ? { start: liveSrc.snap((r.a + 0.5) / fps()), end: liveSrc.snap((r.b + 0.5) / fps()) } : {}) } : null;
     const body = { file: cur.rel, t: r ? (r.a + 0.5) / fps() : tAt, t2: r ? (r.b + 0.5) / fps() : null, at: r ? tAt : null, kind: d.kind, layer: d.layer || null, text: (d.text || '').trim(), drawing: d.shapes, region: d.shapes.length ? padRegion(bbox(d.shapes), d.shapes.every(x => x.type === 'pin') ? 0.08 : 0) : null, images: { strokes }, fps: fps() };
     // optimistic: the note is in the list right away (pictures follow over SSE when the hub has cut them)
     const tmp = { ...body, id: nextId(), images: {}, pending: true, local: true, status: 'open', createdAt: new Date().toISOString(), history: [] };
@@ -898,15 +899,17 @@ export async function reviewPage(page, id, relArg = '') {
     notesPanel.render(); timeline.draw(); redraw();
   });
   const offLive = onHubEvent('live-changed', ev => { if (liveSrc && ev?.project === id) { api('/api/project/' + id + '/live').then(fresh => {
-        if (fresh.ok) liveSrc.reload(fresh);
+        if (fresh.ok) { liveSrc.reload(fresh); if (fresh.audioPath && !wavePath) { wavePath = fresh.audioPath; loadWave('mix', wavePath); } }   // a sound file that appeared meanwhile (a HyperFrames mix)
       }).catch(e => toast('Could not reload code: ' + e.message, true)); toast('Code changed, preview reloaded' + (ev.files?.length ? ': ' + ev.files.slice(0, 3).join(', ') : '')); } });
+  // a HyperFrames film's mix rebuilt after a sound edit in its composition (server/live.js startLiveMix): new sound, same page
+  const offLiveAudio = onHubEvent('live-audio', ev => { if (liveSrc && ev?.project === id) { liveSrc.reloadAudio?.(); if (wavePath) loadWave('mix', wavePath); } });
   const offProxy = onHubEvent('proxy', ev => {
     if (!ev || ev.key !== proxyKey) return;
     if (ev.state === 'ready') api('/api/media/proxy?p=' + encodeURIComponent(cur.path)).then(st => { if (st.state === 'ready') { proxyUrl = st.url; useSource(st.url, true); } });
     else proxyUi(ev);
   });
   if (!liveSrc) api('/api/media/strip?p=' + encodeURIComponent(cur.path)).then(m => m?.url && timeline.setStrip(m)).catch(() => { });
-  const wavePath = liveSrc ? liveInfo.audioPath : cur.path;
+  let wavePath = liveSrc ? liveInfo.audioPath : cur.path;
   // waveforms: peaks for the timeline rows (sharp when zoomed in); the PNG when the peaks route fails
   // (png = false for clip files: no PNG fallback there)
   async function loadWave(wid, file, png = true) {
@@ -962,6 +965,11 @@ export async function reviewPage(page, id, relArg = '') {
 
   // ---------- misc actions
   async function saveFrame() {
+    if (liveSrc?.exact) {   // HyperFrames: the hub shoots the frame (the page is DOM + <video>, a canvas copy is black)
+      const r = await fetch(`/api/project/${id}/liveframe?t=${(S.frame + 0.5) / fps()}`);
+      if (!r.ok) { const why = await r.json().then(j => j?.error).catch(() => null); toast('Could not capture frame' + (why ? ': ' + why : ''), true); return; }
+      const url = URL.createObjectURL(await r.blob()); const a = h('a', { href: url, download: `${(p.title || p.name).replace(/[\\/:*?"<>|]/g, '')}_live_frame${S.frame}.jpg` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000); return;
+    }
     if (liveSrc) { const url = liveSrc.capture((S.frame + 0.5) / fps(), cur.w || 1920); if (!url) return toast('Could not capture frame', true); const a = h('a', { href: url, download: `${(p.title || p.name).replace(/[\\/:*?"<>|]/g, '')}_canli_kare${S.frame}.jpg` }); document.body.append(a); a.click(); a.remove(); return; }
     const r = await fetch(`/api/media/frame?p=${encodeURIComponent(cur.path)}&n=${S.frame}`); if (!r.ok) { toast('Could not capture frame', true); return; }
     const url = URL.createObjectURL(await r.blob()); const a = h('a', { href: url, download: `${cur.name.replace(/\.[^.]+$/, '')}_kare${S.frame}.png` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
@@ -1072,7 +1080,7 @@ export async function reviewPage(page, id, relArg = '') {
     shuttle.stop({ pause: false }); transport.destroy();
     ro2.disconnect(); cancelAnimationFrame(clampRaf); topFit.destroy(); dockSplit.destroy(); sideSplit.destroy(); styleMenu?.close(); side.destroy();
     appEl?.classList.remove('app-editor', 'side-peek'); mainEl?.classList.remove('main-editor');
-    offTips(); offChan(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offNote(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
+    offTips(); offChan(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
     videoA.pause(); videoA.removeAttribute('src'); videoA.load(); videoB.pause(); videoB.removeAttribute('src'); videoB.load();
     page.classList.remove('page-wide', 'page-editor');
   };

@@ -2,6 +2,12 @@
 // /live/<id>/...) draws any moment with window.renderOut(t) on fixed-size canvases. This object looks enough
 // like an HTMLVideoElement (currentTime, play/pause, events, requestVideoFrameCallback) for the review player.
 // While playing, the project's audio is the clock; frames that take too long are skipped, never slowed down.
+// A HyperFrames page (engine-hooks/hf-bridge.js) also has window.renderOutAsync(t), the exact seek (it waits for the
+// <video> frame, fonts and a paint: 36-90 ms a frame, far below the film's rate over a <video> clip). It draws every
+// frame while paused, stepping or seeking, one at a time, and the last asked moment is always the one shown. While
+// playing, the page's sync renderOut(t) draws, as for canvas films (the bridge's playback call); pausing redraws the
+// moment with renderOutAsync (exactAt). A frame still being drawn with renderOutAsync when playback starts makes the next ones drop. Such a page is DOM, not canvases: snap()/capture() give null and the hub shoots
+// the note pictures itself (server/hfshot.js).
 import { h } from '../app.js';
 
 export function createLiveSource(info, { onStatus } = {}) {
@@ -10,7 +16,14 @@ export function createLiveSource(info, { onStatus } = {}) {
   let displayedTime = 0, destroyed = false, loadVersion = 0, seekVersion = 0, seekTimer = 0, playTimer = 0;
   let wantPlay = false;   // play asked for while the page was loading: start once it is ready
   let base = { t: 0, at: 0 }, raf = 0, need = false, rvfc = [], frames = 0, fpsAt = performance.now(), drawMs = 0, scale = 1;
-  const audio = info.audio ? h('audio', { src: info.audio, preload: 'auto' }) : null;
+  let async = false, ticks = 0, drawToken = null, drawing = null, drawAgain = false, dropped = 0;   // renderOutAsync pages: one draw in flight (null = none, else its start)
+  let failedAt = null;   // the moment whose renderOutAsync failed last: not drawn again by itself (no retry loop)
+  let exactAt = null;    // the moment renderOutAsync put on screen last (null: the frame shown came from the sync renderOut)
+  const ASYNC_DRAW_MS = 4000;   // a draw that never settles (hidden window: no paint) stops blocking the next one
+  // let: a film that opened without sound gets its element once a reload brings one (a HyperFrames mix built meanwhile)
+  let audio = info.audio ? h('audio', { src: info.audio, preload: 'auto' }) : null;
+  // what the user asked for, kept even while the film has no sound: an <audio> made later (reload) starts with it
+  let wantMuted = false, wantVolume = 1;
   const src = new EventTarget();
   const fire = type => src.dispatchEvent(new Event(type));
   const status = s => onStatus && onStatus(s);
@@ -25,7 +38,7 @@ export function createLiveSource(info, { onStatus } = {}) {
     if (destroyed) return;
     const version = ++loadVersion;
     clearTimeout(playTimer); playTimer = 0; rvfc = [];
-    ready = false; status({ state: 'loading' });
+    ready = false; async = false; drawing = null; drawAgain = false; failedAt = null; exactAt = null; status({ state: 'loading' });
     const f = h('iframe', { class: 'live', src: `${info.url}${info.url.includes('?') ? '&' : '?'}vh=${Date.now()}`, scrolling: 'no', tabindex: '-1' });
     f.style.width = info.w + 'px'; f.style.height = info.h + 'px'; f.style.transform = `scale(${scale})`;
     if (iframe) iframe.replaceWith(f); else box.append(f);
@@ -38,7 +51,7 @@ export function createLiveSource(info, { onStatus } = {}) {
       const err = win && win.__vhError;
       if (err) { clearInterval(wait); status({ state: 'error', error: err }); return; }
       if (win && win.READY === true && typeof win.renderOut === 'function') {
-        clearInterval(wait); ready = true; status({ state: 'ready', ms: Math.round(performance.now() - t0) });
+        clearInterval(wait); ready = true; async = typeof win.renderOutAsync === 'function'; status({ state: 'ready', ms: Math.round(performance.now() - t0), exact: async });
         if (wantPlay) playTimer = setTimeout(() => { playTimer = 0; if (!destroyed && version === loadVersion && wantPlay) play(); }, 50);
         // the page may know its own timing and size better (the 3D studio sets window.__config)
         let c = win.__config || win.VH_CONFIG;
@@ -68,24 +81,62 @@ export function createLiveSource(info, { onStatus } = {}) {
     } catch { } });
   }
 
-  function draw() {
+  // done(): called once the frame is on screen (at once for renderOut pages; after the await for renderOutAsync ones)
+  function draw(done) {
     if (!ready || destroyed) return;
+    // HyperFrames: the exact (slow) draw only when the moment must be exact; playback uses the sync seek
+    if (async && (paused || seeking || drawing != null)) return drawAsync(done);
     const a = performance.now();
     const at = t;
-    try { win.renderOut(at); displayedTime = at; } catch (e) { status({ state: 'error', error: e.message }); return; }
+    try { win.renderOut(at); displayedTime = at; exactAt = null; } catch (e) { status({ state: 'error', error: e.message }); done?.(); return; }
     drawMs = drawMs * 0.8 + (performance.now() - a) * 0.2;
     frames++;
     const cbs = rvfc; rvfc = []; for (const cb of cbs) try { cb(performance.now(), { mediaTime: at }); } catch { }
+    done?.();
+  }
+  function drawAsync(done) {
+    if (drawing != null && performance.now() - drawing < ASYNC_DRAW_MS) { drawAgain = true; dropped++; return; }   // behind: drop this one
+    const a = performance.now(), at = t, lv = loadVersion, w = win, me = {};
+    drawing = a; drawToken = me; drawAgain = false;
+    let to = 0;
+    const settle = new Promise(ok => { to = setTimeout(ok, ASYNC_DRAW_MS); });
+    let job; try { job = Promise.resolve(w.renderOutAsync(at)); } catch (e) { job = Promise.reject(e); }
+    Promise.race([job, settle]).then(() => {
+      if (destroyed || lv !== loadVersion || !ready) return;
+      displayedTime = at; exactAt = at;
+      drawMs = drawMs * 0.8 + (performance.now() - a) * 0.2;
+      frames++;
+      const cbs = rvfc; rvfc = []; for (const cb of cbs) try { cb(performance.now(), { mediaTime: at }); } catch { }
+      done?.();
+    }, e => {
+      if (destroyed || lv !== loadVersion) return;
+      // settle the frame instead of retrying it: a rejection settles at once, and drawing the same moment again from
+      // .finally() would loop in microtasks and freeze the tab (with an error toast every pass)
+      failedAt = at; displayedTime = at;
+      status({ state: 'error', error: e?.message || String(e) });
+      done?.();
+    })
+      .finally(() => {
+        clearTimeout(to);
+        if (lv !== loadVersion || drawToken !== me) return;
+        drawing = null; drawToken = null;
+        if (destroyed || !ready) return;
+        drawAgain = false;
+        // playing: the next animation frame draws the clock's moment; paused: show the last moment asked for (a pause
+        // while this frame was drawing set t to the frame shown before it: that one goes back on screen)
+        if (need) present(); else if (paused && displayedTime !== t && failedAt !== t) draw();
+      });
   }
 
   function present() {
     const pending = seeking, version = seekVersion;
-    draw();
     // A frame callback can request another seek; only complete the one just presented.
-    if (pending && version === seekVersion && ready) {
-      seeking = false; need = false; clearTimeout(seekTimer); seekTimer = 0;
-      fire('seeked'); fire('timeupdate');
-    }
+    draw(() => {
+      if (pending && version === seekVersion && ready) {
+        seeking = false; need = false; clearTimeout(seekTimer); seekTimer = 0;
+        fire('seeked'); fire('timeupdate');
+      }
+    });
   }
   // the film's clock: its own, unless the sound is really playing (loaded, not seeking); a sound still loading or stalled
   // used to hold the picture at its time (0) — now the picture goes on and the sound is brought to it once it can play
@@ -103,11 +154,11 @@ export function createLiveSource(info, { onStatus } = {}) {
     raf = requestAnimationFrame(loop);
     if (!paused) {
       t = Math.min(info.dur, clock()); syncAudio();
-      present(); if (frames % 6 === 0) fire('timeupdate');
+      present(); if ((async ? ++ticks : frames) % 6 === 0) fire('timeupdate');   // async: draws complete late, count animation frames
       if (t >= info.dur - 1e-3) { pause(); fire('ended'); }
-    } else if (need) { present(); }
+    } else if (need && drawing == null) { present(); }
     const now = performance.now();
-    if (now - fpsAt > 1000) { status({ state: paused ? 'paused' : 'playing', fps: Math.round(frames * 1000 / (now - fpsAt)), drawMs: Math.round(drawMs) }); frames = 0; fpsAt = now; }
+    if (now - fpsAt > 1000) { status({ state: paused ? 'paused' : 'playing', fps: Math.round(frames * 1000 / (now - fpsAt)), drawMs: Math.round(drawMs), ...(async ? { dropped } : {}) }); frames = 0; dropped = 0; fpsAt = now; }
   }
   raf = requestAnimationFrame(loop);
 
@@ -134,7 +185,7 @@ export function createLiveSource(info, { onStatus } = {}) {
     const wasPlaying = !paused || wantPlay; wantPlay = false;
     t = at; paused = true; base = { t, at: performance.now() }; clearSeek();
     audio?.pause(); if (audio) try { audio.currentTime = t; } catch { }
-    if (displayedTime !== t) draw();
+    if (displayedTime !== t || (async && exactAt !== t && failedAt !== t)) draw();   // HyperFrames: the paused frame is the exact one
     if (wasPlaying) fire('pause');
     fire('timeupdate');
   }
@@ -151,13 +202,13 @@ export function createLiveSource(info, { onStatus } = {}) {
     return c;
   }
   function snapDisplayed(width = 480) {
-    if (!ready || destroyed) return null;
+    if (!ready || destroyed || async) return null;   // a DOM page: a canvas copy would be black
     try { return copyPicture(width); } catch { return null; }
   }
   // every frame of the page's canvases, stacked in page order, as one picture: snap() draws it into a canvas now
   // (the page must show that moment), encode() turns it into a JPEG data URL off the main thread
   function snap(at, width = 1280) {
-    if (!ready || destroyed) return null;
+    if (!ready || destroyed || async) return null;   // renderOutAsync pages: the hub shoots the picture (server/hfshot.js)
     const keep = displayedTime;
     try {
       win.renderOut(clampTime(at));
@@ -185,13 +236,14 @@ export function createLiveSource(info, { onStatus } = {}) {
     } },
     paused: { get: () => paused && !wantPlay },
     win: { get: () => win },   // the page itself (scene editor: window.VH_EDIT)
+    exact: { get: () => async },   // drawn with renderOutAsync (a HyperFrames page): no canvas copies
     seeking: { get: () => seeking },
     ended: { get: () => t >= info.dur - 1e-3 },
     duration: { get: () => info.dur },
     videoWidth: { get: () => info.w }, videoHeight: { get: () => info.h },
     playbackRate: { get: () => rate, set: v => { const now = src.currentTime; rate = +v || 1; base = { t: now, at: performance.now() }; if (audio) audio.playbackRate = rate; } },
-    volume: { get: () => audio ? audio.volume : 1, set: v => { if (audio) audio.volume = v; } },
-    muted: { get: () => audio ? audio.muted : true, set: v => { if (audio) audio.muted = v; } },
+    volume: { get: () => audio ? audio.volume : wantVolume, set: v => { wantVolume = v; if (audio) audio.volume = v; } },
+    muted: { get: () => audio ? audio.muted : wantMuted, set: v => { wantMuted = !!v; if (audio) audio.muted = wantMuted; } },
   });
   Object.assign(src, {
     el: box, isLive: true, info, play, pause, pauseAt, capture, snap, snapDisplayed,
@@ -210,7 +262,8 @@ export function createLiveSource(info, { onStatus } = {}) {
       const wasPlaying = !paused || wantPlay; pause(); clearSeek();
       if (nextInfo) {
         Object.assign(info, nextInfo);
-        if (audio && info.audio) audio.src = info.audio + (info.audio.includes('?') ? '&' : '?') + 'v=' + Date.now();
+        if (!audio && info.audio) { audio = h('audio', { preload: 'auto' }); audio.muted = wantMuted; audio.volume = wantVolume; }
+        if (audio && info.audio) { audio.src = info.audio + (info.audio.includes('?') ? '&' : '?') + 'v=' + Date.now(); audio.playbackRate = rate; }
       }
       load(); wantPlay = wasPlaying;
     },

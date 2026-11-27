@@ -93,7 +93,7 @@ Nothing was written in the repo. No hub was started (none was needed). No npm te
   - Video frame: renderOutAsync about 150 ms (was 354 ms before the frame callback was registered before the seek). 0 frame-callback timeouts.
   - Chunk workers: 300–380 ms/frame.
   - Faster option for later: the runtime exposes `__hf.setPausedVideoFrameProvider`, which the CLI uses to inject frames extracted with ffmpeg.
-- Not replicated: the CLI's VIRTUAL_TIME_SHIM (Date, rAF, seeded Math.random), its compile/CSS-scoping step, and its video frame injection. Compositions that use time or randomness outside GSAP would need the shim.
+- Not replicated: the CLI's VIRTUAL_TIME_SHIM (Date, rAF, seeded Math.random), its compile/CSS-scoping step, its video frame injection, and its deterministic font injection (dist/deterministicFonts-*.js injectDeterministicFontFaces: @font-face rules from fontData.generated for the families it knows). Compositions that use time or randomness outside GSAP would need the shim. A composition that names a family without its own @font-face or font link (the test reel's compositions/strike.html: Inter, "JetBrains Mono") renders in a fallback font in TakeLoop: other glyph widths, word spacing and line breaks than the CLI's MP4 (settled text frames SSIM 0.93-0.95 against it; TakeLoop's own renders and note pictures agree with each other). TakeLoop's rule: films declare their fonts (PROJECT-CONTRACT.md §2.1), and tl_live names undeclared families.
 
 6. RECOMMENDED TAKELOOP INTEGRATION
 - scan.js

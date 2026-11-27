@@ -1,5 +1,6 @@
 // "Finish film" (server/finish.js): synthetic film folders under .test-tmp, real files, hard links and junctions.
 // Nothing here touches a Recycle Bin: the classifier only reads, and the one run test uses the archive action.
+import './test-env.js';   // first: keeps a lone `node --test` run out of the install's data/ folder
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

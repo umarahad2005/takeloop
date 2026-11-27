@@ -1,3 +1,4 @@
+import './test-env.js';   // first: keeps a lone `node --test` run out of the install's data/ folder
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -8,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { refersToHub, isInside } from './util.js';
 import { ENCODERS, LABELS, PROBE_ORDER, encoderEnv } from './encoders.js';
 import { applyLegacyEnv, withLegacyEnv, legacyEnvName } from './compat.js';
+import { HF_ENV, HF_CHUNK_FRAMES } from './hyperframes.js';
+import { hfScenes, tidy } from '../ui/review/scenes.js';
 
 // Run the actual queue with in-memory files and fake child processes: never renders a film.
 const code = fs.readFileSync(new URL('./jobs.js', import.meta.url), 'utf8')
@@ -18,6 +21,9 @@ function harness(platform = {}) {
   const files = new Set(), children = [], timers = [], events = [], log = [];
   let pid = 100, workers = 1, maxParallel = 1, guard = { running: false }, encoder = 'auto';
   const projects = new Map(['p1', 'p2'].map(id => [id, { id, name: id, path: path.join(base, id), studio: base, outDir: path.join(base, 'out', id), outputs: [], render: {} }]));
+  // every fixture film has its render script, and TakeLoop its HyperFrames template (tests that need them gone delete them)
+  for (const p of projects.values()) files.add(path.join(p.path, 'render.js'));
+  files.add(path.join(base, 'templates', 'hyperframes-film', 'render.js'));
   const spawn = (cmd, args, opts) => {
     const child = new EventEmitter(); child.pid = ++pid; child.cmd = cmd; child.args = args; child.opts = opts;
     child.stdout = new EventEmitter(); child.stderr = new EventEmitter(); child.kill = () => { child.killed = true; };
@@ -44,11 +50,17 @@ function harness(platform = {}) {
     linkOutput: () => null, rescanProject: async () => {}, now: () => new Date().toISOString(),
     pLimit: async (items, n, fn) => Promise.all(items.map(fn)), pickFolderWin() {},
     HUB_DIR: base, audioOf: p => { const f = path.join(p.path, 'audio', 'mix.wav'); return files.has(f) ? f : null; }, refersToHub: s => refersToHub(s, base), isInside,   // the film's own mix, when the test put one there
+    // HyperFrames sound (server/hfaudio.js): a fake that records calls; no film here is a HyperFrames film unless a test says so
+    isHfProject: p => p.filmType === 'hyperframes', hfCalls: [],
+    ensureHfMix: async (dir, opts) => { ctx.hfCalls.push({ dir, opts }); const f = path.join(dir, 'audio', 'mix.wav'); files.add(f); return { action: 'built', file: f, tracks: [{}], warnings: [] }; },
+    describeMix: r => 'audio/mix.wav ' + r.action, quietFile: () => { }, MIX_REL: 'audio/mix.wav', OTHER_MIXES: ['audio/mix.mp3', 'audio/final.wav', 'audio/master.wav', 'mix.wav', 'audio/mix.m4a'],
+    // the clip tree of a HyperFrames film's markup (server/hfaudio.js clipTree): none unless a test gives one
+    hfClipTree: async () => null, HF_ENV, HF_CHUNK_FRAMES, hfScenes, tidy,
     ...platform,
   };
   vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes};', ctx);
   ctx.queue.onJob(event => events.push(event));
-  return { ...ctx.queue, children, events, files, log, projects, timers,
+  return { ...ctx.queue, children, events, files, log, projects, timers, hfCalls: () => ctx.hfCalls,
     setWorkers: value => { workers = value; }, setGuard: value => { guard = value; }, setParallel: value => { maxParallel = value; }, setEncoder: value => { encoder = value; },
     async close(child, output = '', status = 0) {
       if (status === 0) {
@@ -82,7 +94,7 @@ test('concurrent submissions for the same project queue only one job', async () 
 
 // a regular render script: render.js → concat → then the sound step under test
 async function renderUpToSound(h, body = {}) {
-  const project = h.projects.get('p1'); project.studio = null;
+  const project = h.projects.get('p1'); project.studio = null; h.files.add(path.join(project.path, 'render.js'));
   const job = await h.create({ project: 'p1', mode: 'full', workers: 1, ...body }); await flush();
   assert.equal(h.children[0].args[0], 'render.js');
   const dir = path.join(project.path, 'render', 'chunks'); h.files.add(dir); h.files.add(path.join(dir, 'c_000.mp4'));
@@ -127,6 +139,62 @@ test('no mix and no earlier video with sound: the render fails instead of making
   const h = harness(); const { job } = await renderUpToSound(h);
   assert.equal(h.children.at(-1).cmd, 'ffprobe'); await h.close(h.children.at(-1), '2.0\n');
   assert.equal(h.get(job.id).state, 'failed'); assert.match(h.get(job.id).error || '', /sound/i);
+});
+
+test('a HyperFrames render builds audio/mix.wav from the composition and muxes it', async () => {
+  const h = harness(); h.projects.get('p1').filmType = 'hyperframes';
+  const { job, project } = await renderUpToSound(h, { env: { DUR: '6' } });
+  const ctxCalls = h.hfCalls(); assert.equal(ctxCalls.length, 1); assert.equal(ctxCalls[0].dir, project.path); assert.equal(ctxCalls[0].opts.duration, 6);
+  assert.equal(ctxCalls[0].opts.page, 'index.html', 'the mix is made from the page the film plays');
+  const mux = h.children.at(-1); assert.equal(mux.cmd, 'ffmpeg'); assert.ok(mux.args.includes(path.join(project.path, 'audio', 'mix.wav')));
+  await h.close(mux); assert.equal(h.get(job.id).state, 'done');
+});
+
+test('a film that is not HyperFrames never calls the HyperFrames mixer', async () => {
+  const h = harness(); h.files.add(path.join(h.projects.get('p1').path, 'audio', 'mix.wav'));
+  const { job } = await renderUpToSound(h); await h.close(h.children.at(-1));
+  assert.equal(h.hfCalls().length, 0); assert.equal(h.get(job.id).state, 'done');
+});
+
+const clip = (name, start, dur, children = []) => ({ name, start, dur, audio: false, children });
+function hfPartial(tree, extra = {}) {
+  const h = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1, env: { DUR: '25' } } } : fallback,
+    listNotes: () => [{ id: 1, t: 12.9 }], hfClipTree: async () => tree, ...extra });
+  const p = h.projects.get('p1'); Object.assign(p, { studio: null, family: 'A', filmType: 'hyperframes', render: { fps: 30, chunkFrames: 60, supportsOnly: true } });
+  return h.create({ project: 'p1', mode: 'partial', notes: [1] });
+}
+
+test('a HyperFrames note re-renders the whole clip it is on (12-16 s = chunks 6 and 7), from the markup', async () => {
+  const job = await hfPartial(clip('main', 0, 25, [clip('intro', 8, 4), clip('title', 12, 4), clip('outro', 16, 4)]));
+  assert.deepEqual([...job.chunks], [6, 7]); assert.deepEqual(JSON.parse(JSON.stringify(job.changedRanges)), [[12, 16]]);
+});
+
+test('the clip spans come from the markup, never from a scene lane the review page posted (may be stale or missing)', async () => {
+  const job = await hfPartial(clip('main', 0, 25, [clip('bg', 0, 25)]), { scenesOf: () => ({ source: 'HyperFrames clips', scenes: [{ name: 'old', t0: 0, t1: 25 }] }) });
+  assert.deepEqual([...job.chunks], [6], 'one span over the whole film is no clip split'); assert.deepEqual(JSON.parse(JSON.stringify(job.changedRanges)), [[12, 14]]);
+});
+
+test("a HyperFrames film's length for the queue is its root data-duration when nothing else gives one", async () => {
+  const h = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1 } } : fallback });
+  const p = h.projects.get('p1'); Object.assign(p, { studio: null, family: 'A', filmType: 'hyperframes', hyperframes: { duration: 25, fps: 30 }, render: { fps: 30, chunkFrames: 60 } });
+  const rc = await h.recipe(p); assert.equal(rc.env.DUR, '25'); assert.equal(rc.chunks, 13); assert.equal(rc.chunkSec, 2);
+});
+
+test('a HyperFrames film without clips in its markup keeps the 2 s around the note', async () => {
+  const job = await hfPartial(null);
+  assert.deepEqual([...job.chunks], [6]);
+});
+
+test('every job runs with HyperFrames telemetry off, even when its own env tries to turn it on', async () => {
+  const h = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1 } } : fallback });
+  await h.create({ project: 'p1', mode: 'full', env: { DO_NOT_TRACK: '0', HYPERFRAMES_NO_TELEMETRY: '0' } }); await flush();
+  const env = h.children[0].opts.env;
+  assert.equal(env.HYPERFRAMES_NO_TELEMETRY, '1'); assert.equal(env.DO_NOT_TRACK, '1');
+  // a command job (the HyperFrames CLI, say) too
+  const c = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1 } } : fallback, config: () => ({ maxParallelRenders: 1, render: { confirmCommands: false } }) });
+  await c.create({ project: 'p1', mode: 'command', cmd: 'npx hyperframes render', env: { DO_NOT_TRACK: '0' } }); await flush();
+  assert.ok(c.children.length, 'the command started');
+  assert.equal(c.children[0].opts.env.HYPERFRAMES_NO_TELEMETRY, '1'); assert.equal(c.children[0].opts.env.DO_NOT_TRACK, '1');
 });
 
 test('another project waits for a cancelled child to exit before starting', async () => {
@@ -287,4 +355,76 @@ test('folder picker reports an unsupported dialog at the top level for the UI te
   h.routes((method, url, fn) => handlers.set(method + ' ' + url, fn), async req => req);
   const result = await handlers.get('POST /api/pick-folder')({ start: '/home/me' });
   assert.equal(result.unsupported, true); assert.equal(result.path, undefined);
+});
+
+// ---------- HyperFrames films in the queue
+const hfFilm = (h, extra = {}) => { const p = h.projects.get('p1'); Object.assign(p, { studio: null, family: 'hyperframes', filmType: 'hyperframes', hyperframes: { duration: 6, fps: 30 }, render: {} }, extra); return p; };
+
+test("a HyperFrames film without render.js renders with TakeLoop's template script, in its own folder, chunked", async () => {
+  const h = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1 } } : fallback });
+  const p = hfFilm(h); h.files.delete(path.join(p.path, 'render.js'));
+  const tpl = path.join(path.resolve('.test-tmp', 'queue-fixture'), 'templates', 'hyperframes-film', 'render.js');
+  const rc = await h.recipe(p);
+  assert.equal(rc.script, tpl); assert.equal(rc.hfTemplate, true); assert.equal(rc.chunkFrames, 60); assert.equal(rc.chunkSec, 2); assert.equal(rc.chunks, 3);
+  await h.create({ project: 'p1', mode: 'full', workers: 1 }); await flush();
+  const render = h.children[0]; assert.equal(render.cmd, 'node'); assert.equal(render.args[0], tpl); assert.equal(render.opts.cwd, p.path);
+  // partial renders work the same way (ONLY= is honoured by the template)
+  const h2 = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1 } } : fallback });
+  const p2 = hfFilm(h2); h2.files.delete(path.join(p2.path, 'render.js'));
+  const job = await h2.create({ project: 'p1', mode: 'partial', seconds: [[2.5, 3]] }); await flush();
+  assert.deepEqual([...job.chunks], [1]); assert.equal(h2.children[0].opts.env.ONLY, '1');
+});
+
+test("a HyperFrames film with live.page renders that page with the template (PAGE), unless its env names one", async () => {
+  const h = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1 }, live: { page: 'cut2.html' } } : fallback });
+  const p = hfFilm(h); h.files.delete(path.join(p.path, 'render.js'));
+  assert.equal((await h.recipe(p)).env.PAGE, 'cut2.html');
+  const h2 = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1, env: { PAGE: 'own.html' } }, live: { page: 'cut2.html' } } : fallback });
+  const p2 = hfFilm(h2); h2.files.delete(path.join(p2.path, 'render.js'));
+  assert.equal((await h2.recipe(p2)).env.PAGE, 'own.html');
+});
+
+test('a render script that is missing is refused before anything is queued or moved', async () => {
+  const h = harness(); const p = h.projects.get('p1'); p.studio = null; h.files.delete(path.join(p.path, 'render.js'));
+  const chunks = path.join(p.path, 'render', 'chunks'); h.files.add(chunks);
+  await assert.rejects(h.create({ project: 'p1', mode: 'full' }), e => e.code === 400 && /no render\.js/.test(e.message));
+  assert.equal(h.children.length, 0); assert.ok(h.files.has(chunks), 'the chunks stay where they are');
+  // a HyperFrames film whose settings name a script that is not there: the hint names the template
+  const h2 = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1, script: 'make-film.js' } } : fallback });
+  hfFilm(h2);
+  await assert.rejects(h2.create({ project: 'p1', mode: 'full' }), e => e.code === 400 && /templates\/hyperframes-film\/render\.js/.test(e.message));
+  // a custom command needs no script
+  await h2.create({ project: 'p1', mode: 'command', cmd: 'npx hyperframes render' });
+});
+
+test('Settings → HyperFrames path reaches the render script as TAKELOOP_HF_RUNTIME (a job setting still wins)', async () => {
+  const cfg = { maxParallelRenders: 1, render: { encoder: 'auto' }, hyperframes: { runtimeDir: 'D:/tools/hyperframes' } };
+  const h = harness({ config: () => cfg }); hfFilm(h);
+  await h.create({ project: 'p1', mode: 'full', workers: 1 }); await flush();
+  assert.equal(h.children[0].opts.env.TAKELOOP_HF_RUNTIME, 'D:/tools/hyperframes');
+  const h2 = harness({ config: () => cfg }); hfFilm(h2);
+  await h2.create({ project: 'p1', mode: 'full', workers: 1, env: { TAKELOOP_HF_RUNTIME: 'E:/hf' } }); await flush();
+  assert.equal(h2.children[0].opts.env.TAKELOOP_HF_RUNTIME, 'E:/hf');
+  const h3 = harness(); hfFilm(h3); await h3.create({ project: 'p1', mode: 'full', workers: 1 }); await flush();
+  assert.equal(h3.children[0].opts.env.TAKELOOP_HF_RUNTIME, undefined);
+});
+
+test("a HyperFrames root without data-duration: the mix takes the rendered picture's length", async () => {
+  const h = harness({ readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers: 1 } } : fallback });
+  hfFilm(h, { hyperframes: { duration: null, fps: 30 } });
+  const { job } = await renderUpToSound(h);
+  const probe = h.children.at(-1); assert.equal(probe.cmd, 'ffprobe'); assert.ok(probe.args.includes(path.join(h.projects.get('p1').path, 'render', 'video.mp4')));
+  await h.close(probe, '7.5\n');
+  assert.equal(h.hfCalls()[0].opts.duration, 7.5);
+  const mux = h.children.at(-1); assert.equal(mux.cmd, 'ffmpeg'); await h.close(mux); assert.equal(h.get(job.id).state, 'done');
+});
+
+test('a HyperFrames mix that could not be made fails the render instead of laying another audio file under it', async () => {
+  for (const action of ['skipped', 'failed']) {
+    const h = harness({ ensureHfMix: async () => ({ action, reason: 'the root composition has no data-duration', tracks: [], warnings: [] }) });
+    const p = hfFilm(h); h.files.add(path.join(p.path, 'audio', 'music.wav'));   // a clip the composition places itself: never the film's sound
+    const { job } = await renderUpToSound(h, { env: { DUR: '6' } });
+    assert.equal(h.get(job.id).state, 'failed', action); assert.match(h.get(job.id).error, new RegExp('audio/mix.wav ' + action));
+    assert.ok(!h.children.some(c => c.cmd === 'ffmpeg' && c.args.includes(path.join(p.path, 'audio', 'music.wav'))));
+  }
 });

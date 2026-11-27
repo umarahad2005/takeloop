@@ -10,6 +10,7 @@ import { invalidateSource } from './source-revision.js';
 import { readNotes, readMeta, isOpenNote } from './legacy.js';
 import { DATA_DIR, timeSlice, idOf, readJson, writeJson, probe, flushProbeCache, fingerprint, pLimit, shortPath, run, TOOLS, now } from './util.js';
 import { filmMetaDir, FILM_DIRS, FILM_DIR_RE, isFilmDirName } from './compat.js';
+import { hyperframesFilmRoot, locateRuntime, HF_CHUNK_FRAMES } from './hyperframes.js';
 
 const VIDEO = /\.(mp4|mov|webm|mkv)$/i, IMAGE = /\.(jpe?g|png|webp)$/i, AUDIO = /\.(wav|mp3|m4a|flac|aac|ogg)$/i;
 const SKIP_DIRS = new Set(['node_modules', '.git', ...FILM_DIRS.map(d => d + '-trash')]);
@@ -76,6 +77,18 @@ function renderInfo(dir) {
   return info;
 }
 
+// ---------- a HyperFrames film: index.html with a root data-composition-id (server/hyperframes.js); listed even without
+// render.js. Its size, length and fps come from the root's data-width / data-height / data-duration / data-fps. A page that
+// defines its own window.renderOut is a canvas film, whatever its root carries (hyperframes.js hyperframesRoot).
+const HF_MAX_HTML = 4 << 20;
+export async function hyperframesOf(dir) {
+  try {
+    const f = path.join(dir, 'index.html');
+    const st = await fs.promises.stat(f); if (!st.isFile() || st.size > HF_MAX_HTML) return null;
+    return await hyperframesFilmRoot(dir, 'index.html', await fs.promises.readFile(f, 'utf8'));
+  } catch { return null; }
+}
+
 // ---------- do two videos show the same picture? (16x9 grey thumbnails at 3 points, cached)
 const SIM_FILE = path.join(DATA_DIR, 'similar-cache.json');
 const simCache = readJson(SIM_FILE, {});
@@ -138,12 +151,16 @@ function baseName(file) {
 }
 
 const autoStatusOf = finals => !finals.length ? 'in-progress' : (Date.now() - finals[0].mtime > 7 * 864e5 ? 'done' : 'review');   // finals newest first
+export async function describeProject(project) { return describe(project); }
 async function describe(project) {
   const files = await walk(project.path);
   if (project.outDir) for (const f of await walk(project.outDir)) files.push({ ...f, rel: path.join('out', f.rel) });   // a studio scene renders into out/<name>
   const sizes = { total: 0, output: 0, chunk: 0, oldChunk: 0, part: 0, profile: 0, snap: 0, audio: 0, other: 0 };
   for (const f of files) { sizes.total += f.size; sizes[f.cat] = (sizes[f.cat] || 0) + f.size; }
-  const outs = files.filter(f => f.cat === 'output');
+  const hf = project.studio || project.rootType === 'media' ? null : await hyperframesOf(project.path);
+  // a HyperFrames project keeps its source footage in assets/ (the HyperFrames convention): those videos are the
+  // composition's inputs, never its renders
+  const outs = files.filter(f => f.cat === 'output' && !(hf && /^assets[\\/]/i.test(f.rel)));
   await pLimit(outs, 4, async o => { o.info = await probe(o.path, { size: o.size, mtimeMs: o.mtime }); });
   for (const o of outs) o.role = roleOf(o);
   // a silent file is only an intermediate when a voiced output shows the same picture:
@@ -161,7 +178,7 @@ async function describe(project) {
   const versions = readJson(path.join(vh, 'versions.json'), []);
   // the film's length: render manifest, the saved DUR, or the longest voiced video
   const vByRel = new Map(versions.filter(v => v.file).map(v => [casePath(v.file), v.v || 0]));
-  const filmDur = Math.max(0, +readJson(path.join(project.outDir || project.path, 'render', 'manifest.json'))?.dur || 0, +meta.render?.env?.DUR || 0,
+  const filmDur = Math.max(0, +readJson(path.join(project.outDir || project.path, 'render', 'manifest.json'))?.dur || 0, +meta.render?.env?.DUR || 0, hf?.duration || 0,
     ...outs.filter(o => o.info?.ok && o.info.audio).map(o => o.info.dur || 0));
   markClips(outs, filmDur, new Set(vByRel.keys()));
   outs.sort((a, b) => b.mtime - a.mtime);
@@ -175,6 +192,17 @@ async function describe(project) {
   let family = project.family || ri.family;
   if (manifest && (manifest.anim || manifest.voice || manifest.video)) family = 'otomasyon';   // a text-to-video pipeline's project (family id kept for compatibility)
   if (files.some(f => /\.snipp$/i.test(f.name)) && !ri.script) family = family || 'snipp';
+  if (hf) {
+    family = family || 'hyperframes';   // a chunked render.js keeps its family (partial re-renders)
+    ri.fps = ri.fps || hf.fps; ri.w = ri.w || hf.width; ri.h = ri.h || hf.height;
+    if (!ri.chunkSec && ri.chunkFrames && ri.fps) ri.chunkSec = ri.chunkFrames / ri.fps;   // the template's FPS comes from the root, not a number in render.js
+    // no render script of its own: the queue renders it with TakeLoop's template (jobs.js recipe), so its chunk layout
+    // is the template's: the same fps and chunk length recipe() uses, and notes get the same chunk numbers
+    if (!project.studio && !ri.script && !meta.render?.script) {
+      ri.fps = hf.fps || ri.fps || 30; ri.chunkFrames = HF_CHUNK_FRAMES; ri.chunkSec = HF_CHUNK_FRAMES / ri.fps;
+      ri.supportsOnly = true; ri.family = 'A';
+    }
+  }
 
   const updated = files.reduce((m, f) => Math.max(m, f.mtime), 0);
   // without a status set by the user: a final older than a week counts as finished
@@ -186,6 +214,8 @@ async function describe(project) {
     title: meta.title || manifest?.title || project.name,
     family: family || 'other',
     render: ri,
+    filmType: hf ? 'hyperframes' : null,
+    hyperframes: hf ? { id: hf.id, width: hf.width, height: hf.height, duration: hf.duration, fps: hf.fps } : null,
     status, statusAuto: !meta.status, meta,
     sizes,
     outputs: outs.map(o => ({ path: o.path, rel: o.rel, name: o.name, size: o.size, mtime: o.mtime, role: o.role, coveredBy: o.coveredBy || null, ...(o.info || {}) })),
@@ -229,7 +259,7 @@ function filmKind(dir) {
 export const hideKey = p => casePath(p.path + (p.group ? '#' + p.group : ''));
 const hiddenKeys = () => new Set((config().hiddenProjects || []).map(h => h.key));
 // what an empty card says
-const EMPTY = { studio: 'no render yet · live preview available', code: 'no video · has code (not rendered yet, or its video was deleted)', snipp: 'Snipp project · no video yet', started: 'new film · no code or video yet', notes: 'no video yet' };
+const EMPTY = { studio: 'no render yet · live preview available', hyperframes: 'HyperFrames composition · no render yet · live preview available', hyperframesNoRuntime: 'HyperFrames composition · no render yet · needs the HyperFrames runtime on this PC (see Settings → HyperFrames path)', code: 'no video · has code (not rendered yet, or its video was deleted)', snipp: 'Snipp project · no video yet', started: 'new film · no code or video yet', notes: 'no video yet' };
 
 function projectsIn(root) {
   const out = []; const rp = root.path;
@@ -363,9 +393,11 @@ async function scanOnce(soft) {
       const p = projects[i];
       if (hidden.has(hideKey(p))) { projects.splice(i, 1); continue; }
       if (p.outputs.length || p.group) continue;
-      const kind = p.studio ? 'studio' : filmKind(p.path);
+      const kind = p.studio ? 'studio' : p.filmType === 'hyperframes' ? 'hyperframes' : filmKind(p.path);
       if (!kind) { projects.splice(i, 1); continue; }
       p.emptyNote = EMPTY[kind];
+      // no runtime on this PC (locateRuntime is cached): the card must not promise a live preview
+      if (kind === 'hyperframes' && !(await locateRuntime({ filmDir: p.path, config: config() }).catch(() => ({ ok: false }))).ok) p.emptyNote = EMPTY.hyperframesNoRuntime;
     }
     // byte-identical copies anywhere (same size first, then a content fingerprint)
     const all = projects.flatMap(p => p.outputs.map(o => ({ o, p })));

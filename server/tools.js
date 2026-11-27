@@ -124,7 +124,7 @@ export function inboxText(p, items) {
   lines.push('', 'When you have acted on all of this, call tl_wait again (do not end your turn while the user is reviewing in TakeLoop). Render only when the user asks.');
   return lines.join('\n');
 }
-const FAM = { A: 'chunked (partial re-renders available)', B: 'worker parts', C: 'segments', studio: '3D studio scene', otomasyon: 'text-to-video pipeline', snipp: 'Snipp', media: 'video folder', code: 'code (no chunked render script)', other: 'other' };
+const FAM = { A: 'chunked (partial re-renders available)', B: 'worker parts', C: 'segments', studio: '3D studio scene', hyperframes: 'HyperFrames composition', otomasyon: 'text-to-video pipeline', snipp: 'Snipp', media: 'video folder', code: 'code (no chunked render script)', other: 'other' };
 const isOpen = n => isOpenNote({ status: noteStatus(n.status) });
 
 export const TOOLS = {
@@ -137,13 +137,16 @@ export const TOOLS = {
     run: async a => {
       const p = await resolve(a.project);
       const li = await call('GET', `/api/project/${p.id}/live`);   // also starts watching the code for changes
+      if (!li.ok && li.type === 'hyperframes') return `The live preview could not open: ${li.reason}`;   // a HyperFrames film needs no renderOut of its own
       if (!li.ok) return `The live preview could not open: ${li.reason}\nWhat it needs (docs/PROJECT-CONTRACT.md): the page defines window.renderOut(t), which draws second t synchronously on fixed-size canvases, and sets window.READY = true when ready; the sound in audio/mix.wav. Anything different goes in ${liveMetaFile(p)} → live: {page, audio, dur, fps}.`;
       let how = 'none';
       if (a.open !== false) how = (await call('POST', '/api/show', { hash: `#/review/${p.id}/~live` })).how;
       return [
         `Live preview ready: "${p.title}" · ${li.page} · ${li.fps} fps · ${TC(li.dur)} (length from: ${li.durFrom}) · sound: ${li.audioName || 'none'}`,
+        li.type === 'hyperframes' ? `HyperFrames composition "${li.compositionId}" · ${li.w}x${li.h} · runtime ${li.runtime?.version || '?'} (${li.runtime?.source})${li.runtime?.pinMissing ? ` · the film pins hyperframes@${li.runtime.pinned}, which is not on this PC, so the preview uses ${li.runtime.version}` : ''}` : '',
         how === 'window' ? 'The open TakeLoop window switched to this film.' : how === 'opened' ? 'A TakeLoop window opened.' : '',
         'Do not render. Tell the user in one sentence (in their language): watch it in TakeLoop, leave notes on the frames and press "Send to agent". Then call tl_wait instead of ending your turn: it returns their notes, answers and approvals. Fix the code (the preview reloads itself), mark each note with tl_note_update, call tl_wait again. Render with tl_render only when the user asks for a render. (If the user pastes a "TakeLoop: N notes" message into the chat instead, get them with tl_notes.)',
+        li.undeclaredFonts?.length ? `Fonts: ${li.undeclaredFonts.slice(0, 6).map(f => `"${f.family}" (${f.file})`).join(', ')} ha${li.undeclaredFonts.length === 1 ? 's' : 've'} no @font-face or font link in the film. TakeLoop does not run the HyperFrames CLI's font injection, so the preview and the render use a fallback font: add an @font-face with a woff2 in assets/ (or a Google Fonts <link>) for each.` : '',
         li.durFrom === 'default' ? 'The film length is unknown (60 s assumed): save it with tl_project({set:{render:{env:{DUR:"…"}}}}).' : '',
       ].filter(Boolean).join('\n');
     },
@@ -180,7 +183,7 @@ export const TOOLS = {
       return [
         `Project: ${p.title} (id ${p.id})  ·  ${p.path}`,
         `Kind: ${FAM[p.family] || p.family}  ·  status: ${projectStatus(p.status)}${p.statusAuto ? ' (automatic)' : ''}`,
-        rc ? `Render: ${rc.script || 'make.mjs'}, ${rc.fps} fps${rc.chunkSec ? `, ${rc.chunkSec} s chunks (${rc.chunks ?? '?'} chunks)` : ''}${rc.env?.DUR ? `, DUR=${rc.env.DUR}${rc.durInferred ? ' (worked out from the chunks)' : ''}` : ''}${rc.mux ? ', own sound recipe (render.mux)' : ', sound: the previous final\'s track, else the film\'s own audio file'}` : '',
+        rc ? `Render: ${rc.hfTemplate ? "TakeLoop's HyperFrames template (templates/hyperframes-film/render.js)" : rc.script || 'make.mjs'}, ${rc.fps} fps${rc.chunkSec ? `, ${rc.chunkSec} s chunks (${rc.chunks ?? '?'} chunks)` : ''}${rc.env?.DUR ? `, DUR=${rc.env.DUR}${rc.durInferred ? ' (worked out from the chunks)' : ''}` : ''}${rc.mux ? ', own sound recipe (render.mux)' : ', sound: the previous final\'s track, else the film\'s own audio file'}` : '',
         `Latest video: ${p.latest || '—'}  ·  folder ${GB(p.sizes?.total || 0)}`,
         vs.length ? 'Latest versions: ' + vs.map(v => `v${v.v} ${v.file}${v.changedRanges ? ` (changed: ${v.changedRanges.map(([x, y]) => TC(x) + '–' + TC(y)).join(', ')})` : ''}`).join(' | ') : '',
         `Notes: ${open.length} open / ${(p.notes || []).length} total${open.length ? ' → get them with tl_notes' : ''}`,

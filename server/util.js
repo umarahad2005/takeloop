@@ -131,3 +131,20 @@ export function processAlive(pid) { try { process.kill(pid, 0); return true; } c
 
 export const fmtGB = b => (b / 1073741824).toFixed(b >= 10 * 1073741824 ? 0 : 1) + ' GB';
 export const now = () => new Date().toISOString();
+
+// Streams a file with HTTP range support (<video>/<audio> seek with "bytes=a-b"): one range "a-b" / "a-" / "-n" gets
+// 206, an impossible one 416, anything else (none, malformed, several ranges) the whole file. `head` adds headers.
+export function sendFileRange(req, res, file, st, type, head = {}) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range || '').trim());
+  if (m && (m[1] || m[2])) {
+    const a = m[1] ? +m[1] : Math.max(0, st.size - +m[2]), b = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
+    if (a >= st.size || b < a) { res.writeHead(416, { ...head, 'Content-Range': `bytes */${st.size}`, 'Accept-Ranges': 'bytes' }); return res.end(); }
+    res.writeHead(206, { ...head, 'Content-Type': type, 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Accept-Ranges': 'bytes', 'Content-Length': b - a + 1 });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file, { start: a, end: b }).on('error', () => res.destroy()).pipe(res);
+  } else {
+    res.writeHead(200, { ...head, 'Content-Type': type, 'Content-Length': st.size, 'Accept-Ranges': 'bytes' });
+    if (req.method === 'HEAD') return res.end();
+    fs.createReadStream(file).on('error', () => res.destroy()).pipe(res);
+  }
+}

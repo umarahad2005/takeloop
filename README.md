@@ -108,6 +108,14 @@ npm start
 What a film folder must contain for each feature: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md). New films start
 from [templates/new-film](templates/new-film).
 
+**HyperFrames compositions** play in the live preview too. A folder whose `index.html` has a root
+`data-composition-id` is a HyperFrames film: TakeLoop adds the HyperFrames runtime from your PC and a small bridge when
+it serves the page, so the composition plays in the live preview without a render. [examples/hello-hyperframes](examples/hello-hyperframes)
+is an 8-second one. Notes on its frames get pictures shot by TakeLoop,
+it renders through the queue in 2-second chunks (partial re-renders included) with the sound of its `<audio>` clips,
+using its own render.js or, when it has none, the one in [templates/hyperframes-film](templates/hyperframes-film)
+([PROJECT-CONTRACT.md §2.1](docs/PROJECT-CONTRACT.md#21-hyperframes-films)).
+
 ## Working with your agent
 1. **Ask** for a video in your agent's window. It makes the film folder in your workspace and starts building.
 2. **A plan, if you want one** — ask for the plan first and the agent puts it on the film's Plan tab (`tl_plan`); approve it or leave a note on a scene, and the agent gets that through `tl_wait`.
@@ -123,6 +131,7 @@ Older agent sessions that do not know `tl_wait` still work: press **Copy as mess
 | Ready-made sound effects | a 3D studio engine with `engine/audio/synth.js` (`studioDir` in Settings) | your own sound folder and files from disk |
 | Scene editor / 2D layers in the preview | the page includes the hooks from `engine-hooks/` | those editors are hidden |
 | Snipp export status | Snipp writing `.renders\*.json` in a watched folder | not shown |
+| HyperFrames films in the live preview | the HyperFrames runtime on this PC: run `npx hyperframes --version` once (with `HYPERFRAMES_NO_TELEMETRY=1` and `DO_NOT_TRACK=1` set), or set Settings → HyperFrames path (TakeLoop never ships it or GSAP) | the film is listed, but the preview says the runtime was not found |
 Settings → *Optional parts on this computer* shows what was found.
 
 ## Security

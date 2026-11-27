@@ -14,6 +14,45 @@ Decisions so far (2026-11-26):
 
 Base: fork of [TensaikunYT/Videohub](https://github.com/TensaikunYT/Videohub) (MIT, ~19.7k lines, Node 22, no build step).
 
+## Status (updated 2026-11-27)
+
+Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not started
+
+| Phase | What | Status | Evidence |
+|---|---|---|---|
+| 0 | Import upstream, first commit, baseline tests | ✅ | commit `3f87dca`, tag `upstream-2026-11-21`; baseline 367/369 (2 upstream failures) |
+| 0b | HyperFrames spike | ✅ PASS with conditions | commit `a1e6975`; [spike-hyperframes/REPORT.md](spike-hyperframes/REPORT.md) |
+| 1 | Rebrand → TakeLoop, VideoHub compat, CI/CONTRIBUTING/SECURITY | ✅ | commit `7fce80d`; 382/382 tests; 3 review rounds, 12 issues fixed |
+| 2 | Real install into Claude Code | ⏸ needs your OK (it writes your Claude config) | — |
+| 3 | HyperFrames as a first-class film type | ✅ | Phase 3 commit; 466/466 tests; 3 review rounds (48 issues) + 8 small fixes |
+| 4 | Review quality: safe zones, `tl_check`, version compare | ⬜ | — |
+| 5 | Export pack + multi-format | ⬜ | — |
+| → | **v0.1 public release** | ⬜ | — |
+| 6 | Brand kits + templates | ⬜ | — |
+| 7 | Batch from CSV / Sheets | ⬜ | — |
+| 8 | Voice + captions (edge-tts / Piper / whisper, RTL Urdu) | ⬜ | — |
+| 9 | Sound: Openverse CC0, local SFX folders, Earshot, auto-SFX, beats | ⬜ | — |
+| 10 | Assets, team review pages, style memory, stats | ⬜ | — |
+| → | **v0.2 release** | ⬜ | — |
+
+Roughly **20 % of the roadmap** is done (by estimated working days).
+
+### Phase 3 detail
+- [x] Foundation: `server/hyperframes.js` (runtime locator, root attrs), scan + live injection, `engine-hooks/hf-bridge.js`, Optional parts in Settings
+- [x] Review UI: player uses `renderOutAsync`; note pictures from `server/hfshot.js`; clip lane on the timeline
+- [x] Render: `templates/hyperframes-film/` chunked render (screenshot path); `server/hfaudio.js` builds `audio/mix.wav` from `<audio>`/`<video>` clips
+- [x] Docs/skill/example: PROJECT-CONTRACT §2.1, SKILL.md, `examples/hello-hyperframes`, the Welcome panel offers both ("Add the example film", "Add the HyperFrames example": `POST /api/example/install {name}`)
+- [x] End-to-end on a scratch hub: live → note at 13 s → Send to agent → `tl_wait` → full renders with sound → partial re-render (untouched chunks byte-identical)
+- [x] Extra: a note on a HyperFrames film re-renders the whole clip it sits on
+- [x] Independent review (3 lenses) + 3 fix rounds: 18 + 16 + 14 issues, all majors fixed
+- [x] 8 small leftovers + test-isolation leak fixed (`server/test-env.js`)
+- [x] Commit
+- [ ] Still open: the first full render of the test reel failed once and passed on repeat; watch for it in Phase 2
+
+### Deferred small items
+- Some names are still literals instead of read from `server/brand.js` / `ui/brand.js` (works; only matters for a future rename)
+- `docs/MIGRATING.md`: put VideoHub-era history under its own heading
+
 ---
 
 ## 1. What we start from (VideoHub in short)

@@ -34,10 +34,10 @@ export function createRenderButton(p, { notes }) {
   async function chooseRender() {
     const rc = await api(`/api/project/${id}/recipe`).catch(() => ({}));
     const ro = await api(`/api/project/${id}/render-options`).catch(() => ({}));
-    const canFull = !!(p.studio || ro.script || rc.script);
+    const canFull = !!(p.studio || ro.script || (ro.studio === undefined && rc.script));   // render-options says when the script is missing
     if (!canFull) { toast(`This project has no render script (render.js) that TakeLoop can run. Ask ${agentName()} to render it.`, true); return; }
     const fixed = notes().filter(n => FIXED.includes(n.status)).map(n => n.id);
-    const canPart = !!rc.chunkSec && fixed.length > 0 && (p.studio || p.family === 'A');
+    const canPart = !!rc.chunkSec && fixed.length > 0 && (p.studio || p.family === 'A' || rc.hfTemplate);   // hfTemplate: a HyperFrames film rendered with TakeLoop's template (jobs.js recipe)
     // settings: only what this project's render understands, defaults from its recipe
     const set = { workers: ro.workers?.default || 2, fps: ro.fps?.default || null, codec: ro.codecDefault || 'auto' };
     const sel = (label, help, values, cur, onch, fmt = v => v) => h('label', { class: 'rset', title: help }, h('span', { class: 'dim' }, label),

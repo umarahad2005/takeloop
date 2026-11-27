@@ -25,7 +25,8 @@ export function createAutoScan({ src, projectId, frame, panelHost, onOpen, onClo
   const win = () => { try { return src.win || null; } catch { return null; } };
   const fps = () => src.info?.fps || 30, dur = () => src.duration || src.info?.dur || 0;
 
-  function check() { const w = win(); btn.hidden = !(w && typeof w.renderOut === 'function'); }
+  // a renderOutAsync page (HyperFrames) is DOM, not canvases: its pictures cannot be sampled here (they would all be black)
+  function check() { const w = win(); btn.hidden = !(w && typeof w.renderOut === 'function') || !!src.exact; }
   async function show() {
     shown = true; btn.classList.add('on'); (panelHost || frame).append(panel); onOpen?.();
     if (!report) report = await api(`/api/project/${projectId}/autoscan`).catch(() => null);

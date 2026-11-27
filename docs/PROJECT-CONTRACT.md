@@ -3,12 +3,13 @@
 What a film project must look like for each TakeLoop feature. Everything here is read from the code
 (`server/scan.js`, `live.js`, `jobs.js`, `layers.js`, `transcript.js`, `scenes.js`, `ui/review/scenes.js`).
 `examples/hello-film` follows all of it and is the quickest way to see it working; `templates/new-film` is the starter
-Claude copies for a new film.
+Claude copies for a new film. `examples/hello-hyperframes` is the same for a HyperFrames composition (§2.1).
 
 | Feature | Needs |
 |---|---|
 | Listed on the Projects page | a folder inside a watched folder that has a video, or code TakeLoop can play/render (§1) |
 | Live preview (no render), notes on live frames | a page with `window.renderOut(t)` + `window.READY` (§2) |
+| Live preview of a HyperFrames composition | a root `data-composition-id` in `index.html` + the HyperFrames runtime on this PC (§2.1) |
 | Notes on a rendered video, compare versions | any MP4 in the project (§3) |
 | Render queue, full renders | a `render.js` / `render.mjs` / `render.py` TakeLoop can run (§4), or `mode:"command"` |
 | Partial re-render of only the fixed chunks | a *chunked* render script ("family A", §4.2) |
@@ -89,6 +90,105 @@ The live preview plays the film from its page in an iframe — no MP4 — and re
 The page is served at `/live/<id>/…` from the project folder (absolute `src`/`href` and importmap paths are pointed into
 the project). Folders `render, out, snaps, chunks*, node_modules, .takeloop, tmp, profiles, vh2d, vhaudio` and
 `tweaks.json` do not trigger a reload.
+
+### 2.1 HyperFrames films
+
+A [HyperFrames](https://github.com/heygen-com/hyperframes) composition (HTML + one paused GSAP timeline per
+composition, Apache-2.0 runtime) is a film of its own type. `examples/hello-hyperframes` is a small one that follows
+everything below (8 s, 1920×1080, a root plus one sub-composition with three clips, GSAP from its CDN, no media).
+
+**What makes a folder a HyperFrames film.** Its `index.html` has a root element with `data-composition-id` (one
+inside a `<template>`, a script, a style or a comment does not count: those are sub-compositions or text) and the page
+does not define its own `window.renderOut` (such a page is a canvas film, §2, whatever its root carries). The scan
+gives it `filmType: "hyperframes"`, family `hyperframes` (unless a render script says otherwise) and reads the root:
+
+| | Source |
+|---|---|
+| size | `data-width` × `data-height` → 1920×1080 |
+| fps | `data-fps` as the runtime reads it: an integer (`24`) or an integer fraction (`30000/1001` = 29.97), 1-240 → 30 (also for a decimal such as `29.97`, which the runtime does not accept; it steps its timelines on this grid) |
+| length | `data-duration` → `live.dur` → `render.env.DUR` → 60 s |
+| sound in the live preview | `live.audio` → `audio/mix.wav` → `audio/mix.mp3`, `audio/final.wav`, `audio/master.wav`, `mix.wav`, `audio/mix.m4a` (the same mixes the render uses) → none |
+
+It needs no render script and no `window.renderOut` of its own to be listed and to play live. Videos under `assets/`
+(the HyperFrames place for source media) are the composition's inputs and are never listed as its outputs.
+
+**The page must** (the HyperFrames rules, which the bridge relies on):
+1. register one paused timeline per composition: `window.__timelines["<data-composition-id>"] = gsap.timeline({paused:true})`
+   (a host with `data-no-timeline` is exempt); the runtime seeks it, the page never plays it;
+2. give every timed part a `.clip` element with `data-start` / `data-duration` (a part without one, such as a
+   background, is there all the time); `<video>` / `<audio>` clips may add `data-media-start` and `data-volume`.
+   Clips with nested markup belong in a sub-composition (`data-composition-src`, a `<template>` file): HyperFrames'
+   lint warns when the root holds them directly;
+3. be a pure function of time: `fromTo` / `set` tweens at explicit times, no `Date`, `requestAnimationFrame` or
+   unseeded `Math.random` (TakeLoop has no virtual-time shim);
+4. load GSAP from its CDN at an exact version (`https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js`). GSAP is
+   not open source (GreenSock standard licence): never copy it into the film or into TakeLoop;
+5. declare every font it uses: each `font-family` comes from the film's own `@font-face` (a woff2 in `assets/`) or a
+   Google Fonts `<link>` / `@import`. The HyperFrames CLI injects deterministic `@font-face` rules for the families it
+   knows when it serves or renders; TakeLoop serves the page as written (plus the runtime and the bridge), so an
+   undeclared family (`Inter`, `JetBrains Mono` without a face) shows in a fallback font in the live preview, the note
+   pictures and the render, and differs from `hyperframes render`. `tl_live` names such families
+   (`server/hyperframes.js` `undeclaredFonts`: the first family of each stack, in the root page, its local stylesheets
+   and its sub-compositions; generic and common system families aside).
+`npx hyperframes lint` checks a folder (the example: 0 errors, 0 warnings). Run every `hyperframes` command with
+`HYPERFRAMES_NO_TELEMETRY=1` and `DO_NOT_TRACK=1`; never run `hyperframes events`. TakeLoop's render queue puts both
+(`HF_ENV`) into the environment of every render and `mode:"command"` job, after the job's own variables, so a render
+script or command that starts the CLI has telemetry off; the HyperFrames render template sets them too.
+
+**What TakeLoop adds when it serves the root page** (`server/hyperframes.js`, `server/live.js`; only the page the film
+plays from, `index.html` (the root composition), and never a file the runtime fetches to mount a sub-composition;
+over http, never file://). A HyperFrames `live.page` in a film whose `index.html` is not a composition is refused by
+`tl_live` with that reason: the scan, the live preview and the render all take `index.html` as the root:
+- `<script src="/__tl/hf-runtime.js?p=<id>" data-takeloop="hf-runtime">` before `</head>`: the HyperFrames runtime
+  (`hyperframe.runtime.iife.js`) from this PC, found in this order: the film's `node_modules/hyperframes`, the
+  version its `package.json` pins (`hyperframes@x.y.z` in a script, or an exact, `^` or `~` version in a dependency:
+  the newest cached copy in that range) in the npx cache, the newest
+  npx-cache copy, Settings → HyperFrames path. A copy whose `hyperframe.manifest.json` sha256 or
+  `contract.globals` do not match (or whose manifest is malformed) is skipped and the next one tried. A pinned version that is not on this PC is reported by `tl_live`, not
+  treated as an error. Without any runtime, `tl_live` answers "HyperFrames runtime not found: run npx hyperframes
+  --version once (with HYPERFRAMES_NO_TELEMETRY=1 and DO_NOT_TRACK=1 set), or set Settings → HyperFrames path", the
+  card says the film needs the runtime, Save frame answers 409 with that reason, and the script route still answers
+  with JavaScript that sets `window.__vhError` so the player shows the reason.
+- `<script src="/__tl/hf-bridge.js" data-takeloop="hf-bridge">` before `</body>` (`engine-hooks/hf-bridge.js`). It
+  drives `window.__player.renderSeek` and gives the usual contract:
+  - `window.READY`: the runtime is ready, every sub-composition has its timeline (a root that only mounts
+    sub-compositions needs none of its own: the runtime builds one from its children), fonts are loaded, videos can play;
+  - `window.renderOut(t)`: synchronous, best effort (scrubbing and playback; a `<video>` may lag a frame);
+  - `window.renderOutAsync(t)`: exact (waits for the seek, the video's new frame, fonts and a paint). Anything
+    that keeps a picture (render scripts, note pictures, covers) must use this one;
+  - `window.VH_CONFIG = {duration, fps, width, height}` and `window.HF_INFO`; `window.HF_ERROR` / `__vhError` when the
+    runtime never gets ready.
+  Seeks are canonical: a backward seek replays from 0, so a frame never depends on the order it was reached in. The
+  runtime snaps each seek to 1/`data-fps` s; a render at another rate (`FPS`, or a preview's 30 for a 60 fps film)
+  opens the page with `?hfFps=<rate>` and the bridge then seeks exactly on that rate's grid (any `hfFps` turns exact
+  seeks on: the runtime has no fps getter to compare with).
+- Media under `/live/<id>/` is served with range requests (`206`), so `<video>` seeks work.
+- `window.VH_SCENES` on the page still fills the scene lane (§5.1).
+
+**Render, sound and note pictures** (the files named here own the details):
+- **Render.** A film renders through the queue with a chunked `render.js` copied from `templates/hyperframes-film/`
+  (`examples/hello-hyperframes` ships one); a film without one (made with the HyperFrames CLI) is rendered with that
+  template script from the TakeLoop folder, run in the film's folder. Settings → HyperFrames path reaches the script as
+  `TAKELOOP_HF_RUNTIME`. It is family A (`CH`, `ONLY=`, 2-second chunks at 30 fps), so partial
+  re-renders work; each frame is `renderOutAsync(t)` then a PNG screenshot of the page served with the runtime and
+  bridge injected, as above. The film's length for the queue is the root's `data-duration` unless `render.env.DUR` is
+  set. A partial render from notes re-renders the whole clip each note is on (the clips read from the composition
+  markup at queue time, `server/hfaudio.js` `clipTree`, by the scene lane's rule; never a scene lane stored earlier),
+  not only the 2 seconds around it, because a fix to a clip shows for all of its length. A frame whose
+  `renderOutAsync(t)` fails fails its chunk (retried with a fresh browser, at most 3 times), never encoded. A render script named in `render.script` that does not exist is refused before anything is queued.
+- **Sound.** Before the queue lays the sound under a render it builds `audio/mix.wav` from the composition's own
+  `<audio>` clips and `<video data-has-audio="true">` clips without `muted` (`data-start`, `data-media-start`,
+  `data-volume`, fades, sub-compositions; `server/hfaudio.js`). It only ever rewrites a mix it made itself: a
+  `live.audio`, a mix you made or one from TakeLoop's sound editor wins. A composition without sound gets silence. Its
+  length is `DUR`, else the rendered picture's. When no mix can be made (ffmpeg failed, no length) the render fails
+  with the reason instead of laying some other audio file under the film. The live preview plays the same mixes; a
+  film with none yet gets `audio/mix.wav` built from its clips in the background when it is opened (none when the
+  composition has no sound clips), and the open player reloads with it.
+- **Note pictures** of a live HyperFrames note (and Save frame) are shot by the hub through `renderOutAsync`
+  (`server/hfshot.js`, a pooled headless browser with the render's own browser flags, so a picture at t matches the
+  rendered frame), because a DOM page has no canvas to copy. The card cover is shot the same way (one frame at
+  min(1 s, length/3)) the first time a card asks for it and again after the code changed; saving a live cover from the
+  player answers 409 for a HyperFrames film.
 
 ## 3. Outputs: how videos are classified
 

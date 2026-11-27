@@ -202,21 +202,25 @@ render().finally(() => setTimeout(() => { loadActivity(); initLeftovers(); }, 0)
 async function welcomePanel() {
   const c = await api('/api/config').catch(() => ({ roots: [] }));
   const on = (c.roots || []).filter(r => r.enabled !== false), ex = c.example || {};
+  const hfEx = (ex.examples || []).find(e => e.name === 'hello-hyperframes');
+  // POST /api/example/install {name}: no name is the default (hello-film)
+  const addExample = (name, label) => async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.textContent = 'Adding…';
+    try { const r = await api('/api/example/install', { method: 'POST', ...(name ? { body: { name } } : {}) }); toast('Example film added: ' + r.path); render(); } catch (err) { toast('Could not add the example: ' + err.message, true); b.disabled = false; b.textContent = label; }
+  };
   const box = h('div', { class: 'panel welcome' },
     h('h2', {}, h('span', { class: 'ph-icon' }, icon('films')), 'Welcome to ' + BRAND.name),
     h('p', {}, `${BRAND.name} lists the film projects in the folders it watches. Ask ${agentName()} for a video: it builds the film as code in one of these folders, opens it here in the live preview (no render), and you leave notes on the frames and press "Send to ${agentName()}".`),
     h('div', { class: 'sub' }, on.length ? 'Watched now:' : 'No folder is watched yet.'),
     on.length ? h('ul', { style: { margin: '4px 0 10px' } }, on.map(r => h('li', { class: 'mono', style: { fontSize: '12.5px' } }, r.path))) : null,
     h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap' } },
-      ex.available && !ex.installed ? h('button', { class: 'primary', onclick: async (e) => {
-        const b = e.currentTarget; b.disabled = true; b.textContent = 'Adding…';
-        try { const r = await api('/api/example/install', { method: 'POST' }); toast('Example film added: ' + r.path); render(); } catch (err) { toast('Could not add the example: ' + err.message, true); b.disabled = false; }
-      } }, ic('play', 'Add the example film')) : null,
+      ex.available && !ex.installed ? h('button', { class: 'primary', onclick: addExample(null, 'Add the example film') }, ic('play', 'Add the example film')) : null,
+      hfEx && hfEx.available && !hfEx.installed ? h('button', { title: hfEx.about, onclick: addExample('hello-hyperframes', 'Add the HyperFrames example') }, ic('play', 'Add the HyperFrames example')) : null,
       ex.installed ? h('span', { class: 'dim' }, 'The example film is in ' + ex.target + ' (scanning…)') : null,
       h('button', { onclick: () => location.hash = '#/settings' }, ic('folder', 'Add a folder…'))),
     c.workspace ? h('div', { class: 'sub', style: { marginTop: '10px' } }, 'Your workspace (films, outputs, sounds, archive): ', h('span', { class: 'mono' }, c.workspace)) : null,
     h('div', { class: 'row', style: { gap: '8px', marginTop: '8px', alignItems: 'center' } }, h('span', { class: 'sub' }, 'Render speed:'), renderSpeedControl(c)),
-    h('p', { class: 'dim', style: { fontSize: '12.5px', marginBottom: 0 } }, 'The example (examples\\hello-film) is a 10-second film that shows the whole loop: live preview, notes, a chunked render with sound, partial re-renders. What a film folder needs is described in docs\\PROJECT-CONTRACT.md.'));
+    h('p', { class: 'dim', style: { fontSize: '12.5px', marginBottom: 0 } }, 'The example (examples\\hello-film) is a 10-second film that shows the whole loop: live preview, notes, a chunked render with sound, partial re-renders. The HyperFrames example (examples\\hello-hyperframes) is an 8-second HyperFrames composition that plays through the HyperFrames runtime on this PC. What a film folder needs is described in docs\\PROJECT-CONTRACT.md.'));
   return box;
 }
 
@@ -852,6 +856,7 @@ async function settingsPage(page) {
   const dOut = dirField('Outputs folder', c.outputsDir, 'every render as a hard link, one folder per day');
   const dSnd = dirField('Sound library', c.soundLibDir, 'your music beds and effects for "Add sound"');
   const dStu = dirField('3D studio engine (optional)', c.studioDir, 'only for ready-made sound effects and studio scenes');
+  const dHf = dirField('HyperFrames path (optional)', c.hyperframes?.runtimeDir, 'the hyperframes package folder, only if it is not found by itself');
   const skipIn = h('input', { value: (c.skipFolders || []).join(', '), style: { width: '420px' } });
   const I = c.integrations || {};
   const okRow = (name, ok, text) => [h('div', { class: 'k' }, name), h('div', {}, ok ? h('span', { class: 'green' }, icon('check', { cls: 'il' })) : h('span', { class: 'muted' }, '— '), text)];
@@ -859,7 +864,8 @@ async function settingsPage(page) {
     okRow('ffmpeg', I.ffmpeg, I.ffmpeg ? 'found (frame pictures, previews, renders)' : 'not found — see README installation instructions for your system'),
     okRow('Browser for renders', !!I.browser, I.browser || 'no Chrome, Chromium or Edge found — renders need a native browser (Snap/Flatpak browsers are not supported)'),
     okRow('Render protection', true, c.capabilities?.cpuAffinity === false ? (c.capabilities.cpuLimitReason || 'CPU limit not available on this system') + '; priority and RAM protection remain available' : 'built in (CPU limit, low priority, RAM slow mode)'),
-    okRow('Ready-made sound effects', I.sfx?.ok, I.sfx?.ok ? 'available' : I.sfx?.why || 'not available')));
+    okRow('Ready-made sound effects', I.sfx?.ok, I.sfx?.ok ? 'available' : I.sfx?.why || 'not available'),
+    okRow('HyperFrames', I.hyperframes?.ok, I.hyperframes?.ok ? `${I.hyperframes.version || 'found'} · ${I.hyperframes.path}` : I.hyperframes?.why || 'not found')));
   page.append(h('h2', {}, 'Workspace'), h('div', { class: 'sub' }, 'The folder chosen in setup: the default home of every folder below (films, outputs, sounds, archive). Each folder can still be changed on its own here.'),
     h('div', { class: 'row', style: { marginTop: '6px' } }, h('span', { class: 'mono' }, c.workspace || '—')),
     h('h2', {}, 'Render speed'), h('div', { class: 'sub' }, 'The encoder for films whose render script reads TAKELOOP_ENCODER (every film made from the template). Automatic uses the graphics card when it can, with the same picture quality as the processor. Saved at once; the render dialog can still pick another one for a single render.'),
@@ -869,14 +875,14 @@ async function settingsPage(page) {
     h('div', { class: 'sub', style: { marginTop: '8px' } }, 'Helper folders inside a watched folder that are never listed as projects (unless they have their own render script):'),
     h('div', { class: 'row', style: { marginTop: '4px' } }, skipIn),
     h('h2', {}, 'Archive folder'), h('div', { class: 'sub' }, 'Old versions are moved here instead of being deleted.'), h('div', { class: 'row', style: { marginTop: '6px' } }, arch, folderButton(() => arch.value.trim(), (p) => { arch.value = p; }, 'Choose archive folder')),
-    h('h2', {}, 'Other folders'), h('div', { class: 'panel' }, dOut.row, dSnd.row, dStu.row),
+    h('h2', {}, 'Other folders'), h('div', { class: 'panel' }, dOut.row, dSnd.row, dStu.row, dHf.row),
     h('h2', {}, 'Render queue'), par,
     h('h2', {}, 'Tools'), h('div', { class: 'panel kv' }, Object.entries(c.tools).map(([k, v]) => [h('div', { class: 'k' }, k), h('div', { class: 'mono' }, v || h('span', { class: 'red' }, 'not found'))])),
     h('div', { class: 'row', style: { marginTop: '20px' } }, h('button', { class: 'primary', onclick: async () => {
       const v = (i) => i.inp.value.trim() || null;
       try {
         const saved = await api('/api/config', { method: 'POST', body: { agentName: agentIn.value, roots, archiveDir: arch.value.trim(), maxParallelRenders: +par.value,
-          outputsDir: v(dOut), soundLibDir: v(dSnd), studioDir: v(dStu), skipFolders: skipIn.value.split(',').map(s => s.trim()).filter(Boolean) } });
+          outputsDir: v(dOut), soundLibDir: v(dSnd), studioDir: v(dStu), hyperframes: { ...(c.hyperframes || {}), runtimeDir: v(dHf) }, skipFolders: skipIn.value.split(',').map(s => s.trim()).filter(Boolean) } });
         agentIn.value = setAgentName(saved.agentName); toast('Saved, rescanning…');
       } catch (err) { toast('Could not save: ' + err.message, true); }
     } }, 'Save')),

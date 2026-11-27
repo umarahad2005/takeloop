@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scenesFromPage, mapPieces, sample, tidy } from './scenes.js';
+import { scenesFromPage, mapPieces, sample, tidy, hfScenes } from './scenes.js';
 
 test('VH_SCENES wins, as array or function', () => {
   const a = scenesFromPage({ VH_SCENES: [{ name: 'a', t0: 0, t1: 2 }], SHOTS: [{ id: 'x', t0: 0, t1: 9 }] }, 10);
@@ -35,4 +35,18 @@ test('nothing exposed: empty', () => {
 test('a null end means the film end (film2d VH_SCENES)', () => {
   const r = scenesFromPage({ VH_SCENES: () => [{ name: 'a', t0: 0, t1: 3 }, { name: 'b', t0: 3, t1: null }] }, 8);
   assert.deepEqual(r.scenes.map(s => [s.name, s.t0, s.t1]), [['a', 0, 3], ['b', 3, 8]]);
+});
+
+// HyperFrames: a root with one sub-composition over the whole film -> its clips; a video and its caption share 6-9
+const clip = (name, start, dur, children = [], audio = false) => ({ name, start, dur, audio, children });
+test('HyperFrames clips: enters a whole-film sub-composition, skips audio, overlapping clips give one scene', () => {
+  const beats = [clip('a1', 0, 6), clip('clip2', 6, 3), clip('caption2', 6, 3), clip('a3', 9, 5), clip('a4', 14, 3), clip('a5', 17, 4), clip('a6', 21, 1)];
+  const tree = clip('main', 0, 22, [clip('sub', 0, 22, beats), clip('bed', 0, 22, [], true)]);
+  assert.deepEqual(hfScenes(tree, 22).map(s => [s.name, s.t0, s.t1]),
+    [['a1', 0, 6], ['clip2', 6, 9], ['a3', 9, 14], ['a4', 14, 17], ['a5', 17, 21], ['a6', 21, 22]]);
+  // a sub-composition placed later in the film: its clips move with it; a full-length background is not a scene
+  const t2 = clip('main', 0, 20, [clip('bg', 0, 20), clip('a', 0, 5), clip('sub', 5, 15, [clip('x', 0, 5), clip('y', 5, 10)])]);
+  assert.deepEqual(hfScenes(t2, 20).map(s => [s.name, s.t0, s.t1]), [['a', 0, 5], ['sub', 5, 20]]);
+  assert.deepEqual(hfScenes(clip('main', 0, 10, [clip('only', 0, 10)]), 10), []);
+  assert.deepEqual(hfScenes(null, 10), []);
 });

@@ -13,7 +13,10 @@ import { guardState, guardTrack, guardUntrack } from './guard.js';
 import { ramHogsNow, ramNote } from './ramhogs.js';
 import { vhDir, list as listNotes, update as updateNote } from './notes.js';
 import { DATA_DIR, HUB_DIR, readJson, writeJson, run, TOOLS, now, pLimit, refersToHub, isInside } from './util.js';
-import { audioOf } from './live.js';
+import { audioOf, quietFile } from './live.js';
+import { ensureMix as ensureHfMix, describeMix, isHfProject, clipTree as hfClipTree, MIX_REL, OTHER_MIXES } from './hfaudio.js';
+import { HF_ENV, HF_CHUNK_FRAMES } from './hyperframes.js';
+import { hfScenes, tidy } from '../ui/review/scenes.js';
 import { ENCODERS, LABELS, PROBE_ORDER, encoderEnv } from './encoders.js';
 import { killTree, shellCommand, renderSpawnOptions, findBrowser } from './platform.js';
 import { applyLegacyEnv, withLegacyEnv, legacyEnvName } from './compat.js';
@@ -45,6 +48,12 @@ async function framesOf(file, job) {
   const r = job ? await spawnLogged(job, TOOLS.ffprobe, args) : await run(TOOLS.ffprobe, args);
   return parseInt(r.stdout, 10) || 0;   // ffprobe prints "120," here
 }
+// A HyperFrames film without its own render script (made with the HyperFrames CLI, or copied without render.js) renders
+// with TakeLoop's template script, run by its full path in the film's folder: it takes the film from its working folder
+// and finds TakeLoop through TAKELOOP_DIR, which the queue sets. Same chunk layout as a copy of it (60 frames, ONLY=).
+const HF_TEMPLATE_SCRIPT = () => path.join(HUB_DIR, 'templates', 'hyperframes-film', 'render.js');
+const scriptFile = (p, script) => path.resolve(p.path, script);
+
 // DUR is not stored anywhere in older projects: work it out from the chunks on disk
 export async function recipe(p) {
   const meta = readJson(path.join(vhDir(p), 'project.json'), {});
@@ -55,11 +64,17 @@ export async function recipe(p) {
   r.script = r.script || p.render?.script || 'render.js';
   r.fps = r.fps || p.render?.fps || 60;
   r.chunkFrames = r.chunkFrames || p.render?.chunkFrames || null;
+  if (!p.studio && isHfProject(p) && !meta.render?.script && !fs.existsSync(scriptFile(p, r.script))) {
+    r.script = HF_TEMPLATE_SCRIPT(); r.hfTemplate = true; r.supportsOnly = true;
+    r.fps = p.hyperframes?.fps || p.render?.fps || 30; r.chunkFrames = HF_CHUNK_FRAMES;
+    if (meta.live?.page && !r.env.PAGE) r.env = { ...r.env, PAGE: meta.live.page };   // the template renders the page the live preview plays
+  }
   r.chunkSec = r.chunkFrames ? r.chunkFrames / r.fps : null;
   if (p.studio) r.script = null;
   const man = readJson(path.join(rdir(p), 'render', 'manifest.json'));
   if (p.studio && man) { r.fps = man.fps; r.chunkFrames = man.chunkFrames; r.chunkSec = man.chunkSec || man.chunkFrames / man.fps; r.studio = true; }
   if (!r.env.DUR && man?.dur) r.env.DUR = String(man.dur);
+  if (!r.env.DUR && p.hyperframes?.duration > 0) r.env.DUR = String(p.hyperframes.duration);   // a HyperFrames root's data-duration (scan.js)
   if (!r.env.DUR && r.chunkFrames) {
     const files = chunkFiles(p);
     const last = files[files.length - 1];
@@ -72,6 +87,17 @@ export async function recipe(p) {
   return r;
 }
 
+// a HyperFrames film's clips, read now from the composition markup (hfaudio.js clipTree) and turned into spans by the
+// same rule as the review page's scene lane (ui/review/scenes.js hfScenes). Never the scene lane the review page
+// posted: a film whose page was never opened has none, and one whose clip timings changed since would be stale.
+async function hfClipSpans(p, dur) {
+  try {
+    const tree = await hfClipTree(p.path, { page: readJson(path.join(vhDir(p), 'project.json'), {})?.live?.page || 'index.html' });
+    const D = +dur || +p.hyperframes?.duration || (Number.isFinite(tree?.dur) ? tree.dur : 0);
+    return tidy(hfScenes(tree, D), D).filter(x => x.t1 > x.t0);
+  } catch { return []; }
+}
+
 const merge = rs => { const s = rs.slice().sort((a, b) => a[0] - b[0]), o = []; for (const [a, b] of s) { const l = o[o.length - 1]; if (l && a <= l[1] + 1e-6) l[1] = Math.max(l[1], b); else o.push([a, b]); } return o; };
 
 // ---------- create
@@ -80,15 +106,29 @@ export async function create(body) {
   const rc = await recipe(p);
   const mode = body.mode || 'partial';
   if (!['partial', 'full', 'preview', 'command'].includes(mode)) throw Object.assign(new Error('mode: partial | full | preview | command'), { code: 400 });
+  // a render script that is not there: refuse now with a useful message, not after the queue moved the chunks away
+  // and node failed with MODULE_NOT_FOUND
+  if (!p.studio && mode !== 'command' && rc.script && !fs.existsSync(scriptFile(p, rc.script))) {
+    throw Object.assign(new Error(isHfProject(p)
+      ? `This HyperFrames film's render script ${rc.script} is missing: copy templates/hyperframes-film/render.js from the TakeLoop folder into the film (or remove render.script from its settings), or render with mode:"command" and the HyperFrames CLI.`
+      : `This project has no ${rc.script} to render with. Add the render script (see docs/PROJECT-CONTRACT.md), or use mode:"command" with your own command.`), { code: 400 });
+  }
   const workers = +(body.workers ?? rc.workers ?? 1);
   if (!Number.isInteger(workers) || workers < 1 || workers > (p.studio ? 4 : 8)) throw Object.assign(new Error('Invalid number of render workers.'), { code: 400 });
   const job = { id: 'j' + Date.now().toString(36) + '-' + randomUUID().slice(0, 8), project: p.id, projectName: p.title || p.name, path: p.path, mode, state: 'queued', createdAt: now(), session: body.session || null, notes: body.notes || [], env: { ...rc.env, ...(body.env || {}) }, workers, progress: 0 };
   if (mode === 'partial') {
     if (p.studio && !rc.chunkSec) throw Object.assign(new Error(`This 3D scene has no chunked render yet (out\\${p.name}\\render\\manifest.json). Render it in full once first: tl_render({mode:"full"}) or node make.mjs ${p.name}.`), { code: 400 });
-    if (!p.studio && (p.family !== 'A' || !rc.chunkSec)) throw Object.assign(new Error(`Partial renders need a chunked render script (family A, see docs/PROJECT-CONTRACT.md) or a 3D studio scene; this project is "${p.family}". Use mode:"full", or mode:"command" with your own command.`), { code: 400 });
+    if (!p.studio && ((p.family !== 'A' && !rc.hfTemplate) || !rc.chunkSec)) throw Object.assign(new Error(`Partial renders need a chunked render script (family A, see docs/PROJECT-CONTRACT.md) or a 3D studio scene; this project is "${p.family}". Use mode:"full", or mode:"command" with your own command.`), { code: 400 });
     let chunks = new Set(body.chunks || []);
     for (const [a, b] of body.seconds || []) for (let c = Math.floor(Math.max(0, a) / rc.chunkSec); c <= Math.floor(Math.max(a, b - 1e-6) / rc.chunkSec); c++) chunks.add(c);
-    if (job.notes.length) { const ns = listNotes(p).filter(n => job.notes.includes(n.id)); for (const n of ns) { const a = Math.max(0, Math.min(n.t - 0.5, n.at ?? Infinity)), b = Math.max((n.t2 ?? n.t) + 0.5, n.at != null ? n.at + 0.5 : 0); for (let c = Math.floor(a / rc.chunkSec); c <= Math.floor(b / rc.chunkSec); c++) chunks.add(c); } }
+    // a HyperFrames film: a note re-renders the whole clip it is on (the scene lane's "HyperFrames clips"), because a fix
+    // to a clip shows for all of its length; re-rendering only the 2 s around the note left the rest of the clip old
+    const clips = isHfProject(p) ? await hfClipSpans(p, rc.env.DUR) : [];
+    if (job.notes.length) { const ns = listNotes(p).filter(n => job.notes.includes(n.id)); for (const n of ns) {
+      let a = Math.max(0, Math.min(n.t - 0.5, n.at ?? Infinity)), b = Math.max((n.t2 ?? n.t) + 0.5, n.at != null ? n.at + 0.5 : 0);
+      for (const s of clips) if (s.t1 > n.t && s.t0 < (n.t2 ?? n.t) + 1e-6) { a = Math.min(a, s.t0); b = Math.max(b, s.t1 - 1e-6); }
+      for (let c = Math.floor(a / rc.chunkSec); c <= Math.floor(b / rc.chunkSec); c++) chunks.add(c);
+    } }
     chunks = [...chunks].filter(c => c >= 0 && (rc.chunks == null || c < rc.chunks)).sort((a, b) => a - b);
     if (!chunks.length) throw Object.assign(new Error('Which chunks to re-render is not clear (give notes, seconds or chunks).'), { code: 400 });
     job.chunks = chunks; job.changedRanges = merge(chunks.map(c => [c * rc.chunkSec, Math.min((c + 1) * rc.chunkSec, +rc.env.DUR || Infinity)]));
@@ -224,7 +264,11 @@ async function runJob(job) {
   // A film made with the upstream template reads the legacy names: job settings are read under both names and the script
   // gets both (server/compat.js).
   const jobEnv = applyLegacyEnv({ ...job.env });
-  const env = { FFMPEG: TOOLS.ffmpeg, FFPROBE: TOOLS.ffprobe, TAKELOOP_ENCODER_ORDER: PROBE_ORDER.join(','), ...process.env, ...(browser ? { TAKELOOP_BROWSER: browser } : {}), ...(job.workers ? { WK: String(job.workers) } : {}), ...encoderEnv(jobEnv, config().render?.encoder), ...jobEnv, TAKELOOP_JOB: job.id, TAKELOOP_DIR: HUB_DIR };
+  // TAKELOOP_HF_RUNTIME: Settings → HyperFrames path reaches the HyperFrames render script too (templates/hyperframes-film)
+  const hfRuntime = config().hyperframes?.runtimeDir ? { TAKELOOP_HF_RUNTIME: String(config().hyperframes.runtimeDir) } : {};
+  // HF_ENV (HyperFrames telemetry off) goes into every job, render and command alike, after the job's own env so no job
+  // turns telemetry back on: a HyperFrames film's render script or a command may start the hyperframes CLI
+  const env = { FFMPEG: TOOLS.ffmpeg, FFPROBE: TOOLS.ffprobe, TAKELOOP_ENCODER_ORDER: PROBE_ORDER.join(','), ...process.env, ...(browser ? { TAKELOOP_BROWSER: browser } : {}), ...(job.workers ? { WK: String(job.workers) } : {}), ...encoderEnv(jobEnv, config().render?.encoder), ...hfRuntime, ...jobEnv, ...HF_ENV, TAKELOOP_JOB: job.id, TAKELOOP_DIR: HUB_DIR };
   if (!browser && !Object.hasOwn(jobEnv, 'TAKELOOP_BROWSER')) { delete env.TAKELOOP_BROWSER; delete env[legacyEnvName('TAKELOOP_BROWSER')]; }
   withLegacyEnv(env);
   const versions = readJson(path.join(vhDir(p), 'versions.json'), []);
@@ -246,7 +290,7 @@ async function runJob(job) {
     const bak = job.chunkBackup = path.join(rdir(p), 'render', `chunks_v${vN - 1}`);
     fs.mkdirSync(bak, { recursive: true });
     for (const c of job.chunks) { const f = path.join(chunkDir(p), `c_${String(c).padStart(3, '0')}.mp4`); if (fs.existsSync(f)) fs.renameSync(f, freeName(path.join(bak, path.basename(f)))); }
-    if (p.render?.supportsOnly) env.ONLY = job.chunks.join(',');
+    if (p.render?.supportsOnly || rc.supportsOnly) env.ONLY = job.chunks.join(',');
   }
   if (job.mode === 'full') {
     // vN does not advance after a failed or cancelled render: the retry takes chunks_vN_2, _3 ... (names the janitor and scan know)
@@ -320,6 +364,19 @@ async function withAudio(p, video, out, rc = {}, job) {
   // film's sound now. Copying the last film's track (below) would silently drop those edits (a real bug: "Apply to film"
   // never reached a render without a mux recipe).
   const en = [job?.env?.FILMLANG, job?.env?.LANG].some(v => String(v || '').toLowerCase() === 'en');
+  // a HyperFrames film's chunks are silent: its <audio> clips become audio/mix.wav first (only a mix hfaudio made itself
+  // is ever rewritten; server/hfaudio.js). Its length: DUR, else the joined picture's own (a root without data-duration).
+  // A mix that could not be made fails the render: guessing (any audio file, the last film's track) would lay a clip
+  // the composition places at 3 s and half volume at 0 s and full volume.
+  const hf = isHfProject(p);
+  if (!en && hf && !meta.live?.audio && !editedMix(p)) {
+    let duration = +job?.env?.DUR || null;
+    if (!duration) { duration = +(await spawnLogged(job, TOOLS.ffprobe, ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', video])).stdout || null; assertActive(job); }
+    const r = await ensureHfMix(p.path, { page: meta.live?.page || 'index.html', duration, ffmpeg: TOOLS.ffmpeg, ffprobe: TOOLS.ffprobe, run: job ? (c, a) => spawnLogged(job, c, a) : undefined,
+      beforeReplace: f => quietFile(f) });   // open live players keep playing: a render is not a code change
+    if (job) { assertActive(job); try { fs.appendFileSync(job.log, `\n# ${describeMix(r)}\n`); } catch { } }
+    if (r.action === 'failed' || r.action === 'skipped') throw new Error('The sound of this HyperFrames film could not be made (' + describeMix(r).split('\n')[0] + '): no film with the wrong sound was made.');
+  }
   const edited = en ? null : editedMix(p); // Timeline edits may belong to the default-language mix.
   if (edited) {
     const r = await spawnLogged(job, TOOLS.ffmpeg, ['-v', 'error', '-y', '-i', video, '-i', edited, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '320k', '-shortest', '-movflags', '+faststart', out]);
@@ -330,7 +387,11 @@ async function withAudio(p, video, out, rc = {}, job) {
   // The film's own current mix (audio/mix.wav …, the file the live preview plays) comes before any older video's sound:
   // copying the last film's track gave English renders the Turkish voice and a retimed voice-over the old, shifted one.
   // An English render (FILMLANG / LANG = en) takes audio/mix_en.* only; it never falls back to the other language.
-  const own = en ? ['audio/mix_en.wav', 'audio/mix_en.mp3', 'mix_en.wav'].map(f => path.join(p.path, f)).find(f => fs.existsSync(f)) : audioOf(p, meta);
+  // a HyperFrames film: only its own mixes (live.audio, the composition's mix, the other mix names hfaudio respects),
+  // never audioOf's "largest audio file" or the last film's track
+  const hfOwn = () => [meta.live?.audio, MIX_REL, ...OTHER_MIXES].filter(Boolean).map(f => path.resolve(p.path, f)).find(f => fs.existsSync(f)) || null;
+  const own = en ? ['audio/mix_en.wav', 'audio/mix_en.mp3', 'mix_en.wav'].map(f => path.join(p.path, f)).find(f => fs.existsSync(f)) : hf ? hfOwn() : audioOf(p, meta);
+  if (!en && hf && !own) throw new Error('This HyperFrames film has no sound file (audio/mix.wav): no film with the wrong sound was made.');
   if (en && !own) throw new Error('No audio/mix_en.wav for this English render; the film\'s other-language sound was not used.');
   if (own && /\.(wav|mp3|m4a|aac|flac|ogg)$/i.test(own) && fs.existsSync(own)) {
     const r0 = await spawnLogged(job, TOOLS.ffmpeg, ['-v', 'error', '-y', '-i', video, '-i', own, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '320k', '-shortest', '-movflags', '+faststart', out]);
@@ -456,10 +517,10 @@ async function renderInfo(p) {
 async function renderOptions0(p) {
   const rc = await recipe(p);
   if (p.studio) return { studio: true, partial: !!rc.chunkSec, preview: false, fps: null, workers: { default: rc.workers, max: 4 }, codecs: ['auto', 'x264', 'nvenc', 'amf'], dur: +rc.env.DUR || null };
-  let src = ''; try { src = fs.readFileSync(path.join(p.path, rc.script), 'utf8'); } catch { }
+  let src = ''; try { src = fs.readFileSync(scriptFile(p, rc.script), 'utf8'); } catch { }
   const env = new Set([...src.matchAll(/process\.env\.([A-Z_]+)/g)].map(m => m[1]));
   const codecEnv = ['TAKELOOP_ENCODER', legacyEnvName('TAKELOOP_ENCODER')].find(n => env.has(n)) || null;
-  return { studio: false, script: fs.existsSync(path.join(p.path, rc.script)) ? rc.script : null, partial: p.family === 'A' && !!rc.chunkSec,
+  return { studio: false, script: fs.existsSync(scriptFile(p, rc.script)) ? (rc.hfTemplate ? 'render.js (TakeLoop template)' : rc.script) : null, partial: (p.family === 'A' || !!rc.hfTemplate) && !!rc.chunkSec,
     preview: env.has('PREVIEW'), fps: env.has('FPS') ? { default: rc.fps || 30 } : null, workers: { default: rc.workers || 2, max: 8, env: env.has('WK') ? 'WK' : null }, dur: +rc.env.DUR || null,
     // a script that reads TAKELOOP_ENCODER (the template's render.js) gets the encoder choice; default = Settings' choice
     // (a film made with the upstream template reads the legacy name: compat.js)

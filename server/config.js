@@ -66,6 +66,9 @@ export const DEFAULTS = (base = baseDir()) => ({
   soundLibDir: path.join(base, 'sounds'),
   archiveDir: path.join(base, 'archive'),
   studioDir: null,
+  // HyperFrames runtime folder (the hyperframes package or its dist/), used only when no film install or npx-cache copy
+  // is found (server/hyperframes.js locateRuntime)
+  hyperframes: { runtimeDir: null },
   skipFolders: DEFAULT_SKIP_FOLDERS,
   maxParallelRenders: 1,
   secondRenderMinFreeMB: 8000,
@@ -110,6 +113,8 @@ function normalise(c, port) {
   const r = c.render && typeof c.render === 'object' && !Array.isArray(c.render) ? c.render : {};
   c.render = { ...r, encoder: ENCODERS.includes(r.encoder) ? r.encoder : 'auto' };
   c.agentActivity = c.agentActivity !== false;
+  const hf = c.hyperframes && typeof c.hyperframes === 'object' && !Array.isArray(c.hyperframes) ? c.hyperframes : {};
+  c.hyperframes = { ...hf, runtimeDir: typeof hf.runtimeDir === 'string' && hf.runtimeDir.trim() ? hf.runtimeDir.trim() : null };
   c.autoCleanPrompt = c.autoCleanPrompt !== false;
   c.chunkDays = Number.isFinite(+c.chunkDays) && +c.chunkDays >= 1 ? Math.min(365, Math.round(+c.chunkDays)) : 7;
   c.autoCleanMinMB = Number.isFinite(+c.autoCleanMinMB) && +c.autoCleanMinMB >= 0 ? Math.min(1e6, Math.round(+c.autoCleanMinMB)) : 500;

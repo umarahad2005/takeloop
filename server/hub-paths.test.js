@@ -1,3 +1,4 @@
+import './test-env.js';   // first: keeps a lone `node --test` run out of the install's data/ folder
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,10 +31,16 @@ test('guard settings routes read and clear temporary overrides only in the confi
   assert.deepEqual(reads, [path.join(DATA_DIR, 'guard-temp.json')]); assert.deepEqual(removed, reads);
 });
 
-test('integration status reports the selected browser override rather than a cached default', () => {
-  const code = source.slice(source.indexOf('function integrations()'), source.indexOf('function projectMetaPath'));
-  const ctx = vm.createContext({ path, config: () => ({}), fs: { existsSync: () => true }, TOOLS: { ffmpeg: 'ffmpeg', edge: '/default/edge' }, findBrowser: () => ({ path: '/selected/browser' }) });
-  vm.runInContext(code, ctx); assert.equal(ctx.integrations().browser, '/selected/browser');
+test('integration status reports the selected browser override rather than a cached default, and the HyperFrames runtime', async () => {
+  const code = source.slice(source.indexOf('async function integrations()'), source.indexOf('function projectMetaPath'));
+  const hf = { ok: true, version: '0.9.72', path: '/npx/hyperframes/dist', source: 'npx', why: null };
+  const ctx = vm.createContext({ path, config: () => ({}), fs: { existsSync: () => true }, TOOLS: { ffmpeg: 'ffmpeg', edge: '/default/edge' }, findBrowser: () => ({ path: '/selected/browser' }), hyperframesStatus: async () => hf });
+  vm.runInContext(code, ctx);
+  const got = await ctx.integrations();
+  assert.equal(got.browser, '/selected/browser');
+  assert.deepEqual({ ...got.hyperframes }, hf);
+  ctx.hyperframesStatus = async () => { throw new Error('boom'); };
+  assert.equal((await ctx.integrations()).hyperframes.ok, false, 'a failing lookup never breaks Settings');
 });
 
 test('the Files tab shows a file in its folder only when the path from the page stays inside the film', async () => {

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <!-- GSAP is not open source (gsap.com/standard-license): load it from the CDN at a pinned version, never copy it into the film -->
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0d1117; }
+      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #f0f3f6; }
+      #bg { position: absolute; inset: 0; background: radial-gradient(1200px 800px at 30% 40%, #1f2a44 0%, #0d1117 70%); }
+      .clip { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; }
+      h1 { font-size: 132px; font-weight: 800; letter-spacing: -2px; }
+      p { font-size: 48px; opacity: 0.8; }
+      .card { width: 1100px; padding: 64px 80px; border-radius: 36px; background: #161b22; border: 2px solid #30363d; }
+      .card h2 { font-size: 72px; margin-bottom: 24px; }
+      .bar { height: 18px; border-radius: 9px; background: #2f81f7; transform-origin: left center; }
+      .end h1 { color: #7ee787; }
+    </style>
+  </head>
+  <body>
+    <!-- The root composition: id, start, size and length. TakeLoop reads data-width / data-height / data-duration
+         (and data-fps, default 30) for the live preview and the render. -->
+    <div id="root" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="6">
+      <div id="bg"></div>
+
+      <!-- Clips: direct children of the root with class="clip", data-start / data-duration in seconds. -->
+      <div id="title" class="clip" data-start="0" data-duration="2" data-track-index="1">
+        <h1 id="title-h">Your film</h1>
+        <p id="title-p">made with HyperFrames, reviewed in TakeLoop</p>
+      </div>
+
+      <div id="card" class="clip" data-start="2" data-duration="2.2" data-track-index="1">
+        <div class="card" id="card-box">
+          <h2>One timeline per composition</h2>
+          <div class="bar" id="card-bar"></div>
+        </div>
+      </div>
+
+      <div id="end" class="clip end" data-start="4.2" data-duration="1.8" data-track-index="1">
+        <h1 id="end-h">Leave a note</h1>
+        <p>TakeLoop re-renders only the seconds you change</p>
+      </div>
+
+      <!-- Sound: an <audio> clip per file (TakeLoop mixes them into audio/mix.wav for the render), e.g.
+      <audio id="music" src="assets/music.mp3" data-start="0" data-duration="6" data-track-index="5" data-volume="0.8" data-fade-out="1"></audio>
+      -->
+    </div>
+
+    <script>
+      // A paused GSAP timeline per composition, registered under its data-composition-id. The runtime (not this page)
+      // seeks it; every frame must depend only on the time (no Date.now(), Math.random() or requestAnimationFrame loops).
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+      tl.from("#title-h", { y: 60, opacity: 0, duration: 0.7, ease: "power3.out" }, 0.1)
+        .from("#title-p", { y: 30, opacity: 0, duration: 0.6, ease: "power2.out" }, 0.45)
+        .to("#title", { opacity: 0, duration: 0.3 }, 1.7)
+        .from("#card-box", { scale: 0.92, opacity: 0, duration: 0.6, ease: "back.out(1.6)" }, 2.0)
+        .fromTo("#card-bar", { scaleX: 0 }, { scaleX: 1, duration: 1.2, ease: "power2.inOut" }, 2.5)
+        .from("#end-h", { y: 50, opacity: 0, duration: 0.6, ease: "power3.out" }, 4.3)
+        .to("#bg", { scale: 1.08, duration: 6, ease: "none" }, 0);
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

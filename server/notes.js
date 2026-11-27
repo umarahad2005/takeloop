@@ -9,6 +9,7 @@ import { spokenAt } from './transcript.js';
 import { readNotes, NOTE_STATUSES, NOTE_KINDS, noteStatus, noteKind, byWho, isOpenNote } from './legacy.js';
 import { DATA_DIR, readJson, writeJson, now, run, TOOLS, isInside } from './util.js';
 import { filmMetaDir } from './compat.js';
+import * as hfshot from './hfshot.js';
 
 export const STATUSES = NOTE_STATUSES;
 export const KINDS = NOTE_KINDS;
@@ -62,6 +63,22 @@ function noteChunks(p, t, t2, at) {
   return lo == null ? null : Array.from({ length: hi - lo + 1 }, (_, i) => lo + i);
 }
 const frameOf = (t, fps) => Math.floor(t * fps + 1e-6);
+// A HyperFrames film reviewed live: its pictures cannot come from the browser (a DOM page has no canvas to copy), so the
+// hub shoots them itself with a headless browser (hfshot.js), in the same one-at-a-time picture queue.
+export const hfLive = (p, file) => p?.filmType === 'hyperframes' && (!file || file === '~live');
+async function hfShots(p, list) {
+  try { return await hfshot.shoot(p, list); }
+  catch (e) { console.error('[notes] HyperFrames pictures:', e?.message || e); return list.map(() => null); }
+}
+// the start/end pictures of a HyperFrames range note (same rule as rangeImages: start only when it is not the note's frame)
+async function hfRangeImages(p, n, fps, dir, tag) {
+  n.images = n.images || {};
+  for (const k of ['start', 'end']) { if (n.images[k]) unlinkImg(dir, n.images[k]); delete n.images[k]; }
+  if (n.t2 == null) return;
+  const want = [['end', n.t2]]; if (n.frame != null && frameOf(n.t, fps) !== n.frame) want.push(['start', n.t]);
+  const got = await hfShots(p, want.map(([k, t]) => ({ t, file: path.join(dir, `${tag}_${k}_frame.jpg`) })));
+  want.forEach(([k], i) => { if (got[i]) n.images[k] = path.join(dir, `${tag}_${k}_frame.jpg`); });
+}
 // a range note also gets its first and last frame as pictures, so Claude sees where it starts and ends
 async function rangeImages(n, out, fps, dir, tag) {
   n.images = n.images || {};
@@ -87,7 +104,7 @@ async function refreshRangeNow(p, n, images) {
   n.chunks = noteChunks(p, n.t, n.t2, n.at);
   n.say = spokenAt(p, n.at ?? n.t, n.t2) || null;
   const dir = path.join(vhDir(p), 'notes'), tag = 'n' + String(n.id).padStart(3, '0');
-  if (out) await rangeImages(n, out, fps, dir, tag); else liveRangeImages(n, images, dir, tag);
+  if (out) await rangeImages(n, out, fps, dir, tag); else if (hfLive(p, n.file)) await hfRangeImages(p, n, fps, dir, tag); else liveRangeImages(n, images, dir, tag);
   return patch(p, n.id, x => {
     x.frames = n.frames; x.chunks = n.chunks; x.say = n.say;
     const im = { ...(x.images || {}) }; delete im.start; delete im.end; if (n.images.start) im.start = n.images.start; if (n.images.end) im.end = n.images.end;
@@ -135,13 +152,14 @@ export async function add(p, body) {
   const t = +body.t || 0, t2 = body.t2 != null ? +body.t2 : null, at = body.at != null ? +body.at : null;
   const out = p.outputs.find(o => o.rel === body.file) || null;
   const fps = out?.fps || +body.fps || p.render?.fps || 30;
+  const hf = !out && hfLive(p, body.file);   // pictures shot by the hub (below), never the browser's (black) copy
   // a live note's frame comes from the browser: writing it is quick, so it is there right away
-  const liveShot = !out && body.images?.frame ? saveDataUrl(body.images.frame, path.join(dir, tag + '_frame.jpg')) : null;
+  const liveShot = !out && !hf && body.images?.frame ? saveDataUrl(body.images.frame, path.join(dir, tag + '_frame.jpg')) : null;
   const kind = noteKind(body.kind);
   const note = {
     id, t, t2, at, kind: KINDS.includes(kind) ? kind : 'general', layer: typeof body.layer === 'string' && body.layer ? body.layer.slice(0, 24) : null, text: String(body.text || '').trim(),
     region: body.region || null, drawing: body.drawing || null,
-    file: body.file || null, fileMtime: out ? Math.round(out.mtime) : null, fps: out?.fps || (+body.fps || null), frame: out || liveShot ? frameOf(at ?? t, fps) : null,
+    file: body.file || null, fileMtime: out ? Math.round(out.mtime) : null, fps: out?.fps || (+body.fps || null), frame: out || liveShot || hf ? frameOf(at ?? t, fps) : null,
     frames: t2 != null ? [frameOf(t, fps), frameOf(t2, fps)] : null,
     chunks: noteChunks(p, t, t2, at),
     say: spokenAt(p, at ?? t, t2) || null,   // the sentence being narrated at the note
@@ -149,12 +167,12 @@ export async function add(p, body) {
     status: 'open', reply: null, fixedIn: null, history: [{ at: now(), status: 'open', by: 'user' }], createdAt: now(),
   };
   if (liveShot) note.images.frame = liveShot;
-  else if (!out) {   // the video is gone from disk: keep whatever the browser captured
+  else if (!out && !hf) {   // the video is gone from disk: keep whatever the browser captured
     const fr = saveDataUrl(body.images?.frame, path.join(dir, tag + '_frame.jpg')), an = saveDataUrl(body.images?.annotated, path.join(dir, tag + '_ann.png'));
     if (fr) note.images.frame = fr; if (an) note.images.annotated = an;
   }
-  if (t2 != null && !out) liveRangeImages(note, body.images, dir, tag);
-  const work = out || (liveShot && body.images?.strokes);
+  if (t2 != null && !out && !hf) liveRangeImages(note, body.images, dir, tag);
+  const work = out || hf || (liveShot && body.images?.strokes);
   if (work) note.pending = true;
   notes.push(note); save(p, notes);
   if (work) later(async () => {
@@ -163,6 +181,8 @@ export async function add(p, body) {
       const fx = await frameImages(out, at ?? t, fps, body.images?.strokes, body.region, dir, tag);
       if (fx) Object.assign(imgs, { frame: fx.frame, annotated: fx.annotated, crop: fx.crop });
       if (t2 != null) { const tmp = { t, t2, frame: note.frame, images: {} }; await rangeImages(tmp, out, fps, dir, tag); Object.assign(imgs, tmp.images); }
+    } else if (hf) {
+      Object.assign(imgs, await hfNoteImages(p, { t, t2, at, frame: note.frame }, fps, body.images?.strokes, body.region, dir, tag));
     } else {
       const lx = await annotate(liveShot, body.images.strokes, body.region, dir, tag);
       Object.assign(imgs, { annotated: lx.annotated, crop: lx.crop });
@@ -174,6 +194,15 @@ export async function add(p, body) {
   return note;
 }
 
+// the frame (+ drawing and close-up) and, for a range, the first and last frame of a HyperFrames note
+async function hfNoteImages(p, n, fps, strokes, region, dir, tag) {
+  const imgs = {}, file = path.join(dir, tag + '_frame.jpg');
+  const [shot] = await hfShots(p, [{ t: n.at ?? n.t, file }]);
+  if (shot) { imgs.frame = file; const ax = await annotate(file, strokes, region, dir, tag); Object.assign(imgs, { annotated: ax.annotated, crop: ax.crop }); }
+  if (n.t2 != null) { const tmp = { t: n.t, t2: n.t2, frame: n.frame, images: {} }; await hfRangeImages(p, tmp, fps, dir, tag); Object.assign(imgs, tmp.images); }
+  return imgs;
+}
+
 export function resumePending(projects) {
   for (const p of projects) {
     let ns = []; try { ns = readNotes(notesFile(p)); } catch { }
@@ -183,7 +212,7 @@ export function resumePending(projects) {
       if (out && fs.existsSync(out.path)) {
         const fx = await frameImages(out, n.at ?? n.t, fps, null, null, dir, tag); if (fx?.frame) imgs.frame = fx.frame;
         if (n.t2 != null) { const tmp = { t: n.t, t2: n.t2, frame: n.frame, images: {} }; await rangeImages(tmp, out, fps, dir, tag); Object.assign(imgs, tmp.images); }
-      }
+      } else if (!out && hfLive(p, n.file)) Object.assign(imgs, await hfNoteImages(p, n, fps, null, null, dir, tag));
       const done = patch(p, n.id, x => { if (x.createdAt !== n.createdAt) return false; x.images = { ...(x.images || {}), ...imgs }; delete x.pending; x.imgV = Date.now(); });
       if (done) emit(p, done);
     });
@@ -262,11 +291,12 @@ export function prompt(p, ids) {
 
 export function routes(route, readBody) {
   const need = id => { const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 }); return p; };
+  const port = req => hfshot.setHubPort(req?.socket?.localPort);   // the headless shots open this same hub
   route('GET', '/api/project/:id/notes', (req, url, { id }) => list(need(id)));
   // a note change only moves the project's note counts: no rescan (that walks every file of a big project, once per note)
-  route('POST', '/api/project/:id/notes', async (req, url, { id }) => { const p = need(id); const n = await add(p, await readBody(req)); counts(p); return n; });
+  route('POST', '/api/project/:id/notes', async (req, url, { id }) => { port(req); const p = need(id); const n = await add(p, await readBody(req)); counts(p); return n; });
   route('POST', '/api/project/:id/note/:nid', async (req, url, { id, nid }) => {
-    const p = need(id); const b = await readBody(req); let n = update(p, nid, b, b.by || 'user');
+    port(req); const p = need(id); const b = await readBody(req); let n = update(p, nid, b, b.by || 'user');
     if (['t', 't2', 'at'].some(k => b[k] !== undefined)) n = await refreshRange(p, n, b.images);
     counts(p); emit(p, n, { by: byWho(b.by || 'user') }); return n;
   });
@@ -274,6 +304,19 @@ export function routes(route, readBody) {
   route('GET', '/api/project/:id/notes/old', (req, url, { id }) => oldNotes(need(id)).map(n => n.id));
   route('POST', '/api/project/:id/notes/bulk', async (req, url, { id }) => { const p = need(id); const b = await readBody(req); const r = bulk(p, b.action, b.ids); counts(p); emit(p, null, { bulk: true }); return r; });
   route('POST', '/api/project/:id/prompt', async (req, url, { id }) => { const b = await readBody(req); return { text: prompt(need(id), b.ids) }; });
+  // one frame of a HyperFrames film as a JPEG ("Save frame" in the live player: the page has no canvas to copy)
+  route('GET', '/api/project/:id/liveframe', async (req, url, { id }, res) => {
+    port(req); const p = need(id);
+    if (p.filmType !== 'hyperframes') throw Object.assign(new Error('Only HyperFrames films are shot by the hub.'), { code: 400 });
+    const t = +url.searchParams.get('t'); if (!Number.isFinite(t) || t < 0) throw Object.assign(new Error('t: seconds'), { code: 400 });
+    // a film that cannot play (no HyperFrames runtime on this PC): the reason, as a condition the user can fix (409), not a
+    // server error, and no browser is started
+    const info = await (await import('./live.js')).liveInfo(p);
+    if (!info?.ok) throw Object.assign(new Error(info?.reason || 'The film has no live preview.'), { code: 409 });
+    const [buf] = await hfshot.shoot(p, [{ t }]);
+    if (!buf) throw Object.assign(new Error('Could not shoot the frame.'), { code: 500 });
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store', 'Content-Length': buf.length }); res.end(buf);
+  });
   route('GET', '/api/project/:id/noteimg/:nid/:kind', (req, url, { id, nid, kind }, res) => {
     const p = need(id), n = readJson(notesFile(p), []).find(x => x.id === +nid), f = n?.images?.[kind];   // no existence check of every note's pictures
     if (!inNotes(notesDir(p), f) || !fs.existsSync(f)) { res.writeHead(404); return res.end(); }

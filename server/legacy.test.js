@@ -1,4 +1,5 @@
 // Files written by older (Turkish) versions are read with English values (server/legacy.js, ui/values.js).
+import './test-env.js';   // first: keeps a lone `node --test` run out of the install's data/ folder
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

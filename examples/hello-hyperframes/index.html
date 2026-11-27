@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, height=1080">
+<title>Hello, HyperFrames</title>
+<!-- GSAP is not open source (GreenSock standard licence): it is loaded from its CDN at an exact version, never copied
+     into this folder or into TakeLoop. -->
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0d1117; }
+  #bg { position: absolute; inset: 0; background: radial-gradient(1200px 800px at 30% 40%, #1d2a4a 0%, #0d1117 70%); }
+</style>
+</head>
+<body>
+<!-- The root composition: its id, length (seconds) and size are what TakeLoop and HyperFrames read. fps is the runtime's
+     canonical 30. The clips live in a sub-composition (compositions/scenes.html), mounted for the whole 8 seconds. -->
+<div id="root" data-composition-id="main" data-start="0" data-duration="8" data-width="1920" data-height="1080">
+  <div id="bg"></div>
+  <div id="scenes" data-composition-id="scenes" data-composition-src="compositions/scenes.html" data-start="0" data-duration="8" data-track-index="1" data-width="1920" data-height="1080"></div>
+</div>
+<script>
+  // every composition registers one paused timeline under its id; the root's only dims the background at the end
+  window.__timelines = window.__timelines || {};
+  var tl = gsap.timeline({ paused: true });
+  tl.fromTo('#bg', { opacity: 1 }, { opacity: 0.6, duration: 1.4, ease: 'none' }, 6.6);
+  window.__timelines['main'] = tl;
+
+  // TakeLoop's scene lane (optional, the usual page contract)
+  window.VH_SCENES = [
+    { name: 'Title', t0: 0, t1: 2.8 },
+    { name: 'Three steps', t0: 2.8, t1: 5.6 },
+    { name: 'End card', t0: 5.6, t1: 8 }
+  ];
+</script>
+</body>
+</html>

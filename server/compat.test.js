@@ -1,5 +1,6 @@
 // Switching from VideoHub: a film's .videohub folder and the render settings' VIDEOHUB_* names keep working; the old
 // port, data and workspace variables never point TakeLoop at VideoHub's hub or folders.
+import './test-env.js';   // first: keeps a lone `node --test` run out of the install's data/ folder
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

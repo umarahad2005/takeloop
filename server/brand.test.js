@@ -1,4 +1,5 @@
 // The browser UI keeps its own copy of the names it shows (it never imports server/): both copies stay equal.
+import './test-env.js';   // first: keeps a lone `node --test` run out of the install's data/ folder
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BRAND, TOOL_NAMES, envName } from './brand.js';
