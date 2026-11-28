@@ -1,6 +1,6 @@
 // One-time codemod VideoHub → TakeLoop, kept in the repo so the rename can be checked and re-run. Idempotent: a second
 // run changes nothing.
-//   node scripts/rebrand.mjs [--dry-run]
+//   node scripts/rebrand.mjs --dry-run | --apply
 // Order matters ("hub_" is a substring of "videohub_"):
 //   1. VIDEOHUB_  → TAKELOOP_            (environment variables, {{VIDEOHUB_DIR}} placeholders)
 //   2. videohub / VideoHub / Videohub / VIDEOHUB → takeloop / TakeLoop / TakeLoop / TAKELOOP
@@ -50,7 +50,13 @@ export function rebrandText(text, { lockfile = false } = {}) {
 const MOVES = [['skill/videohub', 'skill/takeloop'], ['examples/hello-film/videohub-project.json', 'examples/hello-film/takeloop-project.json']];
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' });
+  // refuse anything but --dry-run / --apply: an unknown flag such as --help must never rewrite the repo
+  const flags = process.argv.slice(2);
+  if (!flags.length || flags.some(a => a !== '--dry-run' && a !== '--apply') || (dry && flags.includes('--apply'))) {
+    console.error('Usage: node scripts/rebrand.mjs --dry-run   (show what would change)\n       node scripts/rebrand.mjs --apply     (rewrite files)');
+    process.exit(2);
+  }
+  const git =(...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' });
   for (const [from, to] of MOVES) {
     if (!fs.existsSync(path.join(root, from))) continue;
     console.log(`${dry ? 'would move' : 'move'} ${from} → ${to}`);

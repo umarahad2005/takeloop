@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // tl_wait: how long one call may block per agent (docs/AGENT-WAIT.md) and the text the agent gets back
-const { waitDefault, codexToolTimeout, inboxText, WAIT_CAP } = await import('./tools.js');
+const { waitDefault, codexToolTimeout, inboxText, WAIT_CAP, checkWaitMs, isTimeout } = await import('./tools.js');
 const view = await import('../ui/channel-view.js');
 
 test('the wait stays under each client\'s tool time limit', () => {
@@ -57,4 +57,15 @@ test('the Review line and the pill count follow the channel', () => {
   assert.deepEqual(view.planCounts(plan), { planned: 0, ready: 1, approved: 1, changes: 0 });
   assert.deepEqual(view.unsentNotes([{ status: 'open' }, { status: 'open', sentAt: 'x' }, { status: 'claude' }]).length, 1);
   assert.equal(view.sentState({ status: 'open', sentAt: 'x' }).cls, 'queued');
+});
+
+test('tl_check holds the call under the client limit: CLI under a shell 2-minute limit, MCP clients up to 290 s', () => {
+  assert.equal(checkWaitMs('cli', {}), 95e3);
+  assert.equal(checkWaitMs('claude', {}), 290e3);
+  assert.equal(checkWaitMs('claude', { MCP_TOOL_TIMEOUT: '60000' }), 45e3);
+  assert.equal(checkWaitMs('codex', {}, () => 600), 290e3);
+  assert.equal(checkWaitMs('codex', {}, () => null), 45e3);
+  assert.equal(checkWaitMs('other', {}), 40e3);
+  assert.ok(isTimeout(Object.assign(new Error('t'), { name: 'TimeoutError' })) && isTimeout(Object.assign(new Error('a'), { name: 'AbortError' })));
+  assert.equal(isTimeout(new Error('Project not found')), false);
 });

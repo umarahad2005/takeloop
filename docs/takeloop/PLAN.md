@@ -25,7 +25,7 @@ Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not st
 | 1 | Rebrand → TakeLoop, VideoHub compat, CI/CONTRIBUTING/SECURITY | ✅ | commit `7fce80d`; 382/382 tests; 3 review rounds, 12 issues fixed |
 | 2 | Real install into Claude Code | ✅ installed from `86cb86f`; first real film test pending | clean copy `D:\personal\projects\takeloop-app`; MCP `takeloop` (user scope) connected; skill copied; workspace `Documents\TakeLoop`; no global rule / startup / shortcut |
 | 3 | HyperFrames as a first-class film type | ✅ | Phase 3 commit; 466/466 tests; 3 review rounds (48 issues) + 8 small fixes |
-| 4 | Review quality: safe zones, `tl_check`, version compare | ⬜ | — |
+| 4 | Review quality: safe zones, `tl_check`, version compare | ✅ | Phase 4 commit; 506 tests; 2 review rounds, 14 issues fixed; checklist chip on the Review tab |
 | 5 | Export pack + multi-format | ⬜ | — |
 | → | **v0.1 public release** | ⬜ | — |
 | 6 | Brand kits + templates | ⬜ | — |
@@ -35,7 +35,7 @@ Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not st
 | 10 | Assets, team review pages, style memory, stats | ⬜ | — |
 | → | **v0.2 release** | ⬜ | — |
 
-Roughly **20 % of the roadmap** is done (by estimated working days).
+Roughly **25 % of the roadmap** is done (by estimated working days).
 
 ### Phase 3 detail
 - [x] Foundation: `server/hyperframes.js` (runtime locator, root attrs), scan + live injection, `engine-hooks/hf-bridge.js`, Optional parts in Settings

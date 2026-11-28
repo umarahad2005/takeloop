@@ -75,6 +75,11 @@ export function waitDefault(kind = clientKind(), env = process.env, codexLimit =
   return 45;
 }
 
+// How long tl_check holds the call: under the client's own limit (waitDefault) and above the hub's check budget
+// (check.js BUDGET_MS, 240 s) where the client allows it. A check that outlasts it keeps running on the hub.
+export const checkWaitMs = (kind = clientKind(), env = process.env, codexLimit) => Math.min(290e3, Math.max(15e3, (waitDefault(kind, env, codexLimit) - 5) * 1000));
+export const isTimeout = e => e?.name === 'TimeoutError' || e?.name === 'AbortError';
+
 const TC = s => { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r.toFixed(2).padStart(5, '0')}`; };
 const GB = b => b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.round(b / 1048576) + ' MB';
 // Where a film's live settings go, named from the film itself: a VideoHub film keeps using .videohub/ (compat.js), and  rebrand:keep
@@ -148,6 +153,30 @@ export const TOOLS = {
         'Do not render. Tell the user in one sentence (in their language): watch it in TakeLoop, leave notes on the frames and press "Send to agent". Then call tl_wait instead of ending your turn: it returns their notes, answers and approvals. Fix the code (the preview reloads itself), mark each note with tl_note_update, call tl_wait again. Render with tl_render only when the user asks for a render. (If the user pastes a "TakeLoop: N notes" message into the chat instead, get them with tl_notes.)',
         li.undeclaredFonts?.length ? `Fonts: ${li.undeclaredFonts.slice(0, 6).map(f => `"${f.family}" (${f.file})`).join(', ')} ha${li.undeclaredFonts.length === 1 ? 's' : 've'} no @font-face or font link in the film. TakeLoop does not run the HyperFrames CLI's font injection, so the preview and the render use a fallback font: add an @font-face with a woff2 in assets/ (or a Google Fonts <link>) for each.` : '',
         li.durFrom === 'default' ? 'The film length is unknown (60 s assumed): save it with tl_project({set:{render:{env:{DUR:"…"}}}}).' : '',
+      ].filter(Boolean).join('\n');
+    },
+  },
+  tl_check: {
+    description: 'Self-check a film BEFORE tl_live, without rendering: HyperFrames lint + check (HyperFrames films), two frames a second from the live page (blank frames, frozen stretches of about 3 s or more), text inside the platform\'s safe-zone masks (HyperFrames), sound loudness (target -14 LUFS ±2, true peak at most -1 dBTP, clipping) and length against the platform limit. Returns a checklist (pass / warn / fail / skip) and keeps it as the film\'s last check. Fix every fail before tl_live, or tell the user why it stays. Takes from a few seconds to four minutes at most; frame checks are skipped while a render runs. If the call ends before the check, call tl_check again with the same platform: it joins the running check.',
+    schema: {
+      project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
+      platform: z.string().optional().describe('Safe zones and length limit of: ig-reels, ig-stories, ig-feed-4x5, tiktok, yt-shorts, fb-reels, yt-16x9 (ui/safezones/zones.json). Default: from the frame size (9:16 → ig-reels, 4:5 → ig-feed-4x5, 16:9 → yt-16x9).'),
+    },
+    run: async a => {
+      const p = await resolve(a.project);
+      let r;
+      try { r = await call('POST', `/api/project/${p.id}/check`, { platform: a.platform }, checkWaitMs()); }
+      catch (e) {
+        if (!isTimeout(e)) throw e;
+        return `The check of "${p.title || p.name}" is still running on the TakeLoop hub (it stops within 4 minutes). Call tl_check again with the same arguments: the call joins the running check and returns its checklist. The last finished result is also at GET /api/project/${p.id}/check.`;
+      }
+      const mark = { pass: 'PASS', warn: 'WARN', fail: 'FAIL', skip: 'skip' };
+      const fails = r.items.filter(i => i.status === 'fail').length;
+      return [
+        r.late ? `(The result of the check an earlier tl_check call started, finished ${clock(r.at)}; call tl_check again for a fresh one if the film changed since.)` : '',
+        r.summary,
+        ...r.items.map(i => `[${mark[i.status] || i.status}] ${i.id}${i.at != null ? ` @${TC(i.at)}` : ''} — ${i.detail}`),
+        fails ? `Fix the ${fails} failing check${fails === 1 ? '' : 's'} and run tl_check again before tl_live; if one cannot or should not be fixed, tell the user why when you open the preview.` : 'No failures: open the film with tl_live. Mention any warning you left as it is in one sentence.',
       ].filter(Boolean).join('\n');
     },
   },

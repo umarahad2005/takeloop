@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { filmMetaDir, FILM_DIR_RE } from './compat.js';
 const cache = new Map(), gens = new Map(), watched = new Set();
-const skip = new RegExp(String.raw`^(node_modules|\.git|${FILM_DIR_RE}|render|out|chunks.*|snaps|qa|profiles?|tmp|audio|fonts|vh2d|vhaudio)$`, 'i');
+const skip = new RegExp(String.raw`^(node_modules|\.git|\.hyperframes|${FILM_DIR_RE}|render|out|chunks.*|snaps|qa|profiles?|tmp|audio|fonts|vh2d|vhaudio)$`, 'i');
 const code = /\.(?:m?js|html|css|json|glsl|frag|vert)$/i;
 // tweaks.json is edited live by the review page without a reload (live.watch ignores it too); counting it made
 // the open page's revision stale after every edit, so its cover save got a 409.

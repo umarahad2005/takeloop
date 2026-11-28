@@ -10,7 +10,7 @@ frames, draws on them and leaves notes, and where renders are queued one at a ti
 **The user's rule: a film is reviewed in TakeLoop's live preview first and rendered only when the user asks.**
 The user talks to you through TakeLoop, not by copying text into the chat: notes sent with **Send to agent**,
 questions answered by click. You receive all of it with `tl_wait`. The loop:
-**build → `tl_live` → wait → fix → wait …** until the user asks for the render. Do not stop for a plan approval
+**build → `tl_check` → `tl_live` → wait → fix → wait …** until the user asks for the render. Do not stop for a plan approval
 unless the user asks for one (then use `tl_plan`, section 1).
 
 ## Tools (MCP server `takeloop`)
@@ -20,6 +20,7 @@ unless the user asks for one (then use `tl_plan`, section 1).
 | `tl_plan({project?, summary?, scenes?, built?})` | Only when the user asks to see or approve a plan first: the plan as scene cards (`{title, seconds, narration, note?}`) on the film's Plan tab. A call with `scenes` saves a new version and resets approvals; `built:[2,3]` marks scenes as built. Never call it on your own. |
 | `tl_ask({project?, question, options?, recommended?})` | A question the user answers by clicking in TakeLoop (options `{label, detail?, image?}`; `image` = a picture inside the film folder). Use it for visual choices instead of asking in the chat. Returns at once; the answer comes through `tl_wait`. |
 | `tl_wait({project?, seconds?})` | Wait for the user instead of ending your turn. Returns as soon as they send notes, answer a question, approve the plan or a scene, or comment on a scene; each thing comes once. "Nothing from the user yet" = call it again. |
+| `tl_check({project?, platform?})` | Self-check before `tl_live`, no render: HyperFrames lint + check, blank/frozen frames, text in the platform's safe zones, loudness (−14 LUFS ±2), true peak (≤ −1 dBTP), clipping, length vs the platform limit. Checklist of pass / warn / fail / skip. Fix every fail, or tell the user why it stays. `platform`: ig-reels, ig-stories, ig-feed-4x5, tiktok, yt-shorts, fb-reels, yt-16x9 (default from the frame size). |
 | `tl_live({project?, open?})` | Open the film in the live preview — it plays from its code, no render. Call it as soon as a new film plays, then `tl_wait`. |
 | `tl_workspace()` | Where this PC keeps its video work: the workspace, the films folder for new films, the outputs folder. Call it before creating a new film. |
 | `tl_project({project?, set?})` | Find the project (folder / name / id; default: the working folder): status, versions, open notes, render recipe. `set` saves `title`, `status`, `render` (`env.DUR`, `workers`, `mux`). |
@@ -85,8 +86,8 @@ Use this when the user asks for a HyperFrames video reviewed in TakeLoop, or the
 3. **Never copy GSAP (or the HyperFrames runtime) into the film or into TakeLoop.** GSAP is not open source: load it
    from its CDN at an exact version (`https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js`).
 4. Run every `hyperframes` command (`npx hyperframes lint`, `check`, `--version`) with `HYPERFRAMES_NO_TELEMETRY=1` and
-   `DO_NOT_TRACK=1` set; never run `hyperframes events`. When HyperFrames is on this PC, lint before `tl_live` and fix its
-   errors.
+   `DO_NOT_TRACK=1` set; never run `hyperframes events`. `tl_check` runs `hyperframes lint` and `check` for you
+   (with the CLI of the runtime TakeLoop found); fix their errors before `tl_live`.
 5. `tl_live` → `tl_wait` exactly as in section 3. If it says "HyperFrames runtime not found", ask the user to run
    `npx hyperframes --version` once (with `HYPERFRAMES_NO_TELEMETRY=1` and `DO_NOT_TRACK=1` set) or set Settings →
    HyperFrames path; do not download anything yourself. A warning that
@@ -104,7 +105,12 @@ Use this when the user asks for a HyperFrames video reviewed in TakeLoop, or the
      TakeLoop does not run the HyperFrames CLI's font injection, so an undeclared family plays and renders in a fallback
      font (`tl_live` names such families).
 
-## 3. It plays → open it in TakeLoop and wait
+## 3. It plays → check it, open it in TakeLoop and wait
+
+First `tl_check({project: "<film folder>"})` (add `platform` when the user named one: `ig-reels`, `tiktok`, `yt-shorts` …).
+Fix every **fail** and run it again. A fail you cannot or should not fix (a deliberate choice), and any warning you
+leave, you name to the user in one short sentence when you open the preview. Skips are fine (no sound yet, a render
+running). Never render to check a film.
 
 Call `tl_live({project: "<film folder>"})` (if the film has a plan because the user asked for one, also mark the
 scenes you built: `tl_plan({project, built:[…]})`). Do **not** render. Tell the user, **in the user's own language**, in one sentence: the film is open in TakeLoop's live preview;

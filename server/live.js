@@ -26,7 +26,7 @@ const MIME = {
 const AUDIO = /\.(wav|mp3|m4a|ogg|aac|flac)$/i;
 // at any depth: a studio scene keeps its notes in scenes\<name>\.takeloop, and saving a note reloaded the live preview
 // (the per-film folder under its current or legacy name: FILM_DIR_RE in compat.js)
-const SKIP = new RegExp(String.raw`(^|[\\/])(render|snaps|out|node_modules|${FILM_DIR_RE}|chunks[^\\/]*|tmp|profiles?|\.git|vh2d|vhaudio)([\\/]|$)`, 'i');   // vh2d/vhaudio: pictures and sounds added in TakeLoop (the editors show them already)
+const SKIP = new RegExp(String.raw`(^|[\\/])(render|snaps|out|node_modules|${FILM_DIR_RE}|chunks[^\\/]*|tmp|profiles?|\.git|\.hyperframes|vh2d|vhaudio)([\\/]|$)`, 'i');   // .hyperframes: the HyperFrames CLI's own cache and check reports (tl_check runs it); vh2d/vhaudio: pictures and sounds added in TakeLoop (the editors show them already)
 
 const read = f => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
 

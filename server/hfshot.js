@@ -92,30 +92,33 @@ async function ensurePage(p, info) {
   return page;
 }
 
-async function waitForGuard() {
+async function waitForGuard(deadline = Infinity) {
   const t0 = D().now();
   for (;;) {
     let g = null; try { g = await D().guard(); } catch { }
     if (!guardSaysWait(g)) return g;
     stats.guardWaits++;
-    if (D().now() - t0 > GUARD_WAIT_MS) throw new Error('A render is running and RAM is low (render protection): no frame picture now.');
+    if (D().now() - t0 > GUARD_WAIT_MS || Date.now() > deadline) throw new Error('A render is running and RAM is low (render protection): no frame picture now.');
     await D().sleep(5000);
   }
 }
 
 // shots: [{ t, file? }]. Returns, per shot, the JPEG as a Buffer (also written to `file` when given) or null.
 // Throws only when nothing could be shot (no browser, page error, render protection).
-export function shoot(p, shots, { quality = 88 } = {}) {
+// probe (optional, tl_check): a function evaluated in the page right after each shot; its result is stored on that
+// shot's own object as `probe` (null when it failed), so the return value keeps its shape.
+// deadline (optional, tl_check; Date.now() ms): shots not started by then are null.
+export function shoot(p, shots, { quality = 88, probe = null, deadline = Infinity } = {}) {
   queued++;
-  const job = chain.then(() => shootNow(p, shots, quality)).finally(() => { queued--; });
+  const job = chain.then(() => shootNow(p, shots, quality, probe, deadline)).finally(() => { queued--; });
   chain = job.catch(() => { });
   return job;
 }
-async function shootNow(p, shots, quality) {
+async function shootNow(p, shots, quality, probe, deadline = Infinity) {
   clearTimeout(idleTimer);
   let g = null;
   try {
-    g = await waitForGuard();
+    g = await waitForGuard(deadline);
     const info = await D().info(p);
     if (!info || !info.ok) throw new Error(info?.reason || 'The film has no live preview.');
     if (info.type !== 'hyperframes') throw new Error('Not a HyperFrames film.');
@@ -126,18 +129,23 @@ async function shootNow(p, shots, quality) {
     // (durFrom 'default') but may be longer
     let pdur = 0; try { pdur = +(await pg.evaluate(() => window.HF_INFO && window.HF_INFO.duration)) || 0; } catch { }
     const len = pdur > 0 ? pdur : info.durFrom === 'default' ? Infinity : +info.dur || Infinity;
-    const out = [];
+    // with a deadline (tl_check), 3 failed shots in a row end the run: a page that keeps failing is not restarted
+    // again and again while note pictures wait behind it
+    const out = []; let fails = 0;
     for (const s of shots) {
+      if (Date.now() > deadline) break;
       const t = Math.max(0, Math.min(len, +s.t || 0));
       try {
         await withTimeout(pg.evaluate(async x => { await window.renderOutAsync(x); }, t), SHOT_MS, 'Seeking the film page');
         const buf = Buffer.from(await withTimeout(pg.screenshot({ type: 'jpeg', quality }), SHOT_MS, 'Screenshot'));
         if (s.file) { fs.mkdirSync(path.dirname(s.file), { recursive: true }); fs.writeFileSync(s.file, buf); }
-        stats.shots++; out.push(buf);
+        stats.shots++; out.push(buf); fails = 0;
+        if (probe) { try { s.probe = await withTimeout(pg.evaluate(probe), SHOT_MS, 'Reading the page'); } catch { s.probe = null; } }
       } catch (e) {
         console.error('[hfshot]', e?.message || e);
         out.push(null);
         await closeBrowser();   // a stuck page: start fresh for the next shot
+        if ((deadline !== Infinity && ++fails >= 3) || Date.now() > deadline) break;
         try { pg = await ensurePage(p, info); } catch { break; }
       }
     }

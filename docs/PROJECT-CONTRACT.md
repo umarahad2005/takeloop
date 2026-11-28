@@ -309,6 +309,34 @@ sound edits are applied by TakeLoop when it builds the mix. Never delete or over
 Pages with `window.qaFrame` get engine-specific frame checks; every live page gets brightness/freeze checks from its
 canvases.
 
+### 5.6 Self-check before review (`tl_check`)
+`tl_check({project, platform?})` (`server/check.js`; `POST /api/project/<id>/check`, `GET` gives the last result) runs
+before `tl_live` and never renders. It needs the film to play live (§2) and runs one step after another, one browser
+at a time; the browser steps are skipped (with the reason) while a render runs:
+- **HyperFrames films:** `hyperframes lint --json` and `hyperframes check --json` with the CLI of the runtime TakeLoop
+  found (`node <package>/bin/hyperframes.mjs`, `HF_ENV`, never `npx`); no CLI → skip. Their report folder
+  `.hyperframes/` is not code (the live preview does not reload for it);
+- **frames:** two frames a second from the live page (`renderOutAsync` for HyperFrames, `renderOut` for canvas
+  films; at most 240 frames, sparser for longer films): blank or nearly one-colour frames and stretches of about 3 s or
+  more without any change → warn (identical samples spanning 3 s minus one sample step);
+- **safe zones** (HyperFrames): the boxes of visible text lines against `ui/safezones/zones.json` (approximate
+  masks, fractions of the frame). At least `failAt` (half) of a line inside an unsafe zone → fail, `warnAt` (a tenth)
+  → warn, a line partly outside the frame → warn; the player's badge uses the same `warnAt`. Platform: `platform`, else 9:16 → `ig-reels`, 4:5 → `ig-feed-4x5`, 16:9 → `yt-16x9`;
+- **sound** (the live sound, §2 / §2.1; a HyperFrames film's `audio/mix.wav` is built or brought up to date first, as
+  opening it live would; no sound clips → skip): ffmpeg `ebur128` + `astats`: integrated loudness outside
+  −14 LUFS ±2 → warn, true peak above −1 dBTP → fail, clipping → fail;
+- **length** against the platform limit: `maxSec` per platform in zones.json (approximate, late 2026: Reels 180 s,
+  Shorts 180 s, Facebook Reels 90 s, TikTok 600 s, Stories 60 s; the same numbers are the fallback without the file)
+  → warn.
+
+The whole check stops after 240 s: steps not started by then are skips ("time budget used up"). `tl_check` waits as
+long as the agent's client allows (at most 290 s, 95 s from the CLI); a call that ends first says so, and calling again
+with the same arguments joins the running check, or, once it has finished, gets its result (kept for 10 minutes when
+nobody received it; marked `late`).
+
+The result `{version, at, platform, film, ok, items: [{id, status: pass|warn|fail|skip, detail, at?}], summary}` is
+kept in the film's `.takeloop/check.json`.
+
 ## 6. Finish film (tidying a finished film)
 
 "Finish film…" (Files tab, Film details, Cleanup → Films with leftovers, `tl_finish`) sorts the film folder

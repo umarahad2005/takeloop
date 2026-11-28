@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "note": "Approximate. Rectangles are the areas a platform's own interface covers (or crops), in fractions of the frame (0..1, origin top-left). They are rounded from widely published creator/ads guidance measured on 1080x1920 (9:16), 1080x1350 (4:5) and 1920x1080 (16:9) frames, e.g. Meta's Reels/Stories advice to keep about 14% (~250 px) of the top and ~35% (~670 px) of the bottom of a Reels ad clear. Platform interfaces change and differ by device, language and caption length: treat these as a guide and update them here when a platform changes. maxSec (length limits, used by tl_check) are approximate too, as published in late 2026; maxNote says what the number means. warnAt / failAt: the share of a text line under a mask from which the player badges it and tl_check warns (warnAt) or fails (failAt).",
+  "warnAt": 0.1,
+  "failAt": 0.5,
+  "platforms": [
+    {
+      "id": "ig-reels", "label": "Instagram Reels", "aspect": "9:16", "maxSec": 180, "maxNote": "Reels up to 3 minutes are recommended to non-followers; longer uploads are allowed on many accounts",
+      "note": "Approximate. Top ~240 px header, right ~150 px action buttons, bottom ~400 px account + caption + audio (on 1080x1920). Meta asks ads to keep ~35% of the bottom clear.",
+      "unsafe": [
+        { "label": "header", "x": 0, "y": 0, "w": 1, "h": 0.125 },
+        { "label": "like / comment / share buttons", "x": 0.86, "y": 0.42, "w": 0.14, "h": 0.37 },
+        { "label": "account + caption + audio", "x": 0, "y": 0.79, "w": 1, "h": 0.21 }
+      ]
+    },
+    {
+      "id": "ig-stories", "label": "Instagram Stories", "aspect": "9:16", "maxSec": 60, "maxNote": "one story card; a longer video is split into cards",
+      "note": "Approximate. Meta's guidance: keep ~14% (~250 px) at the top (progress bar, account) and ~250 px at the bottom (reply bar, link sticker) clear (on 1080x1920).",
+      "unsafe": [
+        { "label": "progress bar + account", "x": 0, "y": 0, "w": 1, "h": 0.13 },
+        { "label": "reply bar", "x": 0, "y": 0.87, "w": 1, "h": 0.13 }
+      ]
+    },
+    {
+      "id": "ig-feed-4x5", "label": "Instagram feed 4:5", "aspect": "4:5",
+      "note": "Approximate. The feed draws nothing over a 4:5 post, but the profile grid shows a centred 3:4 crop (~34 px each side on 1080x1350) and the tag/carousel icons sit in the bottom corners.",
+      "unsafe": [
+        { "label": "profile grid crop (3:4)", "x": 0, "y": 0, "w": 0.032, "h": 1 },
+        { "label": "profile grid crop (3:4)", "x": 0.968, "y": 0, "w": 0.032, "h": 1 },
+        { "label": "tag / product icons", "x": 0.032, "y": 0.91, "w": 0.1, "h": 0.09 }
+      ]
+    },
+    {
+      "id": "tiktok", "label": "TikTok", "aspect": "9:16", "maxSec": 600, "maxNote": "recorded in the app; uploads may be longer",
+      "note": "Approximate. Top ~150 px tabs (Following / For You), right ~140 px buttons, bottom ~420 px account + caption + sound (on 1080x1920).",
+      "unsafe": [
+        { "label": "tabs + search", "x": 0, "y": 0, "w": 1, "h": 0.08 },
+        { "label": "avatar / like / comment / share", "x": 0.87, "y": 0.38, "w": 0.13, "h": 0.4 },
+        { "label": "account + caption + sound", "x": 0, "y": 0.78, "w": 1, "h": 0.22 }
+      ]
+    },
+    {
+      "id": "yt-shorts", "label": "YouTube Shorts", "aspect": "9:16", "maxSec": 180, "maxNote": "a vertical or square upload up to 3 minutes counts as a Short",
+      "note": "Approximate. Top ~120 px search / menu, right ~150 px buttons, bottom ~400 px title + channel + subscribe (on 1080x1920).",
+      "unsafe": [
+        { "label": "search + menu", "x": 0, "y": 0, "w": 1, "h": 0.065 },
+        { "label": "like / dislike / comment / share", "x": 0.86, "y": 0.4, "w": 0.14, "h": 0.39 },
+        { "label": "title + channel + subscribe", "x": 0, "y": 0.79, "w": 1, "h": 0.21 }
+      ]
+    },
+    {
+      "id": "fb-reels", "label": "Facebook Reels", "aspect": "9:16", "maxSec": 90, "maxNote": "the classic Reels limit, still the limit for boosting a reel; Meta began lifting the organic limit in 2025",
+      "note": "Approximate. Meta's Reels guidance: keep ~14% (~250 px) of the top and up to ~35% of the bottom clear; right ~140 px buttons (on 1080x1920). The bottom band here is the usual short-caption case.",
+      "unsafe": [
+        { "label": "header", "x": 0, "y": 0, "w": 1, "h": 0.13 },
+        { "label": "like / comment / share buttons", "x": 0.87, "y": 0.42, "w": 0.13, "h": 0.34 },
+        { "label": "account + caption + CTA", "x": 0, "y": 0.76, "w": 1, "h": 0.24 }
+      ]
+    },
+    {
+      "id": "yt-16x9", "label": "YouTube 16:9 (title-safe)", "aspect": "16:9",
+      "note": "Approximate. A 16:9 YouTube video has no fixed overlay while playing; this marks the area outside the broadcast title-safe box (90%, 5% margins), where text may be cut on some TVs or covered by the progress bar / end-screen elements.",
+      "unsafe": [
+        { "label": "outside title-safe", "x": 0, "y": 0, "w": 1, "h": 0.05 },
+        { "label": "outside title-safe", "x": 0, "y": 0.95, "w": 1, "h": 0.05 },
+        { "label": "outside title-safe", "x": 0, "y": 0.05, "w": 0.05, "h": 0.9 },
+        { "label": "outside title-safe", "x": 0.95, "y": 0.05, "w": 0.05, "h": 0.9 }
+      ]
+    }
+  ]
+}

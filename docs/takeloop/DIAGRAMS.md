@@ -1,6 +1,6 @@
 # TakeLoop: how it works
 
-Solid boxes are built (upstream VideoHub, the Phase 1 rebrand, Phase 3 HyperFrames). Dashed boxes are planned (v0.1 / v0.2 in [PLAN.md](PLAN.md)).
+Solid boxes are built (upstream VideoHub, the Phase 1 rebrand, Phase 3 HyperFrames). Dashed boxes are planned (v0.1 / v0.2 in [PLAN.md](PLAN.md)). <!-- rebrand:keep -->
 
 ## 1. The review loop (one film, start to finish)
 

@@ -22,6 +22,7 @@ import * as jobs from './jobs.js';
 import * as media from './media.js';
 import * as live from './live.js';
 import * as hfshot from './hfshot.js';
+import * as check from './check.js';
 import { refreshSources } from './source-revision.js';
 import * as sound from './sound.js';
 import * as outputsApi from './outputs.js';
@@ -547,6 +548,34 @@ route('POST', '/api/show', async (req) => {
   return { ok: true, how: 'opened' };
 });
 
+// tl_check (server/check.js): the agent's self-check of a film before the user watches it; never a render. POST runs
+// one (one at a time on this hub; the headless shots open this same hub, so it learns the port first), GET gives the last.
+// A finished check tells open Review tabs ('check'); a mix it rebuilt tells open players ('live-audio', as liveMix does).
+// A check whose caller gave up waiting (the agent's tool call timed out) is kept for 10 minutes and answers the next
+// identical POST once, so the agent's retry gets that result instead of starting the whole check again.
+const undeliveredChecks = new Map();
+route('POST', '/api/project/:id/check', async (req, url, { id }, res) => {
+  const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
+  const b = await readBody(req);
+  const platform = typeof b.platform === 'string' && b.platform.trim() ? b.platform.trim() : null, key = p.id + '|' + (platform || '');
+  let kept = undeliveredChecks.get(key); undeliveredChecks.delete(key);
+  if (kept && Date.now() - kept.t >= 10 * 60e3) kept = null;
+  // the film changed since that check ran: it no longer answers, run a fresh one
+  if (kept) { let info = null; try { info = await live.liveInfo(p); } catch { } if ((info?.revision ?? null) !== (kept.r?.film?.revision ?? null)) kept = null; }
+  if (kept) return { ...kept.r, late: true };
+  hfshot.setHubPort(req?.socket?.localPort);
+  const r = await check.runCheck(p, { platform, onRebuilt: () => broadcast('live-audio', { project: p.id }) });
+  // handlers sharing one runCheck resume in the order they began waiting: a retry that got the result clears what an
+  // earlier, abandoned caller kept, so the next call runs a fresh check
+  if (res?.destroyed || req?.socket?.destroyed) undeliveredChecks.set(key, { r, t: Date.now() }); else undeliveredChecks.delete(key);
+  return r;
+});
+check.onCheck((pid, r) => broadcast('check', { project: pid, at: r?.at || null }));
+route('GET', '/api/project/:id/check', async (req, url, { id }) => {
+  const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
+  return (await check.lastCheck(p)) || { none: true, project: id };
+});
+
 // live preview (no render): what to play for a project; open players hear about code changes
 route('GET', '/api/project/:id/live', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
@@ -621,7 +650,7 @@ async function alwaysOn() {
 }
 setInterval(async () => {
   const g = guardState();
-  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || hfshot.busy() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
+  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || hfshot.busy() || check.busy() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
   if (Date.now() - lastUse < IDLE_MS || await alwaysOn()) return;
   console.log('TakeLoop: not in use, closing together with the render protection.');
   if (!GUARD_OFF) await quitGuard().catch(() => { });

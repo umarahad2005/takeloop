@@ -86,6 +86,16 @@ test('a failed seek gives null for that shot only; render protection makes shots
   hs.configureHfShot(null);
 });
 
+test('with a deadline (tl_check), 3 failed shots in a row stop the run instead of restarting Chrome for every shot', async () => {
+  const hs = await import('./hfshot.js');
+  const f = fakes({ failSeekAt: 4 });
+  hs.configureHfShot(f.deps); await hs.closeBrowser();
+  const r = await hs.shoot(film('cccccccccccc'), [{ t: 4 }, { t: 4 }, { t: 4 }, { t: 4 }, { t: 4 }, { t: 4 }], { deadline: Date.now() + 60e3 });
+  assert.equal(r.length, 6); assert.ok(r.every(x => x === null));
+  assert.equal(f.launches, 3, 'first page plus two restarts, then it gives up');
+  await hs.closeBrowser(); hs.configureHfShot(null);
+});
+
 test('a HyperFrames live note: the hub shoots frame, end and start (browser pictures ignored); other live notes unchanged', async () => {
   const hs = await import('./hfshot.js'), notes = await import('./notes.js');
   const f = fakes(); hs.configureHfShot(f.deps); await hs.closeBrowser();

@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mergeRanges, changedBetween, compareChoices, olderFirst, wipeClip, fitFrames, changedPlan, LIVE } from './compare.js';
+
+const log = [
+  { v: 1, file: 'film_v1.mp4', kind: 'final', parent: null, changedRanges: null },
+  { v: 2, file: 'film_v2.mp4', kind: 'final', parent: 'film_v1.mp4', changedRanges: [[2, 4]] },
+  { v: 3, file: 'film_v3.mp4', kind: 'final', parent: 'film_v2.mp4', changedRanges: [[3, 6], [8, 10]] },
+  { v: 4, file: 'film_v4.mp4', kind: 'final', parent: 'film_v3.mp4', changedRanges: null },
+];
+const vids = log.map((e, i) => ({ rel: e.file, name: e.file, mtime: 1000 + i }));
+
+test('mergeRanges sorts, joins touching and drops empty ranges', () => {
+  assert.deepEqual(mergeRanges([[8, 10], [2, 4], [4, 5], [3, 3], [9, 12]]), [[2, 5], [8, 12]]);
+  assert.deepEqual(mergeRanges(null), []);
+});
+
+test('changedBetween walks the parent chain, either order', () => {
+  assert.deepEqual(changedBetween(log, 'film_v1.mp4', 'film_v2.mp4'), [[2, 4]]);
+  assert.deepEqual(changedBetween(log, 'film_v3.mp4', 'film_v1.mp4'), [[2, 6], [8, 10]]);
+  assert.equal(changedBetween(log, 'film_v3.mp4', 'film_v4.mp4'), null, 'a full render: every second may differ');
+  assert.equal(changedBetween(log, 'film_v1.mp4', 'film_v1.mp4'), null);
+  assert.equal(changedBetween(log, LIVE, 'film_v2.mp4'), null, 'live vs render: unknown');
+  assert.equal(changedBetween(log, 'film_v2.mp4', 'other.mp4'), null, 'chain never meets');
+});
+
+test('olderFirst: version number, then live is newest, then file time', () => {
+  assert.equal(olderFirst(log, vids, 'film_v1.mp4', 'film_v2.mp4'), -1);
+  assert.equal(olderFirst(log, vids, 'film_v3.mp4', 'film_v2.mp4'), 1);
+  assert.equal(olderFirst(log, vids, LIVE, 'film_v4.mp4'), 1);
+  const plain = [{ rel: 'a.mp4', name: 'a.mp4', mtime: 5 }, { rel: 'b.mp4', name: 'b.mp4', mtime: 2 }];
+  assert.equal(olderFirst([], plain, 'a.mp4', 'b.mp4'), 1);
+});
+
+test('compareChoices: previous version first, live suggests the latest render', () => {
+  const r = compareChoices({ vids, log, cur: 'film_v3.mp4' });
+  assert.equal(r.suggested, 'film_v2.mp4');
+  assert.deepEqual(r.options.map(o => o.value), ['film_v2.mp4', 'film_v4.mp4', 'film_v1.mp4']);
+  assert.match(r.options[0].label, /previous: v2 · film_v2\.mp4/);
+  const l = compareChoices({ vids, log, cur: LIVE, latest: 'film_v4.mp4' });
+  assert.equal(l.suggested, 'film_v4.mp4'); assert.match(l.options[0].label, /latest render: v4/);
+  assert.equal(compareChoices({ vids: [], log: [], cur: LIVE }).suggested, undefined);
+  const loose = [{ rel: 'tall_v1.mp4', name: 'tall_v1.mp4', mtime: 1 }, { rel: 'tall_v2.mp4', name: 'tall_v2.mp4', mtime: 2 }, { rel: 'tall_v3.mp4', name: 'tall_v3.mp4', mtime: 3 }];
+  assert.equal(compareChoices({ vids: loose, log: [], cur: 'tall_v3.mp4' }).suggested, 'tall_v2.mp4', 'no versions.json: the next older file');
+  assert.equal(compareChoices({ vids: loose, log: [], cur: 'tall_v1.mp4' }).suggested, null, 'nothing older');
+});
+
+test('wipeClip keeps the older picture on the left of the line', () => {
+  assert.equal(wipeClip(0.5, false), 'inset(0 0 0 50.000%)');   // B newer: shown right of the line
+  assert.equal(wipeClip(0.25, true), 'inset(0 75.000% 0 0)');    // B older: shown left of the line
+});
+
+test('fitFrames: 9:16 and 16:9, single and side by side', () => {
+  assert.deepEqual(fitFrames(1000, 600, 1080, 1920, 2), { w: 337, h: 600 });   // tall: height-bound
+  assert.deepEqual(fitFrames(1000, 600, 1920, 1080, 2), { w: 496, h: 279 });   // wide: width-bound
+  assert.deepEqual(fitFrames(1000, 600, 1920, 1080, 1), { w: 1000, h: 562 });
+  assert.deepEqual(fitFrames(0, 600, 1920, 1080), { w: 0, h: 0 });
+});
+
+test('changedPlan plays each range with lead-in and stops after the last', () => {
+  const p = changedPlan([[5, 6], [2, 3]]);
+  assert.deepEqual(p.ranges, [[1, 3.5], [4, 6.5]]); assert.equal(p.start, 1);
+  assert.equal(p.check(2), null);
+  assert.equal(p.check(3.5), 4);
+  assert.equal(p.check(5), null);
+  assert.equal(p.check(6.6), 'end');
+  assert.equal(changedPlan([]), null);
+});

@@ -20,9 +20,12 @@ import { createTransport, createShuttle } from './review/transport.js';
 import { createApplyQueue } from './review/applyqueue.js';
 import { createLibrary } from './review/library.js';
 import { installTips } from './review/tips.js';
+import { createSafeZones } from './review/safezones.js';
+import { createChecklist } from './review/checklist.js';
 import { icon, ic } from './icons.js';
 import { shellFilm, filmChannel, onFilmChannel, openAgentDrawer } from './shell.js';
 import { waitLine } from './channel-view.js';
+import { compareChoices, changedBetween, olderFirst, wipeClip, changedPlan, fitFrames } from './review/compare.js';
 
 const ICON = {
   cursor: '<path d="M5 3l13 7.5-5.5 1.5-2.5 5.5z"/>',
@@ -51,7 +54,7 @@ const HELP = [
   ['M / S (in the row header)', 'mute / solo the channel (playback only; renders are unaffected)'], ['% (in the row header)', 'level: drag ±1% (Shift: fine) · scroll ±5% · double-click: value in the film'],
   ['Alt + ← / →', 'move the selected sound by 1 frame (Shift: 10 frames)'], ['Delete', 'delete the selected sound (click the timeline first)'], ['Alt + drag', 'drag a copy of the added sound'],
   ['V P A R E T M X', 'cursor, pen, arrow, box, circle, text, marker, eraser'], ['Ctrl+Z / Ctrl+Y', 'undo / redo (newest change first: drawing, sound, scene, 2D)'], ['Esc', 'return to cursor · close an empty draft (Cancel discards a note with drawings)'],
-  ['+ / − / 0 / 1', 'zoom in / zoom out / fit / 100%'], ['Space + drag', 'pan while zoomed in'], ['Ctrl + scroll', 'zoom the video or timeline (scrolling the ruler also zooms)'], ['F', 'fullscreen'], ['U', 'mute / unmute'], ['C', 'show narration text below the video'], ['Y / B', 'during a fix check: approve / before ⇄ after'], ['? or H', 'this list'],
+  ['+ / − / 0 / 1', 'zoom in / zoom out / fit / 100%'], ['Space + drag', 'pan while zoomed in'], ['Ctrl + scroll', 'zoom the video or timeline (scrolling the ruler also zooms)'], ['F', 'fullscreen'], ['U', 'mute / unmute'], ['C', 'show narration text below the video'], ['Y / B', 'during a fix check: approve / before ⇄ after'], ['S', 'platform safe zones (Reels, TikTok, Shorts... interface masks)'], ['? or H', 'this list'],
 ];
 
 export async function reviewPage(page, id, relArg = '') {
@@ -147,8 +150,10 @@ export async function reviewPage(page, id, relArg = '') {
   const fileSel = h('select', { onchange: e => { location.hash = `#/review/${id}/${encodeURIComponent(e.target.value)}`; } }, liveMode ? h('option', { value: '~live', selected: true }, '● Live preview (from code, no render)') : null, vids.map(o => h('option', { value: o.rel, selected: o === cur }, `${o.rel} · ${DUR(o.dur)} · ${AGO(o.mtime)}`)));
   // the live preview is always one pick away in the file menu (watching a render, the newer code was hard to find)
   if (!liveMode) api(`/api/project/${id}/live?probe=1`).then(li => { if (li?.ok) fileSel.prepend(h('option', { value: '~live' }, '● Live preview (from code, no render)')); }).catch(() => { });   // live in the file menu
-  const cmpSel = h('select', { onchange: () => setCompare(cmpSel.value) }, h('option', { value: '' }, 'No comparison'), vids.filter(o => o !== cur).map(o => h('option', { value: o.rel }, 'Compare with: ' + o.rel)));
-  const modeBtns = [['side', 'Side by side'], ['wipe', 'Wipe'], ['diff', 'Difference']].map(([m, t]) => h('button', { class: 'seg', 'data-m': m, onclick: () => { S.cmpMode = m; applyCompare(); } }, t));
+  // compare (ui/review/compare.js): any other version, or live vs the latest render; the older picture sits on the left
+  const cmpChoices = compareChoices({ vids, log: p.versionsLog, cur: cur.rel, latest: p.latest });
+  const cmpSel = h('select', { title: 'Compare this picture with another version (time-locked: play, seek and frame steps move both)', onchange: () => setCompare(cmpSel.value) }, h('option', { value: '' }, 'No comparison'), cmpChoices.options.map(o => h('option', { value: o.value }, o.label)));
+  const modeBtns = [['side', 'Side by side'], ['wipe', 'Wipe'], ['diff', 'Difference'], ['changed', 'Changed only']].map(([m, t]) => h('button', { class: 'seg', 'data-m': m, onclick: () => { S.cmpMode = m; applyCompare(true); } }, t));
   const modeSeg = h('span', { class: 'segs', hidden: true }, modeBtns);
   const changedBtn = h('button', { hidden: true, onclick: () => playChanged() }, 'Watch only the changes');
   const proxyPill = h('span', { class: 'pill', title: 'Lightweight review copy for smooth frame stepping' }, '…');
@@ -166,7 +171,7 @@ export async function reviewPage(page, id, relArg = '') {
   // one row: when it does not fit, the lowest data-pri goes into ⋯ first (9 = always stays)
   const pri = (n, el) => { if (el) el.dataset.pri = n; return el; };
   pri(9, fileSel); pri(9, helpBtn);
-  pri(6, liveRefreshBtn); pri(5, cmpSel); pri(5, modeSeg); pri(4, changedBtn);
+  pri(6, liveRefreshBtn); pri(5, cmpSel); pri(7, modeSeg); pri(4, changedBtn);   // the compare modes stay in the row while comparing
   pri(2, folderBtn); pri(2, fileBtn); pri(1, proxyPill);
   const edLabel = pri(3, h('span', { class: 'rv2-glabel', hidden: !liveMode }, 'Edit'));
   const edAnchor = liveRefreshBtn || folderBtn;   // the editors' buttons go between "Edit" and this one
@@ -239,6 +244,13 @@ export async function reviewPage(page, id, relArg = '') {
   // frame-by-frame automatic check in the open preview (no render, no tokens)
   const scanner = liveSrc ? createAutoScan({ src: liveSrc, projectId: id, frame: frameA, ...edHost('scan', 'Scan', 'scan'), reloadNotes: () => notesPanel.reload() }) : null;
   if (scanner) { top.insertBefore(pri(7, scanner.el), edAnchor); scanner.el.classList.add('rv2-ed', 'rv2-ed-last'); }
+  // platform safe zones (C1): masks over the picture; HyperFrames live text under a mask gets a badge
+  const safeZones = createSafeZones({ projectId: id, media: () => videoA, live: liveSrc, size: () => ({ w: videoA.videoWidth || cur.w, h: videoA.videoHeight || cur.h }), toast });
+  top.insertBefore(pri(6, safeZones.el), edLabel); frameA.insertBefore(safeZones.overlay, ov);
+  // the agent's self-check (C2): the last tl_check as a chip; out of date in live review once the code changed after it
+  let liveRev = liveInfo?.revision ?? null;
+  const checklist = createChecklist({ projectId: id, getJson: u => api(u), onHubEvent, revision: () => liveMode ? liveRev : null, seek: t => seek(t) });
+  top.insertBefore(pri(6, checklist.el), edLabel);
   const capBar = h('div', { class: 'capbar', hidden: true });
   const frameB = h('div', { class: 'frame', hidden: true });
   const zoomBox = h('div', { class: 'zoombox' }, frameA, frameB);
@@ -328,11 +340,10 @@ export async function reviewPage(page, id, relArg = '') {
   let fit = { w: 0, h: 0 };
   function layout() {
     const vw = videoA.videoWidth || cur.w || 1920, vh = videoA.videoHeight || cur.h || 1080;
-    const side = S.cmp && S.cmpMode === 'side', n = side ? 2 : 1, gap = 8;
+    const side = S.cmp && (S.cmpMode === 'side' || S.cmpMode === 'changed'), n = side ? 2 : 1, gap = 8;
     // the grid sizes the view (the dock splitter decides its height); nothing here sets it
     const W = view.clientWidth, H = view.clientHeight; if (!W || !H) return;
-    const s = Math.min((W - gap * (n - 1)) / n / vw, H / vh);
-    fit = { w: Math.floor(vw * s), h: Math.floor(vh * s) };
+    fit = fitFrames(W, H, vw, vh, n, gap);   // 9:16 and 16:9 alike (ui/review/compare.js)
     for (const f of [frameA, frameB]) { f.style.width = fit.w + 'px'; f.style.height = fit.h + 'px'; }
     if (liveSrc) liveSrc.fit(fit.w);
     zoomBox.style.width = (fit.w * n + gap * (n - 1)) + 'px'; zoomBox.style.height = fit.h + 'px';
@@ -400,7 +411,7 @@ export async function reviewPage(page, id, relArg = '') {
     transport.update(t);
     if (S.loopOn && rangeOk() && !videoA.paused) { const [a, b] = rangeSec(); if (t >= b - 0.5 / fps()) seek(a); }
     if (S.cmp && !videoA.paused && Math.abs(videoB.currentTime - t) > 0.12) videoB.currentTime = t;
-    if (changedRun) changedRun.check(t);
+    if (changedRun && !videoA.paused) { const to = changedRun.check(t); if (to === 'end') { videoA.pause(); changedRun = null; } else if (to != null) seek(to); }
     // the view pages along while playing (also backwards on the J shuttle), checked at most every 120 ms
     if ((!videoA.paused || shuttle.speed() < 0) && performance.now() - followAt > 120) { followAt = performance.now(); timeline.follow(t); }
     timeline.draw(); redraw();
@@ -749,24 +760,37 @@ export async function reviewPage(page, id, relArg = '') {
     else { videoB.removeAttribute('src'); videoB.load(); }
     applyCompare();
   }
-  function applyCompare() {
-    const on = !!S.cmp, m = S.cmpMode;
+  // the older picture is always left of the wipe line / the left frame; live counts as newest
+  const bLeft = () => !!S.cmp && olderFirst(p.versionsLog, vids, S.cmp.rel, cur.rel) < 0;
+  const cmpRanges = () => S.cmp ? changedBetween(p.versionsLog, cur.rel, S.cmp.rel) : null;
+  function applyCompare(picked = false) {
+    const rs = cmpRanges();
+    if ((S.cmpMode === 'diff' && liveSrc) || (S.cmpMode === 'changed' && !rs?.length)) S.cmpMode = 'side';   // a mode these two cannot do
+    const on = !!S.cmp, m = S.cmpMode, sideBy = m === 'side' || m === 'changed', bl = bLeft();
     modeSeg.hidden = !on; modeBtns.forEach(b => b.classList.toggle('on', b.dataset.m === m));
-    frameB.hidden = !(on && m === 'side');
-    if (on && m === 'side') frameB.append(videoB); else frameA.insertBefore(videoB, diffCv);
+    const diffB = modeBtns.find(b => b.dataset.m === 'diff'), chB = modeBtns.find(b => b.dataset.m === 'changed');
+    diffB.disabled = !!liveSrc; diffB.title = liveSrc ? 'Difference needs two rendered videos' : 'Bright = pixels that differ';
+    chB.disabled = !rs?.length; chB.title = rs?.length ? 'Changed seconds only: plays ' + rs.map(([a, b]) => TC(a) + '–' + TC(b)).join(', ') + ', side by side' : 'Unknown which seconds changed (a full render between them, or live preview)';
+    frameB.hidden = !(on && sideBy); frameB.style.order = bl ? '-1' : '';
+    if (on && sideBy) frameB.append(videoB); else frameA.insertBefore(videoB, diffCv);
     videoB.hidden = !on || m === 'diff';
     videoB.classList.toggle('wiped', on && m === 'wipe');
-    videoB.style.clipPath = on && m === 'wipe' ? `inset(0 0 0 ${S.wipe * 100}%)` : '';
+    videoB.style.clipPath = on && m === 'wipe' ? wipeClip(S.wipe, bl) : '';
     wipeHandle.hidden = !(on && m === 'wipe'); wipeHandle.style.left = (S.wipe * 100) + '%';
     diffCv.hidden = !(on && m === 'diff');
-    tagA.hidden = tagB.hidden = !on; tagA.textContent = cur.rel; tagB.textContent = S.cmp?.rel || '';
-    tagB.style.left = m === 'side' ? 'auto' : '';
-    if (on && m === 'side') frameB.append(tagB); else frameA.append(tagB);
+    tagA.hidden = tagB.hidden = !on; tagA.textContent = liveSrc ? 'Live preview' : cur.rel; tagB.textContent = S.cmp?.rel || '';
+    // side by side: each tag top-left of its own frame; wipe / difference: the older name left, the newer right
+    const tr = sideBy ? null : bl ? tagA : tagB;
+    for (const t of [tagA, tagB]) { t.style.left = t === tr ? 'auto' : '8px'; t.style.right = t === tr ? '8px' : 'auto'; }
+    if (on && sideBy) frameB.append(tagB); else frameA.append(tagB);
+    changedBtn.hidden = on || !!liveSrc || !(versionInfo()?.changedRanges?.length);   // comparing: the mode row has "Changed only"
+    if (changedRun?.cmp && (!on || m !== 'changed')) changedRun = null;   // leaving compare's run ("Watch only the changes" keeps going)
     layout();
+    if (picked && on && m === 'changed') { playChanged(rs); if (changedRun) changedRun.cmp = true; }   // only a click on the mode starts it
   }
   wipeHandle.addEventListener('pointerdown', e => {
     e.stopPropagation(); wipeHandle.setPointerCapture(e.pointerId);
-    const move = ev => { const r = frameA.getBoundingClientRect(); S.wipe = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); videoB.style.clipPath = `inset(0 0 0 ${S.wipe * 100}%)`; wipeHandle.style.left = (S.wipe * 100) + '%'; };
+    const move = ev => { const r = frameA.getBoundingClientRect(); S.wipe = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); videoB.style.clipPath = wipeClip(S.wipe, bLeft()); wipeHandle.style.left = (S.wipe * 100) + '%'; };
     wipeHandle.onpointermove = move; wipeHandle.onpointerup = () => { wipeHandle.onpointermove = null; };
   });
   const dctx = diffCv.getContext('2d');
@@ -781,11 +805,10 @@ export async function reviewPage(page, id, relArg = '') {
 
   // ---------- changed-only playback
   let changedRun = null;
-  function playChanged() {
-    const rs = (versionInfo()?.changedRanges || []).slice().sort((a, b) => a[0] - b[0]); if (!rs.length) return;
-    let i = 0;
-    changedRun = { check: t => { if (t > rs[i][1] + 0.5) { i++; if (i >= rs.length) { videoA.pause(); changedRun = null; return; } seek(Math.max(0, rs[i][0] - 1)); } } };
-    seek(Math.max(0, rs[0][0] - 1)); videoA.play().catch(() => { });
+  // "Watch only the changes" (this version's changed seconds) and compare's "Changed seconds only" (between the two)
+  function playChanged(ranges = versionInfo()?.changedRanges) {
+    const plan = changedPlan(ranges); if (!plan) return;
+    changedRun = plan; seek(plan.start); videoA.play().catch(() => { });
   }
 
   // ---------- review copy (instant frame stepping)
@@ -899,7 +922,7 @@ export async function reviewPage(page, id, relArg = '') {
     notesPanel.render(); timeline.draw(); redraw();
   });
   const offLive = onHubEvent('live-changed', ev => { if (liveSrc && ev?.project === id) { api('/api/project/' + id + '/live').then(fresh => {
-        if (fresh.ok) { liveSrc.reload(fresh); if (fresh.audioPath && !wavePath) { wavePath = fresh.audioPath; loadWave('mix', wavePath); } }   // a sound file that appeared meanwhile (a HyperFrames mix)
+        if (fresh.ok) { liveRev = fresh.revision ?? liveRev; checklist.redraw(); liveSrc.reload(fresh); if (fresh.audioPath && !wavePath) { wavePath = fresh.audioPath; loadWave('mix', wavePath); } }   // a sound file that appeared meanwhile (a HyperFrames mix)
       }).catch(e => toast('Could not reload code: ' + e.message, true)); toast('Code changed, preview reloaded' + (ev.files?.length ? ': ' + ev.files.slice(0, 3).join(', ') : '')); } });
   // a HyperFrames film's mix rebuilt after a sound edit in its composition (server/live.js startLiveMix): new sound, same page
   const offLiveAudio = onHubEvent('live-audio', ev => { if (liveSrc && ev?.project === id) { liveSrc.reloadAudio?.(); if (wavePath) loadWave('mix', wavePath); } });
@@ -961,7 +984,7 @@ export async function reviewPage(page, id, relArg = '') {
     for (const l of L.layers) await loadWave(l.id, l.file);
   }).catch(() => { }), 1200);
   if (!liveSrc) loadScenes(false);
-  if (liveSrc) { cmpSel.hidden = true; changedBtn.hidden = true; }
+  if (liveSrc) { changedBtn.hidden = true; cmpSel.hidden = !cmpChoices.options.length; }   // live vs a render stays available
 
   // ---------- misc actions
   async function saveFrame() {
@@ -1047,6 +1070,7 @@ export async function reviewPage(page, id, relArg = '') {
     if (k === '-') { zoomBy(1 / 1.5); return; }
     if (k === '0') { zoomFit(); return; }
     if (k === '1') { zoom100(); return; }
+    if (lk === 's') { safeZones.toggle(); return; }
     if (TOOL_KEYS[lk]) { setTool(TOOL_KEYS[lk]); return; }
   };
   // [ / ]: the speed select one step down / up
@@ -1068,7 +1092,9 @@ export async function reviewPage(page, id, relArg = '') {
   // same for dropdowns: after a pick, arrow keys should step frames, not change the dropdown
   page.addEventListener('change', e => { if (e.target.tagName === 'SELECT') e.target.blur(); });
   refreshTools(); notesPanel.render(); updMute(); updRange(); tick();
-  changedBtn.hidden = !(versionInfo()?.changedRanges?.length);
+  changedBtn.hidden = !!liveSrc || !(versionInfo()?.changedRanges?.length);
+  // deep link: #/review/<id>/<file>?cmp=<other file>&cm=side|wipe|diff|changed (cmp=1: the suggested one)
+  { const c = params.get('cmp'), rel = c === '1' ? cmpChoices.suggested : c; if (rel && cmpChoices.options.some(o => o.value === rel)) { if (['side', 'wipe', 'diff', 'changed'].includes(params.get('cm'))) S.cmpMode = params.get('cm'); cmpSel.value = rel; setCompare(rel); } }
   if (S.selected) setTimeout(() => notesPanel.scrollTo(S.selected), 50);
 
   return () => {
@@ -1080,7 +1106,7 @@ export async function reviewPage(page, id, relArg = '') {
     shuttle.stop({ pause: false }); transport.destroy();
     ro2.disconnect(); cancelAnimationFrame(clampRaf); topFit.destroy(); dockSplit.destroy(); sideSplit.destroy(); styleMenu?.close(); side.destroy();
     appEl?.classList.remove('app-editor', 'side-peek'); mainEl?.classList.remove('main-editor');
-    offTips(); offChan(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
+    offTips(); offChan(); safeZones.destroy(); checklist.destroy(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
     videoA.pause(); videoA.removeAttribute('src'); videoA.load(); videoB.pause(); videoB.removeAttribute('src'); videoB.load();
     page.classList.remove('page-wide', 'page-editor');
   };
