@@ -14,6 +14,9 @@ import { vhDir } from './notes.js';
 import { recipe } from './jobs.js';
 import { sourceRevision, invalidateSource, watchSource } from './source-revision.js';
 import { FILM_DIR_RE } from './compat.js';
+import { parseFormats, pickFormat, formatHtml } from './formats.js';
+import { filmData, dataHtml, brandFile, filmBrandName, findBrandDir } from './filmdata.js';
+import { brandsDir } from './brands.js';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -107,7 +110,8 @@ function sizeOf(p, rc, page) {
     if (m) return { w: +m[1], h: +m[2] };
   }
   const js = read(path.resolve(p.path, rc.script || 'render.js'));
-  const w = js.match(/\bVW\s*=\s*(\d{3,4})/), h = js.match(/\bVH\s*=\s*(\d{3,4})/);
+  // VW = 1920, or VW = +(process.env.VW || 1920) (a script that renders formats, G1)
+  const w = js.match(/\bVW\s*=\s*(?:\+?\(?\s*process\.env\.VW\s*\|\|\s*)?(\d{3,4})/), h = js.match(/\bVH\s*=\s*(?:\+?\(?\s*process\.env\.VH\s*\|\|\s*)?(\d{3,4})/);
   return { w: w ? +w[1] : 1920, h: h ? +h[1] : 1080 };
 }
 
@@ -153,7 +157,28 @@ async function hyperframesInfo(p, meta, rc, page, attrs) {
     audio: audio ? '/media?p=' + encodeURIComponent(audio) : null, audioPath: audio, audioName: audio ? path.relative(p.path, audio) : null, chunkSec: rc.chunkSec || null,
     runtime: { version: rt.version, source: rt.source, dir: rt.dir, pinned: rt.pinned || null, pinMissing: !!rt.pinMissing } };
 }
-export async function liveInfo(p) {
+// Formats (G1, server/formats.js): a film with "formats" plays in one of them (`format`, else the default one): its size
+// is the format's, and the page URL carries ?format=<id>, for which serve() puts window.__format into the page (and a
+// HyperFrames root's data-width / data-height). An unknown id (an old choice in the browser) plays the default format.
+export async function liveInfo(p, { format = null } = {}) {
+  let info = await liveInfo0(p);
+  if (p.studio || !info?.ok) return info;
+  const meta = readMeta(path.join(vhDir(p), 'project.json'), {});
+  info = withBrandStamp(p, meta, info);
+  const formats = parseFormats(meta);
+  if (!formats.length) return info;
+  let f = formats[0]; try { f = pickFormat(formats, format); } catch { }
+  return { ...info, w: f.w, h: f.h, format: f.id, ...(formats.length > 1 ? { formats } : {}), url: info.url + (info.url.includes('?') ? '&' : '?') + 'format=' + encodeURIComponent(f.id) };
+}
+// a film with a brand kit (server/brands.js): its page URL carries the brand.json time (?tlb=), so an edited brand opens
+// the page again (players, note pictures) although the film's own code did not change
+function withBrandStamp(p, meta, info) {
+  const name = filmBrandName(meta); if (!name) return info;
+  const dir = findBrandDir(p.path, name, brandsDir());
+  let m = 0; try { m = Math.round(fs.statSync(path.join(dir, 'brand.json')).mtimeMs); } catch { }
+  return { ...info, brand: name, ...(dir ? {} : { brandMissing: true }), url: info.url + (info.url.includes('?') ? '&' : '?') + 'tlb=' + m };
+}
+async function liveInfo0(p) {
   if (p.studio) return { ...await studioInfo(p), revision: codeRevision(p, { fresh: true }) };
   const meta = readMeta(path.join(vhDir(p), 'project.json'), {});
   const rc = await recipe(p);
@@ -187,6 +212,12 @@ export async function liveInfo(p) {
 export function serve(req, res, p, rel) {
   let name = rel || 'index.html'; try { name = decodeURIComponent(name); } catch { }   // a literal % in a file name
   const base = rootOf(p), f = path.resolve(base, name);
+  // the film's brand kit files (its logo): /live/<id>/__brand/<file> from <workspace>/brands/<brand>/ (server/filmdata.js)
+  if (!p.studio && /^__brand\//.test(name)) {
+    const bf = brandFile(filmData(p.path, readMeta(path.join(vhDir(p), 'project.json'), {}), { brandsDir: brandsDir() }).brandDir, name.slice(8));
+    if (!bf) { res.writeHead(404); return res.end('404'); }
+    return sendFileRange(req, res, bf, fs.statSync(bf), MIME[path.extname(bf).toLowerCase()] || 'application/octet-stream', { 'Cache-Control': 'no-store' });
+  }
   if (!isInside(f, base)) { res.writeHead(403); return res.end(); }
   let st; try { st = fs.statSync(f); } catch { res.writeHead(404); return res.end('404'); }
   const file = st.isDirectory() ? path.join(f, 'index.html') : f;
@@ -203,13 +234,22 @@ export function serve(req, res, p, rel) {
     // the page the live preview opens gets the HyperFrames runtime and the bridge (after the rewrite above: these stay
     // absolute /__tl/ paths). Only that page: a sub-composition file without a <template> wrapper looks like a root page,
     // and the runtime fetch()es it to mount it (Sec-Fetch-Dest: empty), where a second runtime must never arrive.
-    if (!p.studio && p.filmType === 'hyperframes' && req.headers?.['sec-fetch-dest'] !== 'empty' && norm(file) === norm(path.resolve(base, livePageOf(p)))) html = injectHyperframes(html, { query: 'p=' + p.id });
+    const isPage = req.headers?.['sec-fetch-dest'] !== 'empty';
+    if (!p.studio && p.filmType === 'hyperframes' && isPage && norm(file) === norm(path.resolve(base, livePageOf(p)))) html = injectHyperframes(html, { query: 'p=' + p.id });
+    // a format (G1): the page the player opened with ?format=<id> gets window.__format before any of its scripts (after
+    // the runtime injection, so the format's tag comes first in <head>); never a document the page fetches itself
+    const fq = !p.studio && isPage ? formatQuery(req) : null;
+    if (fq) { const f = formatOf(p, fq); if (f) html = formatHtml(html, f, { hyperframes: p.filmType === 'hyperframes' && norm(file) === norm(path.resolve(base, livePageOf(p))) }); }
+    // brand kit and template fields (window.__brand, window.__vars; server/filmdata.js), after the format's tag
+    if (!p.studio && isPage) { const d = filmData(p.path, readMeta(path.join(vhDir(p), 'project.json'), {}), { logoBase: `/live/${p.id}/__brand/`, brandsDir: brandsDir() }); html = dataHtml(html, d); }
     res.writeHead(200, head); return res.end(html);
   }
   let fst = st; if (st.isDirectory()) { try { fst = fs.statSync(file); } catch { res.writeHead(404); return res.end('404'); } }
   sendFileRange(req, res, file, fst, type, { 'Cache-Control': head['Cache-Control'], 'Set-Cookie': head['Set-Cookie'] });   // range requests: <video>/<audio> seek
 }
 
+const formatQuery = req => { try { return new URL(req.url || '/', 'http://x').searchParams.get('format'); } catch { return null; } };
+const formatOf = (p, id) => { try { return pickFormat(parseFormats(readMeta(path.join(vhDir(p), 'project.json'), {})), id); } catch { return null; } };
 // the page a HyperFrames film plays from (liveInfo uses the same)
 const livePageOf = p => { try { return readMeta(path.join(vhDir(p), 'project.json'), {}).live?.page || 'index.html'; } catch { return 'index.html'; } };
 

@@ -1,0 +1,17 @@
+{
+  "name": "Countdown",
+  "description": "3, 2, 1 on a closing ring, then the event and its date on a plate, then a call to action. 8 seconds.",
+  "kind": "hyperframes",
+  "fields": [
+    { "id": "event", "type": "text", "label": "Event", "default": "Launch Day", "maxChars": 40 },
+    { "id": "date", "type": "date", "label": "Date", "default": "2026-12-12" },
+    { "id": "cta", "type": "text", "label": "Call to action", "default": "Save the date", "maxChars": 28 }
+  ],
+  "formats": [
+    { "id": "reel", "w": 1080, "h": 1920, "label": "9:16" },
+    { "id": "square", "w": 1080, "h": 1080, "label": "1:1" },
+    { "id": "wide", "w": 1920, "h": 1080, "label": "16:9" }
+  ],
+  "brandSlot": true,
+  "preview": { "t": 4.6 }
+}

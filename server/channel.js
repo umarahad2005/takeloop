@@ -2,7 +2,8 @@
 // Per film, next to the notes in its .takeloop folder:
 //   plan.json       every plan the agent wrote (tl_plan); the newest is the current one, older versions are kept
 //   questions.json  the agent's questions (tl_ask) with their options and the user's answers
-//   inbox.json      what the user did for the agent: notes sent, answers, plan / scene approvals, scene notes.
+//   inbox.json      what the user did for the agent: notes sent, answers, plan / scene approvals, scene notes, and
+//                   what the user says without notes (a message, "Looks good", "Render this", "Continue": say()).
 //                   tl_wait long-polls GET /api/project/:id/wait and gets each item once (a cursor in the file).
 // Nothing here talks to an agent: the agent asks (tl_wait), the hub answers when the user has done something.
 import fs from 'node:fs';
@@ -32,12 +33,15 @@ function saveInbox(p, b) {
   b.items = [...old, ...undelivered];
   writeJson(inboxFile(p), b);
 }
-export function push(p, item) {
-  const b = readInbox(p), it = { id: b.seq + 1, at: now(), ...item };
-  b.seq = it.id; b.items.push(it); saveInbox(p, b);
-  emit({ project: p.id, what: 'inbox', type: it.type });
+export const push = (p, item) => pushMany(p, [item])[0];
+// several items in one write, then one wake: a waiting agent gets them together in one tl_wait return
+function pushMany(p, items) {
+  const b = readInbox(p), out = [];
+  for (const item of items) { const it = { id: b.seq + 1, at: now(), ...item }; b.seq = it.id; b.items.push(it); out.push(it); }
+  saveInbox(p, b);
+  for (const it of out) emit({ project: p.id, what: 'inbox', type: it.type });
   wake(p.id);
-  return it;
+  return out;
 }
 export const undelivered = p => { const b = readInbox(p); return b.items.filter(i => i.id > b.delivered); };
 export const recent = (p, n = 12) => readInbox(p).items.slice(-n).reverse();
@@ -55,7 +59,7 @@ export function deliver(p, by = 'claude') {
       all = all || notesApi.list(p);
       const ids = it.type === 'notes' ? it.ids || [] : [it.note];
       const notes = all.filter(n => ids.includes(n.id) && isOpenNote(n));
-      if (!notes.length) continue;   // taken with tl_notes meanwhile (or deleted)
+      if (!notes.length) { if (it.text) out.push({ id: it.id, at: it.at, type: 'message', text: it.text }); continue; }   // taken with tl_notes meanwhile (or deleted): the message still goes
       for (const n of notes) { const u = notesApi.update(p, n.id, { status: 'claude' }, by); n.status = 'claude'; notesApi.noteChanged(p, u, { by: 'claude' }); }
       out.push({ ...it, notes: notes.map(n => normalizeNote({ ...n })) });
     } else out.push(it);
@@ -82,6 +86,8 @@ export function waitingAll() {
   return out;
 }
 function wake(id) { for (const w of [...(waiters.get(id) || [])]) w.wake(); }
+// the Stop button (server/stop.js): every open wait on the film returns at once with this item
+export function interrupt(id, item) { for (const w of [...(waiters.get(id) || [])]) w.stop?.(item); }
 function addWaiter(id, w) {
   const was = waitingOn(id);
   if (!waiters.has(id)) waiters.set(id, new Set());
@@ -107,6 +113,7 @@ export function wait(getProject, id, { seconds = 50, agent = null } = {}, done) 
   const w = { agent, since: Date.now(), finished: false };
   const finish = items => { if (w.finished) return; w.finished = true; clearTimeout(timer); dropWaiter(id, w); done(items); };
   w.wake = () => { const p = getProject(id); if (!p) return finish([]); const items = deliver(p); if (items.length) finish(items); };
+  w.stop = item => finish([item]);
   const timer = setTimeout(() => finish([]), Math.max(1, Math.min(+seconds || 50, 290)) * 1000);
   addWaiter(id, w);
   return () => finish(null);   // the caller's "client gone"
@@ -225,14 +232,69 @@ export function answer(p, qid, body) {
 }
 
 // ---------- "Send to agent": the open notes not sent yet go into the inbox (a waiting agent gets them at once)
-export function sendNotes(p, ids) {
+// A message typed next to the button goes in the same item as the notes (one delivery).
+export function sendNotes(p, ids, message = '') {
   const want = Array.isArray(ids) && ids.length ? new Set(ids.map(Number)) : null;
   const notes = notesApi.list(p).filter(n => isOpenNote(n) && !n.sentAt && (!want || want.has(n.id)));
   if (!notes.length) return { count: 0, ids: [], waiting: waitingOn(p.id) };
   const w = waitingOn(p.id), waiting = w?.open ? w : null;   // before the push: an open wait takes them at once
   notesApi.markSent(p, notes.map(n => n.id));
-  push(p, { type: 'notes', ids: notes.map(n => n.id) });
-  return { count: notes.length, ids: notes.map(n => n.id), waiting };
+  const text = str(message, 4000);
+  push(p, { type: 'notes', ids: notes.map(n => n.id), ...(text ? { text } : {}) });
+  return { count: notes.length, ids: notes.map(n => n.id), waiting, message: !!text };
+}
+
+// ---------- what the user tells the agent without notes (the message box and the quick actions)
+//   message         {text}                       "Message to <agent>"
+//   approve         {file, version, text?}       "Looks good ✓": this version / the live preview as it is
+//   render-request  {file, version, mode, text?} "Render this": the agent renders with tl_render (mode partial | full)
+//   continue        {text?}                      "Continue": a generic go-ahead
+// With `notes: true` the unsent open notes go along in the same delivery (the notes item carries a plain message).
+export const SAY_ACTIONS = ['message', 'approve', 'render', 'continue'];
+const RENDERED_FIXED = ['fixed', 'claude'];
+// "Render this": only the fixed parts when the film re-renders in chunks (as the queue's render options say: a 3D
+// studio scene, a chunked render.js, or a HyperFrames film) and notes on a rendered version were fixed
+export const fixedOnRender = notes => (notes || []).filter(n => RENDERED_FIXED.includes(n.status) && n.file && n.file !== '~live').map(n => n.id);
+export function renderMode(p, notes) {
+  if (!p?.render?.chunkSec || !p.latest || !(p.studio || p.family === 'A' || p.filmType === 'hyperframes')) return 'full';
+  return fixedOnRender(notes).length ? 'partial' : 'full';
+}
+// the version the user looks at: the file they name (the review page), else the newest one
+// a film with formats (Phase 5) also says which format: the version's own, else the one the page shows
+export function versionOf(p, file, format) {
+  const f = typeof file === 'string' && file.trim() ? file.trim().slice(0, 400) : p.latest || null;
+  const fmtOf = id => p.formats?.length > 1 && id && p.formats.some(x => x.id === id) ? { format: String(id) } : {};
+  if (f === '~live') return { file: '~live', version: null, ...fmtOf(format) };
+  const v = (p.versionsLog || notesApi.versions(p) || []).find(x => x.file === f), named = f && /_v(\d+)\.\w+$/i.exec(f);
+  return { file: f, version: v?.v ?? (named ? +named[1] : null), ...fmtOf(v?.format || format) };
+}
+export function say(p, body = {}) {
+  const action = body.action || 'message';
+  if (!SAY_ACTIONS.includes(action)) throw fail(400, 'action: ' + SAY_ACTIONS.join(' | '));
+  const text = str(body.text, 4000);
+  if (action === 'message' && !text && !body.notes) throw fail(400, 'Write the message first');
+  const w = waitingOn(p.id), waiting = w?.open ? w : null;
+  let item = null;
+  if (action === 'approve') item = { type: 'approve', ...versionOf(p, body.file, body.format) };
+  else if (action === 'render') {
+    const all = notesApi.list(p), mode = body.mode === 'full' || body.mode === 'partial' ? body.mode : renderMode(p, all);
+    item = { type: 'render-request', ...versionOf(p, body.file, body.format), mode, ...(mode === 'partial' ? { notes: fixedOnRender(all) } : {}) };
+  }
+  else if (action === 'continue') item = { type: 'continue' };
+  if (item && text) item.text = text;
+  // notes go first, in the same write as the item, so a waiting agent wakes once and gets everything together
+  let ids = [];
+  if (body.notes) {
+    const want = Array.isArray(body.ids) && body.ids.length ? new Set(body.ids.map(Number)) : null;
+    ids = notesApi.list(p).filter(n => isOpenNote(n) && !n.sentAt && (!want || want.has(n.id))).map(n => n.id);
+  }
+  const items = [];
+  if (ids.length) { notesApi.markSent(p, ids); items.push({ type: 'notes', ids, ...(action === 'message' && text ? { text } : {}) }); }
+  if (item) items.push(item);
+  else if (!ids.length && text) items.push({ type: 'message', text });
+  if (!items.length) return { count: 0, ids: [], items: [], waiting: waitingOn(p.id) };
+  const out = pushMany(p, items);
+  return { count: ids.length, ids, items: out.map(i => i.type), waiting };
 }
 
 // ---------- the film's channel for the UI (drawer, Plan tab, notes panel)
@@ -265,7 +327,8 @@ export function routes(route, readBody, { project, fileFor = () => null, fps = (
   route('POST', '/api/project/:id/plan/scene/:n/approve', async (req, url, { id, n }) => { const b = await readBody(req); return approveScene(need(id), b.v, n); });
   route('POST', '/api/project/:id/plan/scene/:n/note', async (req, url, { id, n }) => { const p = need(id), b = await readBody(req); return sceneNote(p, b.v, n, b.text, { file: fileFor(p), fps: fps(p) }); });
   route('POST', '/api/project/:id/question/:qid/answer', async (req, url, { id, qid }) => answer(need(id), qid, await readBody(req)));
-  route('POST', '/api/project/:id/notes/send', async (req, url, { id }) => { const b = await readBody(req); return sendNotes(need(id), b.ids); });
+  route('POST', '/api/project/:id/notes/send', async (req, url, { id }) => { const b = await readBody(req); return sendNotes(need(id), b.ids, b.message); });
+  route('POST', '/api/project/:id/say', async (req, url, { id }) => say(need(id), await readBody(req)));
   route('GET', '/api/project/:id/question/:qid/image/:i', (req, url, { id, qid, i }, res) => {
     const p = need(id), q = readQuestions(p).list.find(x => x.id === qid), im = q?.options?.[+i]?.image ? questionImage(p, q.options[+i].image) : null;
     if (!im) { res.writeHead(404); return res.end(); }

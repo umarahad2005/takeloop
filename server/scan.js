@@ -11,7 +11,9 @@ import { readNotes, readMeta, isOpenNote } from './legacy.js';
 import { DATA_DIR, timeSlice, idOf, readJson, writeJson, probe, flushProbeCache, fingerprint, pLimit, shortPath, run, TOOLS, now } from './util.js';
 import { filmMetaDir, FILM_DIRS, FILM_DIR_RE, isFilmDirName } from './compat.js';
 import { hyperframesFilmRoot, locateRuntime, HF_CHUNK_FRAMES } from './hyperframes.js';
+import { parseFormats, videoFormat } from './formats.js';
 
+const JOINED = /\\render\\video(_[a-z0-9-]+)?\.mp4$/;   // on category()'s r (lower case, backslashes)
 const VIDEO = /\.(mp4|mov|webm|mkv)$/i, IMAGE = /\.(jpe?g|png|webp)$/i, AUDIO = /\.(wav|mp3|m4a|flac|aac|ogg)$/i;
 const SKIP_DIRS = new Set(['node_modules', '.git', ...FILM_DIRS.map(d => d + '-trash')]);
 const INDEX = path.join(DATA_DIR, 'index.json');
@@ -26,6 +28,9 @@ function category(rel, name) {
   // make.mjs writes part.mp4; preview_silent / video_silent are the picture before the sound is laid on
   if (VIDEO.test(name) && /^(part\d*|seg_.+|(preview|video)_silent)\.(mp4|webm)$/i.test(name)) return 'part';
   if (IMAGE.test(name) && /\\(snaps|qa|sheets?|shots|frames[^\\]*|contact)\\/.test(r)) return 'snap';
+  // the queue's (and render.js's) silent joined picture render/video[_<format>].mp4: the film gets its sound in
+  // <name>[_<format>]_vN.mp4, so it is no version to review or compare (describe() keeps it when it is the only video)
+  if (JOINED.test(r)) return 'part';
   if (VIDEO.test(name)) return 'output';
   if (AUDIO.test(name)) return 'audio';
   return 'other';
@@ -66,7 +71,8 @@ function renderInfo(dir) {
     info.fps = num(/\bFPS\s*=\s*(?:\+?\(?\s*process\.env\.FPS\s*\|\|\s*)?(\d+)/);
     info.chunkFrames = num(/\bCH\s*=\s*(\d+)/);
     info.supportsOnly = /process\.env\.ONLY\b/.test(src);
-    info.w = num(/\bVW\s*=\s*(\d+)/); info.h = num(/\bVH\s*=\s*(\d+)/);
+    // VW = 1920, or VW = +(process.env.VW || 1920) (a script that renders formats, G1)
+    info.w = num(/\bVW\s*=\s*(?:\+?\(?\s*process\.env\.VW\s*\|\|\s*)?(\d+)/); info.h = num(/\bVH\s*=\s*(?:\+?\(?\s*process\.env\.VH\s*\|\|\s*)?(\d+)/);
     if (info.chunkFrames && /chunks/.test(src)) info.family = 'A';
     else if (/seg_/.test(src)) info.family = 'C';
     else if (/part\$\{w\}|part\{w\}|\/part\$\{/.test(src)) info.family = 'B';
@@ -155,9 +161,11 @@ export async function describeProject(project) { return describe(project); }
 async function describe(project) {
   const files = await walk(project.path);
   if (project.outDir) for (const f of await walk(project.outDir)) files.push({ ...f, rel: path.join('out', f.rel) });   // a studio scene renders into out/<name>
+  const hf = project.studio || project.rootType === 'media' ? null : await hyperframesOf(project.path);
+  // a film rendered by hand without sound (render.js, no audio/mix.wav) has only the joined picture: that is its video
+  if (!files.some(f => f.cat === 'output' && !(hf && /^assets[\\/]/i.test(f.rel)))) for (const f of files) if (f.cat === 'part' && JOINED.test('\\' + f.rel.toLowerCase().replaceAll('/', '\\'))) f.cat = 'output';
   const sizes = { total: 0, output: 0, chunk: 0, oldChunk: 0, part: 0, profile: 0, snap: 0, audio: 0, other: 0 };
   for (const f of files) { sizes.total += f.size; sizes[f.cat] = (sizes[f.cat] || 0) + f.size; }
-  const hf = project.studio || project.rootType === 'media' ? null : await hyperframesOf(project.path);
   // a HyperFrames project keeps its source footage in assets/ (the HyperFrames convention): those videos are the
   // composition's inputs, never its renders
   const outs = files.filter(f => f.cat === 'output' && !(hf && /^assets[\\/]/i.test(f.rel)));
@@ -178,14 +186,21 @@ async function describe(project) {
   const versions = readJson(path.join(vh, 'versions.json'), []);
   // the film's length: render manifest, the saved DUR, or the longest voiced video
   const vByRel = new Map(versions.filter(v => v.file).map(v => [casePath(v.file), v.v || 0]));
+  // formats (G1, server/formats.js): every video gets the format its version entry or its name says (null = the default
+  // format); the film's "latest" is a default-format film when there is one (names, partial renders and sound follow it)
+  const formats = parseFormats(meta);
+  // a registered video's versions.json entry is authoritative (server/formats.js videoFormat)
+  const vEntry = new Map(versions.filter(v => v.file).map(v => [casePath(v.file), v]));
+  for (const o of outs) o.format = videoFormat(formats, vEntry.get(casePath(o.rel)), o.name);
   const filmDur = Math.max(0, +readJson(path.join(project.outDir || project.path, 'render', 'manifest.json'))?.dur || 0, +meta.render?.env?.DUR || 0, hf?.duration || 0,
     ...outs.filter(o => o.info?.ok && o.info.audio).map(o => o.info.dur || 0));
   markClips(outs, filmDur, new Set(vByRel.keys()));
   outs.sort((a, b) => b.mtime - a.mtime);
   const vOf = o => vByRel.get(casePath(o.rel)) || 0;
   const finals = outs.filter(o => o.role === 'final');
-  const latest = newestFilm(finals, vOf) || newestFilm(outs.filter(o => o.role === 'web'), vOf)
-    || newestFilm(outs.filter(o => o.role === 'preview'), vOf) || null;   // never a clip, part or silent file (a 3 s test clip once became a film's "last video")
+  const dflt = list => list.some(o => !o.format) ? list.filter(o => !o.format) : list;   // the default format first (G1)
+  const latest = newestFilm(dflt(finals), vOf) || newestFilm(dflt(outs.filter(o => o.role === 'web')), vOf)
+    || newestFilm(dflt(outs.filter(o => o.role === 'preview')), vOf) || null;   // never a clip, part or silent file (a 3 s test clip once became a film's "last video")
   // a studio scene renders into out/<scene>: its chunk layout (fps, 2 s chunks) is in the manifest make.mjs writes there
   const ri = project.rootType === 'media' ? { family: project.family } : renderInfo(project.studio ? project.outDir : project.path);
   const manifest = readJson(path.join(project.path, 'manifest.json'));
@@ -216,9 +231,11 @@ async function describe(project) {
     render: ri,
     filmType: hf ? 'hyperframes' : null,
     hyperframes: hf ? { id: hf.id, width: hf.width, height: hf.height, duration: hf.duration, fps: hf.fps } : null,
+    formats: formats.length > 1 ? formats : null,
+    brand: typeof meta.brand === 'string' ? meta.brand : null, template: typeof meta.template === 'string' ? meta.template : null,   // brand kit, template (server/brands.js, templates.js)
     status, statusAuto: !meta.status, meta,
     sizes,
-    outputs: outs.map(o => ({ path: o.path, rel: o.rel, name: o.name, size: o.size, mtime: o.mtime, role: o.role, coveredBy: o.coveredBy || null, ...(o.info || {}) })),
+    outputs: outs.map(o => ({ path: o.path, rel: o.rel, name: o.name, size: o.size, mtime: o.mtime, role: o.role, coveredBy: o.coveredBy || null, ...(o.info || {}), format: o.format ?? null })),
     latest: latest ? latest.rel : null,
     filmDur: filmDur || null,
     finalSize: latestFinal?.size || latest?.size || 0,

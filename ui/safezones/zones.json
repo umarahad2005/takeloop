@@ -31,6 +31,15 @@
       ]
     },
     {
+      "id": "ig-feed-1x1", "label": "Instagram / Facebook feed 1:1", "aspect": "1:1",
+      "note": "Approximate. The feed draws nothing over a square post, but the Instagram profile grid shows a centred 3:4 crop (135 px each side on 1080x1080) and the tag/carousel icons sit in the bottom corners.",
+      "unsafe": [
+        { "label": "profile grid crop (3:4)", "x": 0, "y": 0, "w": 0.125, "h": 1 },
+        { "label": "profile grid crop (3:4)", "x": 0.875, "y": 0, "w": 0.125, "h": 1 },
+        { "label": "tag / product icons", "x": 0.125, "y": 0.9, "w": 0.1, "h": 0.1 }
+      ]
+    },
+    {
       "id": "tiktok", "label": "TikTok", "aspect": "9:16", "maxSec": 600, "maxNote": "recorded in the app; uploads may be longer",
       "note": "Approximate. Top ~150 px tabs (Following / For You), right ~140 px buttons, bottom ~420 px account + caption + sound (on 1080x1920).",
       "unsafe": [

@@ -10,6 +10,10 @@ import { HUB_DIR, DATA_DIR, readJson } from './util.js';
 import { BRAND } from './brand.js';
 import { filmMetaDir } from './compat.js';
 import { summaryText } from './finish.js';
+import { resolveOrAdopt, showLatest, latestOf } from './tools-adopt.js';
+import { guardTools, takeStop, STOP_TEXT } from './tools-stop.js';
+import { brandTools } from './tools-brand.js';
+import { templateTools } from './tools-template.js';
 import { NOTE_STATUSES, NOTE_STATUS_ALIASES, PROJECT_STATUSES, PROJECT_STATUS_ALIASES, noteStatus, projectStatus, isOpenNote, normalizeNote } from '../ui/values.js';
 
 // renders and versions made through these tools are labelled "Claude"; the tools never look at which chat called them
@@ -41,7 +45,7 @@ async function call(method, p, body, timeoutMs = 120e3, signal = null) {
   await ensureHub();
   const r = await fetch(BASE + p, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: signal ? AbortSignal.any([AbortSignal.timeout(timeoutMs), signal]) : AbortSignal.timeout(timeoutMs) });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(j.error || r.statusText), { status: r.status });
   return j;
 }
 
@@ -93,11 +97,14 @@ async function resolve(projectArg) {
 }
 const clock = iso => { const d = new Date(iso); return Number.isFinite(+d) ? d.toTimeString().slice(0, 5) : ''; };
 // one note as the agent reads it: time, frames, chunks, text, narration and the paths of its pictures
-function noteLines(notes) {
+// p (optional): a film with several formats (G1) names each note's format (no "format" on a note = the default format)
+const fmtText = (n, p) => p?.formats?.length > 1 ? `  format: ${n.format || p.formats[0].id}${n.format ? '' : ' (default)'}` : '';
+const formatsText = p => p?.formats?.length > 1 ? p.formats.map((f, i) => `${f.id} ${f.w}x${f.h}${i ? '' : ' (default)'}`).join(', ') : '';
+function noteLines(notes, p = null) {
   const lines = [];
   for (const n of notes) {
     const fr = n.frames || (n.t2 != null && n.fps ? [Math.floor(n.t * n.fps + 1e-6), Math.floor(n.t2 * n.fps + 1e-6)] : null);
-    lines.push(`#${n.id} [${n.status === 'reopened' ? 'STILL THERE (the previous fix did not work)' : n.status}] ${TC(n.t)}${n.t2 != null ? '–' + TC(n.t2) : ''}  ${fr ? `RANGE frames ${fr[0]}–${fr[1]}${n.frame != null && n.frame !== fr[0] ? ` (drawing on frame ${n.frame})` : ''}` : `frame ${n.frame ?? '?'}`}${n.chunks ? `  chunks ${n.chunks.join(',')}` : ''}  ${n.kind}${n.layer ? '  layer: ' + n.layer : ''}  ${n.file === '~live' ? 'LIVE PREVIEW (no render — fix the code, do not render)' : 'file: ' + (n.file || '?')}${n.sentAt ? `  (sent with the button at ${clock(n.sentAt)})` : ''}`);
+    lines.push(`#${n.id} [${n.status === 'reopened' ? 'STILL THERE (the previous fix did not work)' : n.status}] ${TC(n.t)}${n.t2 != null ? '–' + TC(n.t2) : ''}  ${fr ? `RANGE frames ${fr[0]}–${fr[1]}${n.frame != null && n.frame !== fr[0] ? ` (drawing on frame ${n.frame})` : ''}` : `frame ${n.frame ?? '?'}`}${n.chunks ? `  chunks ${n.chunks.join(',')}` : ''}${fmtText(n, p)}  ${n.kind}${n.layer ? '  layer: ' + n.layer : ''}  ${n.file === '~live' ? 'LIVE PREVIEW (no render — fix the code, do not render)' : 'file: ' + (n.file || '?')}${n.sentAt ? `  (sent with the button at ${clock(n.sentAt)})` : ''}`);
     if (n.text) lines.push(`   "${n.text}"`);
     if (n.say) lines.push(`   narration at that moment: «${n.say}»`);
     if (n.images?.crop) lines.push(`   close-up: ${n.images.crop}`);
@@ -116,17 +123,32 @@ function noteAdvice(notes) {
   return out;
 }
 // what tl_wait got from the hub, as text the agent can act on
+const quote = t => `"${String(t).replace(/\s+/g, ' ').trim()}"`;
+const versionName = it => (it.file === '~live' ? 'the live preview' : it.version != null ? `v${it.version}${it.file ? ` (${it.file})` : ''}` : it.file || 'the current version') + (it.format ? `, format ${it.format}` : '');
 export function inboxText(p, items) {
   const lines = [`From the user in TakeLoop ("${p.title}", ${p.path}):`], notes = [];
+  let render = false;
   for (const it of items) {
-    if (it.type === 'notes') { lines.push('', `${it.notes.length} note${it.notes.length === 1 ? '' : 's'} sent with "Send to agent":`, ...noteLines(it.notes)); notes.push(...it.notes); }
-    else if (it.type === 'scene-note') { lines.push('', `A note on scene ${it.n} "${it.title}" (plan v${it.v}); the scene is now "change requested":`, ...noteLines(it.notes)); notes.push(...it.notes); }
+    if (it.type === 'notes') {
+      lines.push('', `${it.notes.length} note${it.notes.length === 1 ? '' : 's'} sent with "Send to ${BY_AGENT.title}":`, ...noteLines(it.notes, p)); notes.push(...it.notes);
+      if (it.text) lines.push('', `MESSAGE from the user (sent with these notes): ${quote(it.text)}`);
+    }
+    else if (it.type === 'scene-note') { lines.push('', `A note on scene ${it.n} "${it.title}" (plan v${it.v}); the scene is now "change requested":`, ...noteLines(it.notes, p)); notes.push(...it.notes); }
     else if (it.type === 'answer') lines.push('', `Answer to your question ${it.q} ("${it.question}"): ${it.label != null ? `"${it.label}"` : '(no option picked)'}${it.text ? ` — in their words: "${it.text}"` : ''}${it.changed ? ' (they changed an earlier answer)' : ''}`);
     else if (it.type === 'plan-approved') lines.push('', `The user APPROVED plan v${it.v} (${it.scenes} scene${it.scenes === 1 ? '' : 's'}, ${TC(it.seconds || 0)}). Build it now; mark built scenes with tl_plan({built:[…]}) and show the film with tl_live.`);
     else if (it.type === 'scene-approved') lines.push('', `The user approved scene ${it.n} "${it.title}" (plan v${it.v}). Leave it as it is.`);
+    else if (it.type === 'message') lines.push('', `MESSAGE from the user: ${quote(it.text || '')}`, 'Act on it (if it is a question, answer it in one sentence in the chat).');
+    else if (it.type === 'approve') lines.push('', `APPROVED: the user approved ${versionName(it)} as it is ("Looks good").${it.text ? ` In their words: ${quote(it.text)}` : ''}`,
+      'Set the project status to approved with tl_project({set:{status:"approved"}}), confirm it in one sentence, and ask whether to render or export it if they have not asked for that.');
+    else if (it.type === 'render-request') {
+      render = true;
+      lines.push('', `RENDER REQUESTED: the user asks you to render "${p.title}" now (${it.mode === 'partial' ? 'only the fixed parts' : 'full'}; they were looking at ${versionName(it)}).${it.text ? ` In their words: ${quote(it.text)}` : ''}`,
+        it.mode === 'partial' ? `Call tl_render({mode:"partial", notes:[${it.notes?.length ? it.notes.join(',') : 'the ids of the fixed notes'}], wait:true}) (re-renders only their chunks), then tell the user the new version is ready to check.` : `Call tl_render({mode:"full"${it.format ? `, format:"${it.format}"` : ''}, wait:true}), then tell the user the new version is ready to check.`);
+    }
+    else if (it.type === 'continue') lines.push('', `CONTINUE: the user says go ahead with what you proposed or were doing.${it.text ? ` In their words: ${quote(it.text)}` : ''}`);
   }
   if (notes.length) lines.push(...noteAdvice(notes));
-  lines.push('', 'When you have acted on all of this, call tl_wait again (do not end your turn while the user is reviewing in TakeLoop). Render only when the user asks.');
+  lines.push('', `When you have acted on all of this, call tl_wait again (do not end your turn while the user is reviewing in TakeLoop).${render ? ' After this render, render again only when the user asks.' : ' Render only when the user asks.'}`);
   return lines.join('\n');
 }
 const FAM = { A: 'chunked (partial re-renders available)', B: 'worker parts', C: 'segments', studio: '3D studio scene', hyperframes: 'HyperFrames composition', otomasyon: 'text-to-video pipeline', snipp: 'Snipp', media: 'video folder', code: 'code (no chunked render script)', other: 'other' };
@@ -140,32 +162,47 @@ export const TOOLS = {
       open: z.boolean().optional().describe('false = only check, do not open a window'),
     },
     run: async a => {
-      const p = await resolve(a.project);
+      const { p, adopted } = await resolveOrAdopt(a.project, null, resolve, call);
       const li = await call('GET', `/api/project/${p.id}/live`);   // also starts watching the code for changes
+      if (!li.ok && li.type !== 'hyperframes' && latestOf(p)) return [adopted, await showLatest(p, a.open, call)].filter(Boolean).join('\n');   // a rendered or edited video, no live code
       if (!li.ok && li.type === 'hyperframes') return `The live preview could not open: ${li.reason}`;   // a HyperFrames film needs no renderOut of its own
       if (!li.ok) return `The live preview could not open: ${li.reason}\nWhat it needs (docs/PROJECT-CONTRACT.md): the page defines window.renderOut(t), which draws second t synchronously on fixed-size canvases, and sets window.READY = true when ready; the sound in audio/mix.wav. Anything different goes in ${liveMetaFile(p)} → live: {page, audio, dur, fps}.`;
       let how = 'none';
       if (a.open !== false) how = (await call('POST', '/api/show', { hash: `#/review/${p.id}/~live` })).how;
       return [
+        adopted,
         `Live preview ready: "${p.title}" · ${li.page} · ${li.fps} fps · ${TC(li.dur)} (length from: ${li.durFrom}) · sound: ${li.audioName || 'none'}`,
         li.type === 'hyperframes' ? `HyperFrames composition "${li.compositionId}" · ${li.w}x${li.h} · runtime ${li.runtime?.version || '?'} (${li.runtime?.source})${li.runtime?.pinMissing ? ` · the film pins hyperframes@${li.runtime.pinned}, which is not on this PC, so the preview uses ${li.runtime.version}` : ''}` : '',
         how === 'window' ? 'The open TakeLoop window switched to this film.' : how === 'opened' ? 'A TakeLoop window opened.' : '',
-        'Do not render. Tell the user in one sentence (in their language): watch it in TakeLoop, leave notes on the frames and press "Send to agent". Then call tl_wait instead of ending your turn: it returns their notes, answers and approvals. Fix the code (the preview reloads itself), mark each note with tl_note_update, call tl_wait again. Render with tl_render only when the user asks for a render. (If the user pastes a "TakeLoop: N notes" message into the chat instead, get them with tl_notes.)',
+        `Do not render. Tell the user in one sentence (in their language): watch it in TakeLoop, leave notes on the frames and press "Send to ${BY_AGENT.title}" (or "Looks good" / "Render this" / a message). Then call tl_wait instead of ending your turn: it returns their notes, answers and approvals. Fix the code (the preview reloads itself), mark each note with tl_note_update, call tl_wait again. Render with tl_render only when the user asks for a render. (If the user pastes a "TakeLoop: N notes" message into the chat instead, get them with tl_notes.)`,
         li.undeclaredFonts?.length ? `Fonts: ${li.undeclaredFonts.slice(0, 6).map(f => `"${f.family}" (${f.file})`).join(', ')} ha${li.undeclaredFonts.length === 1 ? 's' : 've'} no @font-face or font link in the film. TakeLoop does not run the HyperFrames CLI's font injection, so the preview and the render use a fallback font: add an @font-face with a woff2 in assets/ (or a Google Fonts <link>) for each.` : '',
         li.durFrom === 'default' ? 'The film length is unknown (60 s assumed): save it with tl_project({set:{render:{env:{DUR:"…"}}}}).' : '',
       ].filter(Boolean).join('\n');
     },
   },
+  // the user asked to open TakeLoop: its desktop window when installed (server/window.js), else a browser window
+  tl_open: {
+    description: 'Open TakeLoop for the user, or bring its open window to the front: TakeLoop\'s own desktop window when installed, otherwise a browser window. Call it when the user says "open TakeLoop". Optional page: a TakeLoop page ("#/renders", "#/settings") or a film (folder, name or id) to open on its review.',
+    schema: { page: z.string().optional().describe('A "#/…" page, or a film folder, name or id (its review). Default: TakeLoop as it is.') },
+    run: async a => {
+      let hash;
+      if (a.page) hash = a.page.startsWith('#/') ? a.page : `#/review/${(await resolve(a.page)).id}`;
+      const r = await call('POST', '/api/show', hash ? { hash } : { focus: true });
+      const where = r.via === 'desktop' ? 'TakeLoop\'s desktop window' : r.via === 'browser' ? 'a browser window' : 'TakeLoop';
+      return r.how === 'window' ? (r.via === 'desktop' ? `TakeLoop's desktop window is open and in front${hash ? ' on ' + hash : ''}.` : `The open TakeLoop window ${hash ? 'shows ' + hash : 'is already open'}.`) : r.how === 'opened' ? `Opened ${where}${hash ? ' on ' + hash : ''}.` : 'No window was opened (TAKELOOP_NO_WINDOW is set for this hub).';
+    },
+  },
   tl_check: {
-    description: 'Self-check a film BEFORE tl_live, without rendering: HyperFrames lint + check (HyperFrames films), two frames a second from the live page (blank frames, frozen stretches of about 3 s or more), text inside the platform\'s safe-zone masks (HyperFrames), sound loudness (target -14 LUFS ±2, true peak at most -1 dBTP, clipping) and length against the platform limit. Returns a checklist (pass / warn / fail / skip) and keeps it as the film\'s last check. Fix every fail before tl_live, or tell the user why it stays. Takes from a few seconds to four minutes at most; frame checks are skipped while a render runs. If the call ends before the check, call tl_check again with the same platform: it joins the running check.',
+    description: 'Self-check a film BEFORE tl_live, without rendering: HyperFrames lint + check (HyperFrames films), two frames a second from the live page (blank frames, frozen stretches of about 3 s or more), text inside the platform\'s safe-zone masks (HyperFrames), sound loudness (target -14 LUFS ±2, true peak at most -1 dBTP, clipping) and length against the platform limit. Returns a checklist (pass / warn / fail / skip) and keeps it as the film\'s last check. Fix every fail before tl_live, or tell the user why it stays. Takes from a few seconds to four minutes at most; frame checks are skipped while a render runs. If the call ends before the check, call tl_check again with the same platform and format: it joins the running check.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
-      platform: z.string().optional().describe('Safe zones and length limit of: ig-reels, ig-stories, ig-feed-4x5, tiktok, yt-shorts, fb-reels, yt-16x9 (ui/safezones/zones.json). Default: from the frame size (9:16 → ig-reels, 4:5 → ig-feed-4x5, 16:9 → yt-16x9).'),
+      platform: z.string().optional().describe('Safe zones and length limit of: ig-reels, ig-stories, ig-feed-4x5, ig-feed-1x1, tiktok, yt-shorts, fb-reels, yt-16x9 (ui/safezones/zones.json). Default: from the frame size (9:16 → ig-reels, 4:5 → ig-feed-4x5, 1:1 → ig-feed-1x1, 16:9 → yt-16x9).'),
+      format: z.string().optional().describe('Film with formats only: the format id to check (its frame size and layout, window.__format). Default: the default (first) format.'),
     },
     run: async a => {
       const p = await resolve(a.project);
       let r;
-      try { r = await call('POST', `/api/project/${p.id}/check`, { platform: a.platform }, checkWaitMs()); }
+      try { r = await call('POST', `/api/project/${p.id}/check`, { platform: a.platform, format: a.format }, checkWaitMs()); }
       catch (e) {
         if (!isTimeout(e)) throw e;
         return `The check of "${p.title || p.name}" is still running on the TakeLoop hub (it stops within 4 minutes). Call tl_check again with the same arguments: the call joins the running check and returns its checklist. The last finished result is also at GET /api/project/${p.id}/check.`;
@@ -178,6 +215,26 @@ export const TOOLS = {
         ...r.items.map(i => `[${mark[i.status] || i.status}] ${i.id}${i.at != null ? ` @${TC(i.at)}` : ''} — ${i.detail}`),
         fails ? `Fix the ${fails} failing check${fails === 1 ? '' : 's'} and run tl_check again before tl_live; if one cannot or should not be fixed, tell the user why when you open the preview.` : 'No failures: open the film with tl_live. Mention any warning you left as it is in one sentence.',
       ].filter(Boolean).join('\n');
+    },
+  },
+  tl_export: {
+    description: 'Export pack of a finished film, never a render: writes <outputs>/<date>/<film title>/ with one MP4 per platform preset (H.264 High + AAC 48 kHz, +faststart; letterboxed, never cropped, unless the film has a render of that format), cover.jpg (frame t), one .srt per words*.json language, caption.md (a template YOU fill in afterwards), CREDITS.md (from the film\'s sources.json) and export.json. Only when the user asks for an export / posting files. Runs one export at a time and waits while a render runs; if the call ends first, call tl_export again with the same arguments: it joins the running export (or returns its result); different arguments while one runs are refused (409): wait, then export again.',
+    schema: {
+      project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
+      presets: z.array(z.string()).optional().describe('Any of ig-reels, tiktok, yt-shorts, yt-16x9, ig-feed-1x1, ig-feed-4x5, wa-status, master (server/export-presets.json). Default: ig-reels, yt-16x9, master, plus the preset matching each format shape (a 1:1 format adds ig-feed-1x1, a 4:5 one ig-feed-4x5).'),
+      version: z.number().optional().describe('Version number to export (vN). Default: the newest.'),
+      cover: z.object({ t: z.number().describe('Second of the film for the cover picture') }).optional().describe('Default: a third of the way in'),
+    },
+    run: async a => {
+      const p = await resolve(a.project);
+      let st = await call('POST', `/api/project/${p.id}/export`, { presets: a.presets, version: a.version, cover: a.cover });
+      const end = Date.now() + checkWaitMs();
+      while (['queued', 'running'].includes(st.state) && Date.now() < end - 2000) {
+        const secs = Math.max(1, Math.min(60, Math.round((end - Date.now()) / 1000) - 2));
+        st = await call('GET', `/api/project/${p.id}/export?wait=${secs}`, null, (secs + 30) * 1000);
+      }
+      if (st.text) return st.text;
+      return `The export of "${p.title || p.name}" is still running on the TakeLoop hub (${st.step || st.state}${st.dir ? `, folder ${st.dir}` : ''}). Call tl_export again with the same arguments: it joins the running export and returns the result.`;
     },
   },
   tl_workspace: {
@@ -198,10 +255,10 @@ export const TOOLS = {
     },
   },
   tl_project: {
-    description: 'Find this project in TakeLoop (project folder, name or id). Gives its status, versions, open notes and render recipe (DUR, chunk length). `set` saves title / status / render recipe; render.mux is an ffmpeg argument array with {video} and {out} placeholders.',
+    description: 'Find this project in TakeLoop (project folder, name or id). Gives its status, versions, open notes and render recipe (DUR, chunk length). `set` saves title / status / render recipe / formats; render.mux is an ffmpeg argument array with {video} and {out} placeholders. formats: the frame shapes of one film, e.g. [{id:"reel",w:1080,h:1920},{id:"square",w:1080,h:1080}] (the first is the default; ids: lower case, digits, "-"; null removes them); the page lays out from window.__format = {id,w,h} (docs/PROJECT-CONTRACT.md "Formats").',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
-      set: z.object({ title: z.string().optional(), status: z.enum([...PROJECT_STATUSES, ...PROJECT_STATUS_ALIASES]).optional().describe('in-progress | review | revision | approved | published | archived | done'), render: z.object({ script: z.string().optional(), workers: z.number().optional(), env: z.record(z.string(), z.string()).optional(), mux: z.array(z.string()).optional() }).optional() }).optional(),
+      set: z.object({ title: z.string().optional(), status: z.enum([...PROJECT_STATUSES, ...PROJECT_STATUS_ALIASES]).optional().describe('in-progress | review | revision | approved | published | archived | done'), render: z.object({ script: z.string().optional(), workers: z.number().optional(), env: z.record(z.string(), z.string()).optional(), mux: z.array(z.string()).optional() }).optional(), formats: z.array(z.object({ id: z.string(), w: z.number(), h: z.number(), label: z.string().optional() })).nullable().optional().describe('Formats (G1): [{id, w, h, label?}], the first is the default; null removes them'), brand: z.string().nullable().optional().describe('A brand kit name from tl_brand (the page gets window.__brand); null removes it') }).optional(),
     },
     run: async a => {
       let p = await resolve(a.project);
@@ -213,6 +270,8 @@ export const TOOLS = {
         `Project: ${p.title} (id ${p.id})  ·  ${p.path}`,
         `Kind: ${FAM[p.family] || p.family}  ·  status: ${projectStatus(p.status)}${p.statusAuto ? ' (automatic)' : ''}`,
         rc ? `Render: ${rc.hfTemplate ? "TakeLoop's HyperFrames template (templates/hyperframes-film/render.js)" : rc.script || 'make.mjs'}, ${rc.fps} fps${rc.chunkSec ? `, ${rc.chunkSec} s chunks (${rc.chunks ?? '?'} chunks)` : ''}${rc.env?.DUR ? `, DUR=${rc.env.DUR}${rc.durInferred ? ' (worked out from the chunks)' : ''}` : ''}${rc.mux ? ', own sound recipe (render.mux)' : ', sound: the previous final\'s track, else the film\'s own audio file'}` : '',
+        p.formats?.length > 1 ? `Formats: ${formatsText(p)} · renders: <base>_vN.mp4 for the default, <base>_<id>_vN.mp4 for the others; tl_render({format:"<id>"}) or {formats:"all"}` : '',
+        p.brand || p.template ? `${p.brand ? `Brand kit: ${p.brand} (tl_brand({name:"${p.brand}"}))` : ''}${p.brand && p.template ? '  ·  ' : ''}${p.template ? `made from template "${p.template}" (fields in vars.json)` : ''}` : '',
         `Latest video: ${p.latest || '—'}  ·  folder ${GB(p.sizes?.total || 0)}`,
         vs.length ? 'Latest versions: ' + vs.map(v => `v${v.v} ${v.file}${v.changedRanges ? ` (changed: ${v.changedRanges.map(([x, y]) => TC(x) + '–' + TC(y)).join(', ')})` : ''}`).join(' | ') : '',
         `Notes: ${open.length} open / ${(p.notes || []).length} total${open.length ? ' → get them with tl_notes' : ''}`,
@@ -234,8 +293,9 @@ export const TOOLS = {
       if (!notes.length) return `No ${st === 'open' ? 'open ' : ''}notes on "${p.title}".`;
       if (a.take !== false) for (const n of notes) if (isOpen(n)) await call('POST', `/api/project/${p.id}/note/${n.id}`, { status: 'claude', by: 'claude' });
       const sent = notes.filter(n => n.sentAt && isOpen(n)).length;
-      const lines = [`"${p.title}" (${p.path}) — ${notes.length} note${notes.length === 1 ? '' : 's'}${sent ? ` (${sent} sent to you with TakeLoop's "Send to agent" button)` : ''}:`];
-      lines.push(...noteLines(notes), ...noteAdvice(notes));
+      const lines = [`"${p.title}" (${p.path}) — ${notes.length} note${notes.length === 1 ? '' : 's'}${sent ? ` (${sent} sent to you with TakeLoop's "Send to ${BY_AGENT.title}" button)` : ''}:`];
+      lines.push(...noteLines(notes, p), ...noteAdvice(notes));
+      if (p.formats?.length > 1) lines.push('', `This film has formats (${formatsText(p)}); a note belongs to the format it was written on. Fix it so every format still lays out well (the page reads window.__format).`);
       return lines.join('\n');
     },
   },
@@ -283,7 +343,7 @@ export const TOOLS = {
   },
 
   tl_wait: {
-    description: 'Wait for the user in TakeLoop instead of ending your turn: returns as soon as they send notes ("Send to agent"), answer a question (tl_ask), approve the plan or a scene, or leave a note on a scene (tl_plan) — with note ids, timecodes and frame-picture paths, like tl_notes. Each thing comes back once. If nothing comes within `seconds`, it says so: then call it again. Use it after tl_live, tl_plan and tl_ask, and after fixing notes.',
+    description: 'Wait for the user in TakeLoop instead of ending your turn: returns as soon as they send notes ("Send to <agent>"), send a MESSAGE, press "Looks good" (APPROVED: set status approved with tl_project, confirm, ask about render/export), "Render this" (RENDER REQUESTED: tl_render) or "Continue", answer a question (tl_ask), approve the plan or a scene, or leave a note on a scene (tl_plan) — with note ids, timecodes and frame-picture paths, like tl_notes. Each thing comes back once. If nothing comes within `seconds`, it says so: then call it again. Use it after tl_live, tl_plan and tl_ask, and after fixing notes.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       seconds: z.number().optional().describe('How long to wait at most (default: safely under this agent\'s tool time limit)'),
@@ -303,6 +363,7 @@ export const TOOLS = {
           if (extra.signal?.aborted) return 'Cancelled.';
           const secs = Math.max(1, Math.min(100, Math.round((end - Date.now()) / 1000)));
           const r = await call('GET', `/api/project/${p.id}/wait?seconds=${secs}&agent=${encodeURIComponent(agent)}`, null, (secs + 30) * 1000, extra.signal || null);
+          if (r.items?.some(it => it.type === 'stopped')) { await takeStop(call, p.id); return STOP_TEXT; }   // Stop pressed while waiting
           if (r.items?.length) return inboxText(p, r.items);
         }
         return 'Nothing from the user yet; call tl_wait again.';
@@ -324,6 +385,8 @@ export const TOOLS = {
       notes: z.array(z.number()).optional().describe('Note numbers (partial)'),
       seconds: z.array(z.tuple([z.number(), z.number()])).optional().describe('[[start,end]] in seconds (partial)'),
       chunks: z.array(z.number()).optional().describe('Chunk numbers (partial)'),
+      format: z.string().optional().describe('A film with formats: the format id to render (default: the format the given notes were written on, else the first, default format)'),
+      formats: z.literal('all').optional().describe('"all": one job per format, run one after another (partial: a format with no chunks yet renders in full)'),
       env: z.record(z.string(), z.string()).optional(),
       copyTo: z.string().optional().describe('Also copy the result into this folder when done (full path); the original stays in the project'),
       workers: z.number().optional(),
@@ -334,9 +397,10 @@ export const TOOLS = {
     },
     run: async a => {
       const p = await resolve(a.project);
-      const j = await call('POST', '/api/jobs', { project: p.id, mode: a.mode || 'partial', notes: a.notes, seconds: a.seconds, chunks: a.chunks, env: a.env, workers: a.workers, cmd: a.cmd, output: a.output, note: a.note, copyTo: a.copyTo, session: BY_AGENT });
-      const head = `Job ${j.id} queued (position ${j.position}) · ${j.mode}${j.chunks ? ` · ${j.chunks.length} chunk${j.chunks.length === 1 ? '' : 's'} (${j.chunks.join(',')}) = ${j.changedRanges.map(([x, y]) => TC(x) + '–' + TC(y)).join(', ')}` : ''}` +
+      const j = await call('POST', '/api/jobs', { project: p.id, mode: a.mode || 'partial', notes: a.notes, seconds: a.seconds, chunks: a.chunks, format: a.format, formats: a.formats, env: a.env, workers: a.workers, cmd: a.cmd, output: a.output, note: a.note, copyTo: a.copyTo, session: BY_AGENT });
+      const head = `Job ${j.id} queued (position ${j.position}) · ${j.mode}${j.format && !(j.jobs?.length > 1) ? ` · format ${j.format}` : ''}${j.promoted ? ` (${j.promoted})` : ''}${j.chunks ? ` · ${j.chunks.length} chunk${j.chunks.length === 1 ? '' : 's'} (${j.chunks.join(',')}) = ${j.changedRanges.map(([x, y]) => TC(x) + '–' + TC(y)).join(', ')}` : ''}` +
         (j.ramNote ? `\n${j.ramNote} → Tell the user this in one sentence; never close the program yourself.` : '');
+      if (j.jobs?.length > 1) return head + `\n${j.jobs.length} jobs, one per format, run one after another: ${j.jobs.map(x => `${x.id} (${x.format}, ${x.mode})`).join(', ')}.` + (a.wait ? '\n' + (await Promise.all(j.jobs.map(x => TOOLS.tl_job.run({ id: x.id, wait: true })))).join('\n\n') : '\nWait for each with tl_job({id, wait:true}).');
       if (j.needsApproval) return head + '\nThis is a custom command, so it does NOT run until the user approves it in TakeLoop (Renders page: it shows the command with Approve / Cancel). Tell the user that now, in one sentence, then check with tl_job({id:"' + j.id + '", wait:true}).';
       if (!a.wait) return head + '\nWait with tl_job({id:"' + j.id + '", wait:true}).';
       return head + '\n' + await TOOLS.tl_job.run({ id: j.id, wait: true });
@@ -361,8 +425,13 @@ export const TOOLS = {
 
   tl_register_version: {
     description: 'Register a video made outside TakeLoop\'s queue as this project\'s new version (with the seconds that changed).',
-    schema: { project: z.string().optional(), file: z.string(), note: z.string().optional(), changedRanges: z.array(z.tuple([z.number(), z.number()])).optional(), notes: z.array(z.number()).optional(), kind: z.enum(['final', 'preview']).optional() },
-    run: async a => { const p = await resolve(a.project); const r = await call('POST', `/api/project/${p.id}/version`, { ...a, session: BY_AGENT }); return `Registered: v${r.v} ${r.file}`; },
+    schema: { project: z.string().optional(), file: z.string(), format: z.string().optional().describe('A film with formats: the format of this video (default: the default format)'), note: z.string().optional(), changedRanges: z.array(z.tuple([z.number(), z.number()])).optional(), notes: z.array(z.number()).optional(), kind: z.enum(['final', 'preview']).optional() },
+    run: async a => {
+      const { p, adopted } = await resolveOrAdopt(a.project, a.file, resolve, call);
+      const file = adopted && !path.isAbsolute(a.file) ? path.resolve(process.cwd(), a.file) : a.file;   // a folder just adopted: relative to the working folder
+      const r = await call('POST', `/api/project/${p.id}/version`, { ...a, file, session: BY_AGENT });
+      return [adopted, r.duplicate ? `Already registered: v${r.v} ${r.file} is this file as it is now (no new version; your notes and summary were added to v${r.v}).` : `Registered: v${r.v} ${r.file}`, 'Show it to the user with tl_live (it opens the new version when the film has no live code), then call tl_wait.'].filter(Boolean).join('\n');
+    },
   },
 
   tl_finish: {
@@ -388,3 +457,7 @@ export const TOOLS = {
     },
   },
 };
+// brand kits and templates live in their own files (server/tools-brand.js, server/tools-template.js)
+Object.assign(TOOLS, brandTools({ call, z }), templateTools({ call, resolve, z }));
+// the Stop button (server/tools-stop.js): a pending stop answers STOPPED instead of acting
+guardTools(TOOLS, call);

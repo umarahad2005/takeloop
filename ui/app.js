@@ -13,7 +13,12 @@ import { nowPage } from './now.js';
 import { filesPage } from './files.js';
 import { openFinishDialog, openFinishAll } from './finish.js';
 import { skillsPage } from './skills.js';
+import { dictationSection } from './dictate-settings.js';
+import { typingIn, navigationHeld, navigateDecision } from './nav-hold.js';
+import { brandsPage } from './brands.js';
+import { templatesPage } from './templates.js';
 import { initLeftovers, headline, ruleLine } from './leftovers.js';
+import { initUpdates, updateSettings } from './updates.js';
 import { workingFilms } from './activity-view.js';
 initShell();   // the rail and top bar exist before anything below writes into them
 
@@ -49,7 +54,7 @@ export function AGO(ms) {
   if (d < 86400 * 30) return Math.floor(d / 86400) + ' days ago';
   return new Date(typeof ms === 'number' ? ms : Date.parse(ms)).toLocaleDateString('en-US', { day: 'numeric', month: 'short', year: 'numeric' });
 }
-export function toast(msg, err) { const el = h('div', { class: err ? 'err' : '' }, msg); $('#toast').append(el); setTimeout(() => el.remove(), err ? 7000 : 4000); }
+export function toast(msg, err, ms) { const el = h('div', { class: err ? 'err' : '' }, msg); $('#toast').append(el); setTimeout(() => el.remove(), ms || (err ? 7000 : 4000)); return el; }
 export function confirmBox(title, body, okText = 'OK') {
   return new Promise(res => {
     const bg = h('div', { class: 'modal-bg' }, h('div', { class: 'modal' }, h('h1', {}, title), body,
@@ -77,7 +82,10 @@ es.addEventListener('open', () => { clearTimeout(downTimer); downTimer = null; i
 // no pop-up messages for things the user did not just do: lists and badges update silently
 let userScan = false, uiVersion = null, reloadPending = false;
 export const markUserScan = () => { userScan = true; };
-const busyWriting = () => !!document.querySelector('.composer, .rv2-composer, .rv2-drafts:not([hidden]), .nc textarea, .textin:not([hidden])');
+// a note, a drawing, a dictation or a message being written (never reload or jump away then): the note composers, a focused
+// text box, a typed but unsent message to the agent in a box on screen (a closed drawer keeps its draft, hidden), and what pages register (ui/nav-hold.js: the review draft, dictation)
+const busyWriting = () => !!document.querySelector('.composer, .rv2-composer, .rv2-drafts:not([hidden]), .nc textarea, .textin:not([hidden])')
+  || typingIn(document.activeElement) || [...document.querySelectorAll('textarea.say-msg')].some(t => t.value.trim() && t.getClientRects().length) || navigationHeld();
 function reloadWhenIdle() {
   if (busyWriting()) { reloadPending = true; return; }   // never lose a note being written
   location.reload();
@@ -144,10 +152,14 @@ function refreshNewCount(n) {
 window.__vhNewCount = refreshNewCount;
 refreshNewCount(); setInterval(() => refreshNewCount(), 60000);
 // Claude asked to show a page (tl_live): go there, unless a note is being written
+// (a video auto-opened from the Claude Code hook says so: "New video ready: <film> — Open")
 es.addEventListener('navigate', e => {
-  let d = null; try { d = JSON.parse(e.data); } catch { } if (!d?.hash || location.hash === d.hash) return;
-  if (busyWriting()) { toast(h('span', {}, `${agentName()} wants to open a page. After saving your note: `, h('a', { href: d.hash }, 'open'))); return; }
-  location.hash = d.hash; try { window.focus(); } catch { }
+  let d = null; try { d = JSON.parse(e.data); } catch { }
+  const r = navigateDecision(d, { current: location.hash, busy: busyWriting(), agent: agentName() });
+  if (r.action === 'go') { location.hash = r.hash; try { window.focus(); } catch { } return; }
+  if (r.action !== 'toast') return;
+  for (const old of document.querySelectorAll('#toast .nav-toast')) old.parentElement?.remove();   // only the newest page waits (the whole toast box)
+  const el = toast(h('span', { class: 'nav-toast' }, r.text, h('a', { href: r.hash, class: 'nav-open', onclick: () => setTimeout(() => el.remove(), 0) }, r.link)), false, 20000);
 });
 // new projects from other chats: rescan when the window comes back to the front (the hub skips it if it scanned < 1 min ago)
 const softScan = () => { if (document.visibilityState === 'visible') fetch('/api/scan?soft=1', { method: 'POST' }).catch(() => { }); };
@@ -177,7 +189,7 @@ function updateLive() {
 }
 
 // ---------- router
-const pages = { now: nowPage, skills: skillsPage, files: filesPage, plan: planPage, outputs: outputsPage, projects: projectsPage, p: projectPage, review: reviewPage, renders: rendersPage, disk: diskPage, settings: settingsPage };
+const pages = { now: nowPage, skills: skillsPage, brands: brandsPage, templates: templatesPage, files: filesPage, plan: planPage, outputs: outputsPage, projects: projectsPage, p: projectPage, review: reviewPage, renders: rendersPage, disk: diskPage, settings: settingsPage };
 let cleanup = null, renderGen = 0;
 async function render() {
   await agentReady;
@@ -196,7 +208,7 @@ async function render() {
 }
 const agentReady = api('/api/config').then(c => { setAgentName(c.agentName); setSystemCapabilities(c.capabilities); }).catch(() => {});
 window.addEventListener('hashchange', render);
-render().finally(() => setTimeout(() => { loadActivity(); initLeftovers(); }, 0));
+render().finally(() => setTimeout(() => { loadActivity(); initLeftovers(); initUpdates(); }, 0));
 
 // ---------- first run: no projects yet → where films go, the example film, adding a folder
 async function welcomePanel() {
@@ -390,6 +402,7 @@ async function projectPage(page, id) {
         liveBtn,
         latest ? h('button', { class: 'primary', title: 'Watch the latest video and leave notes', onclick: () => location.hash = `#/review/${id}/${encodeURIComponent(latest.rel)}` }, ic('eye', 'Review latest video')) : null,
         h('button', { title: p.path, onclick: () => openFolder(id) }, ic('folder', 'Open folder')),
+        latest || p.outputs.some(o => o.role === 'final' || o.role === 'web') ? h('button', { title: 'One MP4 per platform, cover, captions, caption.md and credits in the outputs folder', onclick: () => import('./export.js').then(m => m.openExportDialog(p)).catch(e => toast('Could not open the export: ' + e.message, true)) }, ic('upload', 'Export…')) : null,
         p.group || p.rootType === 'media' || p.studio ? null : h('button', { 'data-clean': '1', title: 'The film is done: review what it no longer needs and tidy its folder', onclick: () => openFinishDialog(id, { after: () => render() }) }, ic('broom', 'Finish film…')),
         h('button', { title: 'Measure this film again', onclick: async () => { await api(`/api/project/${id}/rescan`, { method: 'POST' }); render(); } }, ic('refresh', 'Rescan')),
         h('button', { class: 'ghost danger', title: `Remove from the list or send the folder to the ${trashName()}`, onclick: () => removeProject(p, () => { location.hash = '#/'; }) }, ic('trash', 'Remove…')))),
@@ -820,6 +833,14 @@ async function settingsPage(page) {
   } });
   page.append(h('h2', {}, 'Agent activity'), h('label', { class: 'check-row' }, actBox, h('span', {}, h('b', {}, 'Show agent activity'),
     h('span', { class: 'dim' }, ' · The Now page and the Skills page’s “used in” films read the session files Claude Code and Codex already write on this computer. It never asks an agent anything, costs no tokens, and nothing leaves this PC.'))));
+  // ---- auto-open (server/autoopen.js): the Claude Code hook's videos open here; saved at once
+  const autoBox = h('input', { type: 'checkbox', checked: c.autoOpen !== false, onchange: async e => {
+    const on = e.target.checked;
+    try { await api('/api/config', { method: 'POST', body: { autoOpen: on } }); toast(on ? 'New videos from Claude open in TakeLoop' : 'New videos from Claude no longer open by themselves'); }
+    catch (err) { e.target.checked = !on; toast('Could not save: ' + err.message, true); }
+  } });
+  page.append(h('label', { class: 'check-row' }, autoBox, h('span', {}, h('b', {}, 'Open new videos from Claude automatically'),
+    h('span', { class: 'dim' }, ' · When Claude Code renders or edits a video (with the hook setup adds), TakeLoop registers it as a new version and opens the film, at most once per film every 2 minutes. A film outside your folders is added as a project folder.'))));
   // ---- render leftovers: the banner's question (server/leftovers.js) and when old chunks count; saved at once
   const saveNow = async (patch, ok, undo) => { try { await api('/api/config', { method: 'POST', body: patch }); toast(ok); } catch (err) { undo(); toast('Could not save: ' + err.message, true); } };
   const askBox = h('input', { type: 'checkbox', checked: c.autoCleanPrompt !== false, onchange: e => { const on = e.target.checked; saveNow({ autoCleanPrompt: on }, on ? 'TakeLoop will ask about render leftovers' : 'TakeLoop will no longer ask about render leftovers', () => { e.target.checked = !on; }); } });
@@ -830,6 +851,17 @@ async function settingsPage(page) {
       h('span', { class: 'dim' }, ` · After a scan, after each finished render and every 6 hours, TakeLoop looks for silent intermediate renders, copies the render script made, replaced chunks, temporary files and old chunks, and asks with a strip at the top of the window when they would free ${c.autoCleanMinMB ?? 500} MB or more. Nothing is moved until you click; files go to the ${trashName()}.`))),
     h('div', { class: 'row', style: { marginTop: '10px', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } }, h('span', {}, 'Chunks of a film count as leftovers after'), days, h('span', {}, 'days without a render'),
       h('span', { class: 'dim', style: { fontSize: '12.5px' } }, '(the film stays and a full render still works; a partial re-render needs them)')));
+  // ---- which window shows TakeLoop (the agent's live preview, open.cmd / open.sh, the shortcut); saved at once
+  const desk = c.integrations?.desktop || {};
+  const winSel = h('select', { 'aria-label': 'Open TakeLoop in', onchange: e => { const v = e.target.value, was = c.window || 'auto'; c.window = v; saveNow({ window: v }, v === 'desktop' ? 'TakeLoop opens in its desktop window' : v === 'browser' ? 'TakeLoop opens in a browser window' : 'TakeLoop picks the window by itself', () => { c.window = was; e.target.value = was; }); } },
+    [['auto', 'Automatic (desktop window when installed)'], ['desktop', 'Desktop window'], ['browser', 'Browser window']].map(([v, t]) => h('option', { value: v, selected: (c.window || 'auto') === v }, t)));
+  page.append(h('h2', {}, 'Window'),
+    h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', flexWrap: 'wrap' } }, h('span', {}, 'Open TakeLoop in'), winSel),
+    h('p', { class: 'dim', style: { fontSize: '12.5px', marginBottom: 0 } }, desk.ok
+      ? 'The desktop window is installed. An open TakeLoop window comes to the front when your agent shows a film; no second window opens.'
+      : desk.why && !/is not installed/.test(desk.why) ? desk.why + ' Until then TakeLoop opens in a browser window.'
+      : h('span', {}, 'The desktop window is not installed, so TakeLoop opens in a browser window. To install it (downloads Electron, about 100 MB): ', h('code', {}, 'cd desktop && npm install && npm start'), ' in the TakeLoop folder (the first start downloads Electron), or run setup again with ', h('code', {}, '--desktop yes'), '.')));
+  page.append(updateSettings(c));   // Updates (git clones only; ui/updates.js)
   const roots = c.roots.map(r => ({ ...r }));
   const list = h('div', {});
   const draw = () => {
@@ -865,7 +897,10 @@ async function settingsPage(page) {
     okRow('Browser for renders', !!I.browser, I.browser || 'no Chrome, Chromium or Edge found — renders need a native browser (Snap/Flatpak browsers are not supported)'),
     okRow('Render protection', true, c.capabilities?.cpuAffinity === false ? (c.capabilities.cpuLimitReason || 'CPU limit not available on this system') + '; priority and RAM protection remain available' : 'built in (CPU limit, low priority, RAM slow mode)'),
     okRow('Ready-made sound effects', I.sfx?.ok, I.sfx?.ok ? 'available' : I.sfx?.why || 'not available'),
-    okRow('HyperFrames', I.hyperframes?.ok, I.hyperframes?.ok ? `${I.hyperframes.version || 'found'} · ${I.hyperframes.path}` : I.hyperframes?.why || 'not found')));
+    okRow('HyperFrames', I.hyperframes?.ok, I.hyperframes?.ok ? `${I.hyperframes.version || 'found'} · ${I.hyperframes.path}` : I.hyperframes?.why || 'not found'),
+    okRow('Desktop window', I.desktop?.ok, I.desktop?.ok ? `installed${I.desktop.use === 'desktop' ? ' · in use' : ' · not in use (Window: browser)'}` : I.desktop?.why || 'not installed')));
+  page.append(...dictationSection(c));   // Settings → Dictation (ui/dictate-settings.js)
+
   page.append(h('h2', {}, 'Workspace'), h('div', { class: 'sub' }, 'The folder chosen in setup: the default home of every folder below (films, outputs, sounds, archive). Each folder can still be changed on its own here.'),
     h('div', { class: 'row', style: { marginTop: '6px' } }, h('span', { class: 'mono' }, c.workspace || '—')),
     h('h2', {}, 'Render speed'), h('div', { class: 'sub' }, 'The encoder for films whose render script reads TAKELOOP_ENCODER (every film made from the template). Automatic uses the graphics card when it can, with the same picture quality as the processor. Saved at once; the render dialog can still pick another one for a single render.'),

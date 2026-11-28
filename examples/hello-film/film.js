@@ -4,12 +4,17 @@
 //   window.renderOut(t)  draws second t of the film, synchronously, on the fixed-size canvas (1920x1080)
 //   window.READY = true  once everything the drawing needs is loaded
 //   window.VH_SCENES     (optional) the film's scenes, shown on TakeLoop's timeline
+// Formats (optional): with "formats" in .takeloop/project.json (9:16, 1:1, 16:9 ...) TakeLoop sets window.__format =
+// { id, w, h } before this script runs, in the live preview and in the render. The film sizes its canvas from it and
+// lays out in proportions of W and H, with sizes scaled by U (1 at 1920x1080), so every format gets a good layout.
 // The same page is what TakeLoop's live preview plays and what render.js screenshots frame by frame,
 // so a fix in this file shows up in the open preview at once and in the next render exactly the same.
 (function () {
   'use strict';
-  const W = 1920, H = 1080, DUR = 10;
-  const cv = document.getElementById('c'), g = cv.getContext('2d');
+  const FORMAT = window.__format || { w: 1920, h: 1080 };
+  const W = FORMAT.w, H = FORMAT.h, DUR = 10, U = Math.min(W / 1920, H / 1080);
+  const cv = document.getElementById('c'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d');
 
   // the scenes, in seconds (also drive the drawing below)
   const SCENES = [
@@ -59,7 +64,7 @@
     const out = clamp((t - 3.0) / 0.5);   // leaves at the end of its scene
     g.save();
     g.globalAlpha = 1 - out;
-    g.translate(W / 2, H * 0.45 - out * 80);
+    g.translate(W / 2, H * 0.45 - out * 80 * U); g.scale(U, U);
     g.font = '800 150px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillStyle = C.paper; g.fillText(text.slice(0, shown), 0, 0);
     if (shown < text.length && Math.floor(t * 4) % 2 === 0) { const w = g.measureText(text.slice(0, shown)).width; g.fillStyle = C.accent; g.fillRect(w / 2 + 12, -70, 14, 140); }
@@ -80,7 +85,7 @@
       const inK = back((s - i * 0.25) / 0.7), outK = ease((s - 2.9 - i * 0.08) / 0.5);
       if (inK <= 0) return;
       const bounce = Math.abs(Math.sin((s - i * 0.25) * 3.2)) * 120 * (1 - clamp(s / 3));
-      const x = W * it.x, y = H * 0.58 - bounce + outK * 700, r = 120 * inK;
+      const x = W * it.x, y = H * 0.58 + (outK * 700 - bounce) * U, r = 120 * inK * U;
       g.save(); g.translate(x, y); g.rotate((s + i) * (it.kind === 'square' ? 0.8 : 0));
       g.fillStyle = it.c; g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 40; g.shadowOffsetY = 18;
       g.beginPath();
@@ -90,26 +95,26 @@
       g.fill(); g.restore();
     });
     g.save(); g.globalAlpha = ease(s / 0.5) * (1 - ease((s - 3) / 0.4));
-    g.font = '700 64px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = C.paper;
+    g.font = `700 ${Math.round(64 * U)}px "Segoe UI", system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = C.paper;
     g.fillText('Leave a note on any frame', W / 2, H * 0.2);
     g.restore();
   }
 
   function outro(t) {
     const s = t - 7, k = back(s / 0.8);
-    g.save(); g.translate(W / 2, H * 0.47); g.scale(lerp(0.6, 1, k), lerp(0.6, 1, k)); g.globalAlpha = clamp(s / 0.4) * (1 - clamp((s - 2.6) / 0.4));
+    g.save(); g.translate(W / 2, H * 0.47); g.scale(lerp(0.6, 1, k) * U, lerp(0.6, 1, k) * U); g.globalAlpha = clamp(s / 0.4) * (1 - clamp((s - 2.6) / 0.4));
     g.fillStyle = C.accent; g.beginPath(); g.roundRect(-430, -110, 860, 220, 110); g.fill();
     g.font = '800 96px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = C.ink;
     g.fillText('Fix it in code', 0, 4);
     g.restore();
     g.save(); g.globalAlpha = ease((s - 0.8) / 0.6) * (1 - clamp((s - 2.6) / 0.4));
-    g.font = '500 44px "Segoe UI", system-ui, sans-serif'; g.textAlign = 'center'; g.fillStyle = '#e4e5f2';
-    g.fillText('…and render only when it is right.', W / 2, H * 0.47 + 190);
+    g.font = `500 ${Math.round(44 * U)}px "Segoe UI", system-ui, sans-serif`; g.textAlign = 'center'; g.fillStyle = '#e4e5f2';
+    g.fillText('…and render only when it is right.', W / 2, H * 0.47 + 190 * U);
     g.restore();
   }
 
   function timecode(t) {
-    g.save(); g.font = '600 26px Consolas, monospace'; g.fillStyle = 'rgba(255,255,255,0.55)'; g.textAlign = 'right';
+    g.save(); g.font = `600 ${Math.round(26 * Math.max(U, 0.7))}px Consolas, monospace`; g.fillStyle = 'rgba(255,255,255,0.55)'; g.textAlign = 'right';
     g.fillText(`${t.toFixed(2)} s`, W - 40, H - 36); g.restore();
   }
 

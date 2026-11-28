@@ -5,17 +5,26 @@
     <meta name="viewport" content="width=1920, height=1080" />
     <!-- GSAP is not open source (gsap.com/standard-license): load it from the CDN at a pinned version, never copy it into the film -->
     <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <!-- Formats (optional): with "formats" in the film's TakeLoop settings (9:16, 1:1, 16:9 ...) TakeLoop sets
+         window.__format = { id, w, h } before this page's scripts run and gives the root the format's data-width /
+         data-height. Size the page from it (--w, --h) and multiply px sizes by --u (1 at 1920x1080). -->
+    <script>
+      (function () {
+        var f = window.__format || { w: 1920, h: 1080 }, s = document.documentElement.style;
+        s.setProperty('--w', f.w + 'px'); s.setProperty('--h', f.h + 'px'); s.setProperty('--u', String(Math.min(f.w / 1920, f.h / 1080)));
+      })();
+    </script>
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body { width: 1920px; height: 1080px; overflow: hidden; background: #0d1117; }
-      #root { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #f0f3f6; }
+      html, body { width: var(--w, 1920px); height: var(--h, 1080px); overflow: hidden; background: #0d1117; }
+      #root { position: relative; width: var(--w, 1920px); height: var(--h, 1080px); overflow: hidden; font-family: "Segoe UI", system-ui, Arial, sans-serif; color: #f0f3f6; }
       #bg { position: absolute; inset: 0; background: radial-gradient(1200px 800px at 30% 40%, #1f2a44 0%, #0d1117 70%); }
-      .clip { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; }
-      h1 { font-size: 132px; font-weight: 800; letter-spacing: -2px; }
-      p { font-size: 48px; opacity: 0.8; }
-      .card { width: 1100px; padding: 64px 80px; border-radius: 36px; background: #161b22; border: 2px solid #30363d; }
-      .card h2 { font-size: 72px; margin-bottom: 24px; }
-      .bar { height: 18px; border-radius: 9px; background: #2f81f7; transform-origin: left center; }
+      .clip { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(28px * var(--u, 1)); text-align: center; }
+      h1 { font-size: calc(132px * var(--u, 1)); font-weight: 800; letter-spacing: -2px; }
+      p { font-size: calc(48px * var(--u, 1)); opacity: 0.8; }
+      .card { width: calc(1100px * var(--u, 1)); padding: calc(64px * var(--u, 1)) calc(80px * var(--u, 1)); border-radius: calc(36px * var(--u, 1)); background: #161b22; border: 2px solid #30363d; }
+      .card h2 { font-size: calc(72px * var(--u, 1)); margin-bottom: calc(24px * var(--u, 1)); }
+      .bar { height: calc(18px * var(--u, 1)); border-radius: calc(9px * var(--u, 1)); background: #2f81f7; transform-origin: left center; }
       .end h1 { color: #7ee787; }
     </style>
   </head>

@@ -5,6 +5,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { IS_WIN, trash } from '../server/platform.js';
+import { claudeHook } from './claude-hook.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const normal = s => { const p = String(s || '').replace(/\\/g, '/').replace(/\/$/, ''); return IS_WIN ? p.toLowerCase() : p; };
 const same = (a, b) => normal(a) === normal(b);
@@ -183,7 +184,7 @@ function mutateEntry(agent, j, mcp, remove) {
 const begin = '<!-- takeloop:begin (added by TakeLoop setup; remove with uninstall.ps1) -->', end = '<!-- takeloop:end -->';
 const blocks = /<!-- takeloop:begin[^>]*-->[\s\S]*?<!-- takeloop:end -->/g;
 function ownedText(text, hub) { return new RegExp('(?:^|["\u0027`(\\s])' + normal(hub).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?:/|["\u0027`\\s]|$)').test(normal(text)); }
-export async function integrateAgents({ action = 'setup', agents = [], hub = ROOT, home = os.homedir(), env = process.env, globalRule = true, dryRun = false, find = executable, run = executeAgent, recycle = trash } = {}) {
+export async function integrateAgents({ action = 'setup', agents = [], hub = ROOT, home = os.homedir(), env = process.env, globalRule = true, autoOpen = null, dryRun = false, find = executable, run = executeAgent, recycle = trash } = {}) {
   if (!['setup', 'refresh', 'uninstall'].includes(action)) throw new Error('Unknown agent action: ' + action);
   const actions = [], errors = [], mcp = path.join(hub, 'server', 'mcp.js');
   agents = [...new Set(agents.flatMap(a => String(a).split(',')).filter(Boolean))];
@@ -216,6 +217,8 @@ export async function integrateAgents({ action = 'setup', agents = [], hub = ROO
           }
         }
       }
+      // Claude Code only: the auto-open hook in ~/.claude/settings.json (scripts/claude-hook.mjs)
+      if (agent === 'claude') try { claudeHook({ action, hub, home, autoOpen, dryRun, say }); } catch (e) { errors.push(`${label}: ${e.message}`); }   // the skill and rule still follow
       const skillFile = path.join(p.skill, 'SKILL.md'), skillText = fs.existsSync(skillFile) ? fs.readFileSync(skillFile, 'utf8') : null;
       if (skillText != null && !ownedText(skillText, hub)) say(`leave ${label} skill belonging to another install unchanged`);
       else if (action === 'uninstall') {
@@ -246,21 +249,22 @@ export function parseAgentOptions(args) {
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     if (['--detect', '--dry-run', '--set-agent-name', '--help'].includes(key)) out[key] = true;
-    else if (['--action', '--agents', '--hub', '--global-rule'].includes(key)) { const value = args[++i]; if (!value || value.startsWith('--')) throw new Error('Missing value for ' + key); out[key] = value; }
+    else if (['--action', '--agents', '--hub', '--global-rule', '--auto-open'].includes(key)) { const value = args[++i]; if (!value || value.startsWith('--')) throw new Error('Missing value for ' + key); out[key] = value; }
     else throw new Error('Unknown option: ' + key);
   }
   if (out['--action'] && !['setup', 'refresh', 'uninstall'].includes(out['--action'])) throw new Error('Unknown agent action: ' + out['--action']);
   if (out['--global-rule'] && !['yes', 'no'].includes(out['--global-rule'])) throw new Error('--global-rule must be yes or no');
+  if (out['--auto-open'] && !['yes', 'no'].includes(out['--auto-open'])) throw new Error('--auto-open must be yes or no');
   return out;
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const options = parseAgentOptions(process.argv.slice(2)), val = key => options[key];
-    if (val('--help')) { console.log('Usage: node scripts/agents.mjs [--detect] [--action setup|refresh|uninstall] [--agents claude,codex,opencode] [--hub PATH] [--global-rule yes|no] [--dry-run]'); }
+    if (val('--help')) { console.log('Usage: node scripts/agents.mjs [--detect] [--action setup|refresh|uninstall] [--agents claude,codex,opencode] [--hub PATH] [--global-rule yes|no] [--auto-open yes|no] [--dry-run]'); }
     else if (val('--detect')) console.log(JSON.stringify({ agents: detectAgents() }));
     else {
       const hub = val('--hub') || ROOT;
-      const r = await integrateAgents({ action: val('--action') || 'setup', agents: (val('--agents') || 'claude,codex,opencode').split(','), hub, globalRule: val('--global-rule') !== 'no', dryRun: !!val('--dry-run') });
+      const r = await integrateAgents({ action: val('--action') || 'setup', agents: (val('--agents') || 'claude,codex,opencode').split(','), hub, globalRule: val('--global-rule') !== 'no', autoOpen: val('--auto-open') ? val('--auto-open') === 'yes' : null, dryRun: !!val('--dry-run') });
       if (val('--set-agent-name') && !val('--dry-run') && !r.errors.length) { const f = path.join(process.env.TAKELOOP_DATA_DIR || path.join(hub, 'data'), 'config.json'); if (!fs.existsSync(f)) throw new Error('Set up the workspace before setting its agent name'); const j = readConfig(f); j.agentName = r.agentName; save(f, j); }
       console.log(JSON.stringify(r)); if (r.errors.length) process.exitCode = 1;
     }

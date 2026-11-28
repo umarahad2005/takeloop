@@ -29,6 +29,14 @@ export function parseTime(str, fps, now = 0) {
 }
 
 // "m:ss.cc", the old TC look (centiseconds cut, so 59.999 never reads 0:60.00)
+// a film of dur seconds has ceil(dur × fps) frames, 0 … lastFrame. Playback ends at t = dur, which is frame "dur × fps":
+// one past the last (a 90 s film at 30 fps showed "frame 2700", a frame no render has). frameAt clamps into the film.
+export function lastFrame(dur, fps) { return Math.max(0, Math.ceil((+dur || 0) * fps - 1e-4) - 1); }
+export function frameAt(t, dur, fps) {
+  const f = Math.max(0, Math.floor((+t || 0) * fps + 1e-4));
+  return dur > 0 ? Math.min(f, lastFrame(dur, fps)) : f;
+}
+
 export function fmtTC(t) {
   const cs = Math.max(0, Math.floor((+t || 0) * 100 + 1e-6)), m = Math.floor(cs / 6000), r = (cs % 6000) / 100;
   return `${m}:${r.toFixed(2).padStart(5, '0')}`;
@@ -207,7 +215,7 @@ export function createTransport(ctx) {
   function update(t = ctx.now()) {
     if (!synced) { synced = true; syncZoom(); updRange(); }
     tcWidth();
-    const f = Math.floor(t * fps() + 1e-4), cs = ctx.chunkSec?.();
+    const f = frameAt(t, ctx.dur(), fps()), cs = ctx.chunkSec?.();
     const txt = `${fmtTC(t)} · frame ${f}${cs ? ' · chunk ' + Math.floor(t / cs) : ''}`;
     if (txt !== tcText) { tcText = txt; tc.textContent = txt; }
     // icons swap only when the state changes (this runs every frame: no layout reads, no needless DOM writes)

@@ -14,7 +14,7 @@ Decisions so far (2026-11-26):
 
 Base: fork of [TensaikunYT/Videohub](https://github.com/TensaikunYT/Videohub) (MIT, ~19.7k lines, Node 22, no build step).
 
-## Status (updated 2026-11-27)
+## Status (updated 2026-11-29)
 
 Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not started
 
@@ -23,12 +23,21 @@ Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not st
 | 0 | Import upstream, first commit, baseline tests | ✅ | commit `3f87dca`, tag `upstream-2026-11-21`; baseline 367/369 (2 upstream failures) |
 | 0b | HyperFrames spike | ✅ PASS with conditions | commit `a1e6975`; [spike-hyperframes/REPORT.md](spike-hyperframes/REPORT.md) |
 | 1 | Rebrand → TakeLoop, VideoHub compat, CI/CONTRIBUTING/SECURITY | ✅ | commit `7fce80d`; 382/382 tests; 3 review rounds, 12 issues fixed |
-| 2 | Real install into Claude Code | ✅ installed from `86cb86f`; first real film test pending | clean copy `D:\personal\projects\takeloop-app`; MCP `takeloop` (user scope) connected; skill copied; workspace `Documents\TakeLoop`; no global rule / startup / shortcut |
+| 2 | Real install into Claude Code | ✅ installed from `86cb86f`; first real film test pending | a separate clean clone; MCP `takeloop` (user scope) connected; skill copied; workspace `Documents\TakeLoop`; no global rule / startup / shortcut |
 | 3 | HyperFrames as a first-class film type | ✅ | Phase 3 commit; 466/466 tests; 3 review rounds (48 issues) + 8 small fixes |
 | 4 | Review quality: safe zones, `tl_check`, version compare | ✅ | Phase 4 commit; 506 tests; 2 review rounds, 14 issues fixed; checklist chip on the Review tab |
-| 5 | Export pack + multi-format | ⬜ | — |
+| 5 | Export pack + multi-format | ✅ | Phase 5 commit; 538 tests; 2 review rounds (25 issues fixed) |
+| 5a | Open in TakeLoop's own desktop window (Electron) whenever TakeLoop is shown | ✅ merged (`b574f41`, branch `feature/desktop-window`) | user request 2026-11-29 |
+| 5b | Voice dictation for notes (hold a key, local faster-whisper; browser fallback) | ✅ merged (`e6bf8a3`, branch `feature/dictation`; key D) | user request 2026-11-29 |
+| 5c | Fix: tell the waiting agent "Looks good" / "Render this" / a message without any notes (Send button was disabled at 0 notes) | ✅ merged (`7ef005e`, branch `fix/send-without-notes`; Looks good / Render this carry the viewed format) | user bug report 2026-11-29 |
+| 5d | Every video Claude makes opens in TakeLoop (global rule + Claude Code PostToolUse hook + auto-add folders) | ✅ merged (`428ceb3`, branch `feature/auto-open`); after the merge: shows through the desktop window like /api/show (`b9dbe10`), a toast instead of a jump while a note is written (`83d2c21`), render.js only in real video projects (`203163e`), format from the file name (`b8aca92`) | user request 2026-11-29 |
+| 5a+ | "Open TakeLoop" command (`tl_open`) + Start-menu/desktop "TakeLoop" app shortcut to the desktop window | ✅ merged (`b574f41`); the shortcuts and the Linux menu entry now run `install.mjs open`, so Settings → Window (Browser) applies to them too (`507d728`); real .lnk creation still to verify at install | user request 2026-11-29 |
+| 5e | Stop button: stop a waiting or working agent (and its render) from the TakeLoop panel | ✅ merged (`428ceb3`, branch `feature/auto-open`) | user request 2026-11-29 |
+| 5f | Flaky render fix: every headless browser (templates, examples, hfshot, check) gets its own temp profile folder, removed after; one relaunch | ✅ `7e67136` | "already running for …puppeteer_dev_chrome_profile" after 'Target closed' |
+| 5g | Big view fix: fullscreen shows the stage only (real fullscreen button, end-frame clamp) + a fading control bar | ✅ merged (`fix/fullscreen-live`), bar in `1b21987` | user request 2026-11-29 |
+| 5h | Update from GitHub: `TAKELOOP-UPDATE.cmd` / `takeloop-update.sh` / `install.mjs self-update` + in-app "update available" strip | ✅ merged (`50a6729`) | user request 2026-11-29 |
 | → | **v0.1 public release** | ⬜ | — |
-| 6 | Brand kits + templates | ⬜ | — |
+| 6 | Brand kits + templates | ✅ merged (`fa162c2`) | Brands + Templates pages, `tl_brand`, `tl_template`, demo brand, 3 starter templates; PROJECT-CONTRACT §8-9 |
 | 7 | Batch from CSV / Sheets | ⬜ | — |
 | 8 | Voice + captions (edge-tts / Piper / whisper, RTL Urdu) | ⬜ | — |
 | 9 | Sound: Openverse CC0, local SFX folders, Earshot, auto-SFX, beats | ⬜ | — |
@@ -64,7 +73,7 @@ Roughly **25 % of the roadmap** is done (by estimated working days).
 - Extras: plan cards, click-to-answer questions, a "Now" page from agent session files, a Skills browser, and disk cleanup to the Recycle Bin.
 
 **Fork, don't rebuild.** It's one-time: upstream history is upload snapshots, so merging later isn't realistic.
-**License:** keep `LICENSE` with "Copyright (c) 2026 VideoHub contributors", add "Copyright (c) 2026 TakeLoop contributors" under it, and put a short "Includes code from VideoHub (MIT)" line in the README License section.
+**License:** keep `LICENSE` with "Copyright (c) 2026 VideoHub contributors", add "Copyright (c) 2026 TakeLoop contributors" under it, and put a "Based on VideoHub" credit in the README.
 
 ## 2. Open-source rules (because the repo is public)
 

@@ -1,0 +1,18 @@
+{
+  "name": "Promo offer",
+  "description": "A title, a price on a plate, one line of details and a call to action. 8 seconds.",
+  "kind": "hyperframes",
+  "fields": [
+    { "id": "title", "type": "text", "label": "Title", "default": "Summer Sale", "maxChars": 32 },
+    { "id": "price", "type": "text", "label": "Price", "default": "$29", "maxChars": 12 },
+    { "id": "details", "type": "text", "label": "Details", "default": "Every plan, the first three months. Until Sunday.", "maxChars": 90 },
+    { "id": "cta", "type": "text", "label": "Call to action", "default": "Shop now", "maxChars": 24 }
+  ],
+  "formats": [
+    { "id": "reel", "w": 1080, "h": 1920, "label": "9:16" },
+    { "id": "square", "w": 1080, "h": 1080, "label": "1:1" },
+    { "id": "wide", "w": 1920, "h": 1080, "label": "16:9" }
+  ],
+  "brandSlot": true,
+  "preview": { "t": 3.6 }
+}

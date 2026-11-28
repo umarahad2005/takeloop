@@ -46,8 +46,10 @@ export function changedBetween(log, relA, relB) {
 }
 
 // picker options for the "B" side: every other rendered video, newest first, labelled with its version; in live mode
-// the latest render comes first ("Latest render vN")
-export function compareChoices({ vids = [], log = [], cur = '', latest = null } = {}) {
+// the latest render comes first ("Latest render vN"). keep (optional): which videos may be compared, e.g. only those of
+// the viewed format (ui/review/formats.js sameFormat); a wipe between a square and a wide picture compares nothing useful
+export function compareChoices({ vids = [], log = [], cur = '', latest = null, keep = null } = {}) {
+  if (typeof keep === 'function') vids = vids.filter(o => o.rel === cur || keep(o));
   const list = vids.filter(o => o.rel !== cur).slice().sort((a, b) => -olderFirst(log, vids, a.rel, b.rel));
   const parent = entryOf(log, cur)?.parent || null;
   const label = o => { const e = entryOf(log, o.rel); return (e?.v ? `v${e.v} · ` : '') + o.rel + (e?.kind === 'preview' ? ' (preview)' : ''); };

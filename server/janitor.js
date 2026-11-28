@@ -72,11 +72,17 @@ const exists = p => { try { fs.accessSync(p); return true; } catch { return fals
 const cid = s => crypto.createHash('sha1').update(s).digest('hex').slice(0, 10);
 
 // a project with a render running right now is left alone
+// the film's current chunk folders: render/chunks and each format's render/chunks_<id> (G1, server/formats.js), never
+// the replaced ones (chunks_v<digit>…, chunks_prev…: the oldChunks rule)
+export function currentChunkDirs(base) {
+  try { return fs.readdirSync(path.join(base, 'render'), { withFileTypes: true }).filter(e => e.isDirectory() && /^chunks(_(?!v\d|prev)[a-z0-9-]+)?$/i.test(e.name)).map(e => path.join('render', e.name)); } catch { return []; }
+}
 function busyWhy(p) {
   if (jobs.list().some(j => j.project === p.id && (j.state === 'running' || j.state === 'queued'))) return 'a render is in the TakeLoop queue';
   try { const g = guardState(); if (g.running && (g.renders || []).some(r => [r.project, r.dir, r.cwd, r.path].some(x => typeof x === 'string' && x && (isInside(x, p.path) || isInside(p.path, x))))) return 'currently rendering'; } catch { }
   for (const f of [path.join('render', 'log.txt'), 'render.log', 'render_log.txt']) { try { if (Date.now() - fs.statSync(path.join(p.path, f)).mtimeMs < 10 * 60e3) return 'render log updated in the last 10 minutes'; } catch { } }
-  try { if (fs.readdirSync(path.join(p.outDir || p.path, 'render', 'chunks')).some(f => f.endsWith('.tmp.mp4') && Date.now() - fs.statSync(path.join(p.outDir || p.path, 'render', 'chunks', f)).mtimeMs < 10 * 60e3)) return 'unfinished render chunk found (a render may still be running)'; } catch { }
+  const base = p.outDir || p.path;
+  for (const d of currentChunkDirs(base)) { try { if (fs.readdirSync(path.join(base, d)).some(f => f.endsWith('.tmp.mp4') && Date.now() - fs.statSync(path.join(base, d, f)).mtimeMs < 10 * 60e3)) return 'unfinished render chunk found (a render may still be running)'; } catch { } }
   return null;
 }
 const busy = p => !!busyWhy(p);
@@ -156,6 +162,16 @@ async function computeCandidates() {
     // 1. silent renders whose picture is already inside a voiced file
     for (const o of p.outputs) if (o.role === 'silent' && o.coveredBy && p.outputs.some(v => v.rel === o.coveredBy && v.audio && exists(v.path)) && !isBusy)
       add({ rule: 'silent', preset: 'safe', project: p.id, projectName: p.name, path: o.path, size: o.size, action: 'recycle', reason: `Silent intermediate render; the same video is in "${o.coveredBy}" with audio.` });
+    // 1a. the joined picture before the sound (render/video[_<format>].mp4; scan.js files it as a part, not an output) once the
+    // film has a voiced final of that format made from it (written after it): the queue makes it again from the chunks
+    if (!isBusy) {
+      const dir = path.join(p.outDir || p.path, 'render');
+      let joined = []; try { joined = fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isFile() && /^video(_[a-z0-9-]+)?\.mp4$/i.test(e.name)); } catch { }
+      for (const e of joined) {
+        const full = path.join(dir, e.name), fmt = /^video_([a-z0-9-]+)\.mp4$/i.exec(e.name)?.[1]?.toLowerCase() || null; let st; try { st = fs.statSync(full); } catch { continue; }
+        if (!p.outputs.some(v => v.role === 'final' && v.audio && (v.format || null) === fmt && (v.mtime || 0) >= st.mtimeMs && exists(v.path))) continue;
+        add({ rule: 'silent', preset: 'safe', project: p.id, projectName: p.name, path: full, size: st.size, action: 'recycle', reason: 'The joined picture before the sound was laid on; the film with sound is its version.' }); }
+    }
     // 1b. the render script's own copy of the film (film_final.mp4): the queue's version of it stays
     const copies = isBusy ? [] : await renderCopies(p);
     for (const c of copies) add(c);
@@ -235,7 +251,7 @@ async function computeCandidates() {
     }
     // 5. chunks / parts of a finished film (needed only for partial re-renders while still being reviewed)
     if (DONE.has(p.status) && !p.statusAuto && !(p.notesOpen > 0) && newestFinal) {
-      for (const d of [path.join('render', 'chunks'), path.join('render', 'preview')]) {
+      for (const d of [...currentChunkDirs(p.outDir || p.path), path.join('render', 'preview')]) {
         const full = path.join(p.outDir || p.path, d); if (!exists(full)) continue;
         const s = await dirSize(full); if (s.size < 20 << 20) continue;
         add({ rule: 'chunks', preset: 'deep', project: p.id, projectName: p.name, path: full, size: s.size, freed: s.freed, dir: true, action: 'recycle', checked: !p.statusAuto,
@@ -244,8 +260,9 @@ async function computeCandidates() {
     } else if (newestFinal) {
       // 5b. chunks of a film nobody rendered for chunkDays (even one in review): once the film was made from them they are
       // only a second copy of it. The film stays and a full render still works; a partial re-render no longer does.
-      const full = path.join(p.outDir || p.path, 'render', 'chunks'), days = Math.max(1, +cfg.chunkDays || 7);
-      if (exists(full)) {
+      const days = Math.max(1, +cfg.chunkDays || 7);
+      for (const d of currentChunkDirs(p.outDir || p.path)) {
+        const full = path.join(p.outDir || p.path, d);
         const s = await dirSize(full);
         if (s.size >= 20 << 20 && Date.now() - s.newest > days * 864e5 && newestFinal >= s.newest - 600e3)
           add({ rule: 'staleChunks', preset: 'deep', project: p.id, projectName: p.name, path: full, size: s.size, freed: s.freed, dir: true, action: 'recycle',
@@ -257,7 +274,8 @@ async function computeCandidates() {
   let tents = []; try { tents = fs.readdirSync(TEMP, { withFileTypes: true }); } catch { }
   for (const e of tents) {
     if (!e.isDirectory()) continue;
-    const m = e.name.match(/^(?:hd2d|bench|rl|closetest)-(\d+)-/) || e.name.match(/^(?:hd2d|bench|rl|closetest)-(\d+)$/);
+    // tl-chrome-<pid>-*: a profile of TakeLoop's own browsers and of the film templates' renders (server/chrome-profile.js)
+    const m = e.name.match(/^(?:hd2d|bench|rl|closetest|tl-chrome)-(\d+)-/) ||e.name.match(/^(?:hd2d|bench|rl|closetest)-(\d+)$/);
     const full = path.join(TEMP, e.name);
     let stale = false;
     if (m) stale = !processAlive(+m[1]);

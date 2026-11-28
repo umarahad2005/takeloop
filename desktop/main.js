@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hubPort, hubOrigin, isHubUrl, externalUrl, findNode, hubLaunch, ping, restoreBounds, backgroundColor } from './hub-link.js';
+import { hubPort, hubOrigin, isHubUrl, externalUrl, findNode, hubLaunch, ping, restoreBounds, backgroundColor, openArgFrom, openTarget, nextPage, launchPage, keepPageFrom, icoFromPngs, ICON_SIZES, permissionAllowed } from './hub-link.js';
 
 const HUB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const log = (...a) => console.log('[TakeLoop desktop]', ...a);
@@ -20,11 +20,27 @@ const userDir = app.commandLine.getSwitchValue('user-data-dir');
 app.setPath('userData', userDir ? path.resolve(userDir) : path.join(app.getPath('appData'), 'TakeLoop Desktop'));
 const stateFile = () => path.join(app.getPath('userData'), 'window-state.json');
 
-let win = null, origin = '';
-if (!app.requestSingleInstanceLock()) app.quit();
+// --open=<#/page or hub address>: the page to show (TakeLoop's tl_live and open.cmd pass it); until the hub answers it
+// waits in `pending`, afterwards the window goes there. Only the hub's own pages are accepted.
+let win = null, origin = '', ready = false, pending = openArgFrom(process.argv);
+// --write-icon=<file.ico>: setup draws the shortcut icon from ui/icon.svg and quits (no window, no lock, own profile)
+const iconOut = app.commandLine.getSwitchValue('write-icon');
+if (iconOut) {
+  app.setPath('userData', path.join(app.getPath('temp'), 'TakeLoop icon'));
+  app.whenReady().then(async () => {
+    try {
+      const img = await appIcon(); if (!img) throw new Error('ui/icon.svg could not be drawn');
+      fs.writeFileSync(path.resolve(iconOut), icoFromPngs(ICON_SIZES.map(size => ({ size, png: img.resize({ width: size, height: size, quality: 'best' }).toPNG() }))));
+      log('wrote', path.resolve(iconOut));
+    } catch (e) { log('could not write the icon:', e.message); process.exitCode = 1; }
+    app.quit();
+  });
+} else if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  app.on('second-instance', () => {
-    log('second launch: showing the open window');
+  app.on('second-instance', (_e, argv) => {
+    const want = openArgFrom(argv);
+    log('second launch: showing the open window' + (want ? ' at ' + want.slice(0, 80) : ''));
+    if (want) { if (ready) show(want, keepPageFrom(argv)); else pending = want; }
     if (!win) return;
     if (win.isMinimized()) win.restore();
     win.show(); win.focus();
@@ -56,7 +72,19 @@ async function start() {
   await win.loadURL(splash(bg, 'Starting TakeLoop…'));
   try { await ensureHub(); }
   catch (e) { return fail(e.message); }
-  if (win) win.loadURL(origin + '/');
+  ready = true;
+  if (win) win.loadURL(openTarget(pending, origin) || origin + '/');
+  pending = null;
+}
+
+// go to a page asked for by a later launch; the page an SSE 'navigate' already opened is not loaded again
+function show(value, keep = false) {
+  if (!openTarget(value, origin)) { log('ignored --open (not a TakeLoop page):', String(value).slice(0, 80)); return; }
+  if (!win || win.isDestroyed()) return;
+  // the bare hub address (open.cmd, the shortcut) keeps the page the window shows; a page already showing is not reloaded;
+  // --keep-page: the open page follows the hub's navigate event itself (a note being written is never thrown away)
+  const url = launchPage(win.webContents.getURL(), value, origin, keep);
+  if (url) win.loadURL(url).catch(e => log('could not open', url, e.message));
 }
 
 // a running hub on the port, or start one and wait for it (20 s)
@@ -103,11 +131,12 @@ function guard(wc) {
     try { await ensureHub(); if (!wc.isDestroyed()) wc.loadURL(url); } catch (e) { log(e.message); }
   });
 }
-// only from the hub's own pages: clipboard, full screen and notifications; everything else is refused
+// only from the hub's own pages: clipboard, full screen, notifications and the microphone (audio-only 'media', for
+// note dictation; the camera is refused); everything else is refused
 const ALLOWED = new Set(['clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'notifications']);
 app.on('session-created', s => {
-  s.setPermissionRequestHandler((wc, perm, done) => done(ALLOWED.has(perm) && isHubUrl(wc.getURL(), origin)));
-  s.setPermissionCheckHandler((_wc, perm, requestingOrigin) => ALLOWED.has(perm) && isHubUrl(requestingOrigin, origin));
+  s.setPermissionRequestHandler((wc, perm, done, details) => done(permissionAllowed(perm, wc.getURL(), origin, details, ALLOWED)));
+  s.setPermissionCheckHandler((_wc, perm, requestingOrigin, details) => permissionAllowed(perm, requestingOrigin, origin, details, ALLOWED));
 });
 
 function openOutside(url) {

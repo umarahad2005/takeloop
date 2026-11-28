@@ -25,10 +25,12 @@ function defaults() {
       if (!exe) throw new Error('No Chrome or Edge found for the frame pictures.');
       const puppeteer = (await import('puppeteer-core')).default;
       // the render's own flags (color profile, hinting, software raster), so a picture at t matches the rendered frame
-      return puppeteer.launch({ executablePath: exe, headless: true, protocolTimeout: 120e3, args: hfBrowserArgs() });
+      // its own profile folder per start, removed when the browser exits; one more try (server/chrome-profile.js)
+      const { launchChrome } = await import('./chrome-profile.js');
+      return launchChrome(puppeteer, { executablePath: exe, headless: true, protocolTimeout: 120e3, args: hfBrowserArgs() }, { log: s => console.log('[hfshot] ' + s) });
     },
     // { url, w, h, revision } of the film's live page (live.js; imported here, not at the top: live.js imports notes.js)
-    async info(p) { const { liveInfo } = await import('./live.js'); return liveInfo(p); },
+    async info(p, format = null) { const { liveInfo } = await import('./live.js'); return liveInfo(p, { format }); },   // format: G1 (server/formats.js)
     async guard() { const { guardState } = await import('./guard.js'); return guardState(); },
     sleep: ms => new Promise(r => setTimeout(r, ms)),
     now: () => Date.now(),
@@ -108,18 +110,21 @@ async function waitForGuard(deadline = Infinity) {
 // probe (optional, tl_check): a function evaluated in the page right after each shot; its result is stored on that
 // shot's own object as `probe` (null when it failed), so the return value keeps its shape.
 // deadline (optional, tl_check; Date.now() ms): shots not started by then are null.
-export function shoot(p, shots, { quality = 88, probe = null, deadline = Infinity } = {}) {
+// format (optional, G1): the film's format to shoot (its size and window.__format); default: the film's default format.
+// info (optional): the page to shoot when it is not a scanned film's live page (template thumbnails, server/templates.js):
+// { ok, type: 'hyperframes', url, w, h, revision, dur, durFrom }
+export function shoot(p, shots, { quality = 88, probe = null, deadline = Infinity, format = null, info = null } = {}) {
   queued++;
-  const job = chain.then(() => shootNow(p, shots, quality, probe, deadline)).finally(() => { queued--; });
+  const job = chain.then(() => shootNow(p, shots, quality, probe, deadline, format, info)).finally(() => { queued--; });
   chain = job.catch(() => { });
   return job;
 }
-async function shootNow(p, shots, quality, probe, deadline = Infinity) {
+async function shootNow(p, shots, quality, probe, deadline = Infinity, format = null, given = null) {
   clearTimeout(idleTimer);
   let g = null;
   try {
     g = await waitForGuard(deadline);
-    const info = await D().info(p);
+    const info = given || await D().info(p, format);
     if (!info || !info.ok) throw new Error(info?.reason || 'The film has no live preview.');
     if (info.type !== 'hyperframes') throw new Error('Not a HyperFrames film.');
     let pg;

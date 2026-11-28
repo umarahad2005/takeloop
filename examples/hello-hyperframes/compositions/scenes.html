@@ -1,28 +1,27 @@
 <template>
   <style>
+    /* sizes are written for 1920x1080 and multiplied by --u (the root page sets it from window.__format: 1 at 1920x1080,
+       0.5625 for 1080x1920 or 1080x1080), and every clip is centred, so the same film lays out in any format */
     #scenes-root { position: absolute; inset: 0; font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif; color: #f4f6fb; overflow: hidden; }
-    .center { position: absolute; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; text-align: center; }
+    .center { position: absolute; left: 0; right: 0; top: 0; bottom: 0; justify-content: center; display: flex; flex-direction: column; align-items: center; text-align: center; }
     /* clip 1: title */
-    #c1 .center { top: 360px; }
-    #t1 { font-size: 148px; font-weight: 800; letter-spacing: -0.03em; }
+    #t1 { font-size: calc(148px * var(--u, 1)); font-weight: 800; letter-spacing: -0.03em; }
     #t1 span { display: inline-block; }
-    #s1 { margin-top: 18px; font-size: 48px; color: #9fb0d0; }
-    #bar1 { margin-top: 44px; width: 640px; height: 10px; border-radius: 5px; background: #4f8cff; }
+    #s1 { margin-top: calc(18px * var(--u, 1)); font-size: calc(48px * var(--u, 1)); color: #9fb0d0; }
+    #bar1 { margin-top: calc(44px * var(--u, 1)); width: calc(640px * var(--u, 1)); height: calc(10px * var(--u, 1)); border-radius: calc(5px * var(--u, 1)); background: #4f8cff; }
     /* clip 2: three cards */
-    #c2 .center { top: 250px; }
-    #h2 { font-size: 72px; font-weight: 700; }
-    .cards { display: flex; gap: 48px; margin-top: 80px; }
-    .card { width: 420px; height: 300px; border-radius: 28px; background: #18213a; border: 4px solid #2d3a5e; display: flex; flex-direction: column; justify-content: center; align-items: center; }
-    .card b { font-size: 120px; line-height: 1; }
-    .card i { font-style: normal; font-size: 40px; color: #9fb0d0; margin-top: 18px; }
+    #h2 { font-size: calc(72px * var(--u, 1)); font-weight: 700; }
+    .cards { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(48px * var(--u, 1)); margin-top: calc(80px * var(--u, 1)); }
+    .card { width: calc(420px * var(--u, 1)); height: calc(300px * var(--u, 1)); border-radius: calc(28px * var(--u, 1)); background: #18213a; border: calc(4px * var(--u, 1)) solid #2d3a5e; display: flex; flex-direction: column; justify-content: center; align-items: center; }
+    .card b { font-size: calc(120px * var(--u, 1)); line-height: 1; }
+    .card i { font-style: normal; font-size: calc(40px * var(--u, 1)); color: #9fb0d0; margin-top: calc(18px * var(--u, 1)); }
     #k1 b { color: #4f8cff; } #k2 b { color: #ffb547; } #k3 b { color: #35d49a; }
     /* clip 3: end card */
-    #c3 .center { top: 380px; }
-    #ring { width: 220px; height: 220px; border-radius: 50%; border: 18px solid #35d49a; }
-    #t3 { margin-top: 56px; font-size: 96px; font-weight: 800; }
+    #ring { width: calc(220px * var(--u, 1)); height: calc(220px * var(--u, 1)); border-radius: 50%; border: calc(18px * var(--u, 1)) solid #35d49a; }
+    #t3 { margin-top: calc(56px * var(--u, 1)); font-size: calc(96px * var(--u, 1)); font-weight: 800; }
   </style>
   <!-- Each .clip is shown only between data-start and data-start + data-duration (seconds, on this composition's clock). -->
-  <div id="scenes-root" data-composition-id="scenes" data-width="1920" data-height="1080">
+  <div id="scenes-root" data-composition-id="scenes">
     <div id="c1" class="clip" data-start="0" data-duration="2.8">
       <div class="center">
         <div id="t1"><span>Hello,</span> <span>HyperFrames</span></div>

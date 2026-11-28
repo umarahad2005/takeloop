@@ -1,23 +1,184 @@
 # TakeLoop
 
 **A local studio for videos that your coding agent writes as code: plan, preview, notes and renders in one window.**  
-Ask Claude Code, Codex or OpenCode for a video. The agent builds the film as a web page that draws every frame in code. TakeLoop shows you its plan as scene cards, plays the film straight from its code (no render), lets you draw on frames and leave notes, and hands everything back to the agent with a click: no copying text between windows. When you are happy, the render queue makes the video while the computer stays usable, and later fixes re-render only the seconds that changed.
 
 > **Windows 10/11, Linux and macOS; Claude Code, Codex or OpenCode. Linux and macOS are new, not yet tested on real machines.** See [platform support](docs/PLATFORMS.md) for feature limits and the remaining hardware checks.
 
-> **Testing TakeLoop?** Start with **[TESTING.md](TESTING.md)**: install, a first check without an agent, and the full agent loop in about 20 minutes.
-
-<!-- Screenshots come back with the v0.1 screenshot pass (docs/takeloop/PLAN.md section 5); the upstream ones showed the old name. -->
-
 ## How it works
-1. **Ask** your agent for a video in its own window (the first request is always typed there).
-2. **Plan (only if you ask for one).** Say "show me the plan first" and the agent writes it as scene cards (`tl_plan`) on the film's **Plan** tab, where you approve it or leave a note on a scene. Otherwise it goes straight to building.
-3. **Build and preview.** The agent builds the film and opens it in the **live preview** (`tl_live`). It plays from its code, frame-accurate, with its sound; when the code changes, the preview reloads itself.
-4. **Notes.** Click or draw on any frame, type what is wrong and press **Send to agent**. Questions the agent asks (`tl_ask`) show up as cards you answer with a click.
-5. **The agent waits for you.** Instead of ending its turn, the agent calls `tl_wait`, which returns the moment you send notes, answer a question or approve something. It fixes the code, marks the notes fixed and waits again; the preview updates in place.
-6. **Render** only when you ask: one render at a time, with CPU/RAM protection. Later renders redo only the chunks your notes touched.
+You ask Claude Code, Codex or OpenCode for a video in its own window. The agent builds the film as a web page that draws every frame in code (a canvas film or a HyperFrames composition) and opens it in TakeLoop's **live preview**, which plays it straight from the code, with no render.
+You watch, click or draw on any frame, type (or dictate) what is wrong and press **Send to Claude**. The agent is not idle in the meantime: it waits in `tl_wait`, gets your notes with frame pictures at once, fixes the code and waits again, while the preview reloads by itself.
+If you want, the agent shows a plan as scene cards first, asks questions as clickable cards and runs a self-check before you watch.
+When you are happy you press **Looks good ✓** or **Render this**: the render queue makes the video one at a time while the computer stays usable, and later fixes re-render only the seconds that changed.
+Compare two versions with a wipe, switch between 9:16, 1:1 and 16:9, and export a folder of videos ready to post.
 
-If no agent is waiting, **Send to agent** keeps your notes for its next `tl_wait`, and **Copy as message** still gives you a short text to paste into its chat.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as You
+    participant A as Coding agent<br/>(Claude Code / Codex / OpenCode)
+    participant T as TakeLoop hub<br/>127.0.0.1:7810
+    participant F as Film folder
+    participant Q as Render queue
+
+    U->>A: "Make a 20 s reel about …" (typed in the agent's window)
+    A->>T: tl_workspace
+    T-->>A: films folder, outputs folder
+    A->>F: build film from a template<br/>(HyperFrames index.html or canvas renderOut)
+    opt you asked for a plan first
+        A->>T: tl_plan (scene cards)
+        U->>T: approve or comment a scene
+    end
+    A->>T: tl_check (lint, safe zones, loudness)
+    A->>T: tl_live
+    T->>U: live preview plays straight from the code (no render)
+    A->>T: tl_wait (blocks, no tokens spent)
+    U->>T: click or draw on a frame, write a note, Send to agent
+    T-->>A: notes + frame pictures + narration at that moment
+    A->>F: fix the code
+    F-->>T: file changed → preview reloads by itself
+    A->>T: tl_note_update (fixed, one-line reply)
+    A->>T: tl_wait again
+    Note over U,T: repeat until you are happy
+    U->>A: "render it"
+    A->>T: tl_render full
+    T->>Q: one render at a time, CPU/RAM protected
+    Q->>F: 2-second chunks → join → sound → film_v1.mp4
+    U->>T: later notes on v1
+    A->>T: tl_render partial (note ids)
+    Q->>F: only the touched chunks → film_v2.mp4
+```
+
+![A HyperFrames film in the live preview at 9:16, with the Instagram Reels safe zones on and Claude waiting for an answer](docs/screenshots/review-live.png)
+
+## Getting started
+A longer walk-through with the same pictures is in [docs/GUIDE.md](docs/GUIDE.md).
+
+### 1. Requirements
+Node.js 22+, ffmpeg on PATH, a native Chrome, Chromium or Edge (for headless rendering) and Claude Code, Codex or OpenCode. No native modules and no compiled helper are needed.
+
+| Platform | Install missing tools | Notes |
+|---|---|---|
+| Windows 10/11 | `winget install -e --id OpenJS.NodeJS.LTS`<br>`winget install -e --id Gyan.FFmpeg`<br>`winget install -e --id Google.Chrome` (or use Edge) | Edge is usually already there |
+| Linux desktop | your distribution's Node 22+ package<br>`sudo apt install ffmpeg` / `sudo dnf install ffmpeg` / `sudo pacman -S ffmpeg` | a native browser package (Snap/Flatpak wrappers are unsupported); optional `taskset`, `zenity`/`kdialog`, `notify-send` |
+| macOS | `brew install node ffmpeg`<br>`brew install --cask google-chrome` | Chrome / Edge / Chromium in `/Applications` or `~/Applications` |
+
+Check with `node --version` (22 or newer) and `ffmpeg -version`. A graphical desktop session is needed for windows, folder dialogs, notifications and file-manager actions; a graphics encoder is optional. Optional extras: `pip install faster-whisper` for [dictating notes](#dictate-notes), and the HyperFrames runtime for [HyperFrames films](#6-hyperframes-films).
+
+### 2. Install
+Get the code into a folder you want to keep (this folder becomes the TakeLoop program folder; your films live elsewhere):
+
+```
+git clone <repository URL> TakeLoop
+cd TakeLoop
+npm ci
+```
+
+(or download the ZIP and unpack it; setup also installs the Node packages when they are missing). You can also open this folder in Claude Code, Codex or OpenCode and ask it to *install TakeLoop*: the agent follows [CLAUDE.md](CLAUDE.md), asks the same questions and runs the same commands.
+
+**Preview first.** A dry run prints every step and changes nothing:
+
+```
+node scripts/install.mjs setup --dry-run --agents claude --desktop yes --auto-open yes --global-rule yes     # Windows
+bash setup.sh --dry-run --agents claude --desktop yes --auto-open yes --global-rule yes                       # Linux / macOS
+```
+
+**Then install** with the same command without `--dry-run` (on Linux/macOS `bash setup.sh …` always works; `chmod +x setup.sh update.sh uninstall.sh open.sh` once lets you type `./setup.sh`). On Windows, double-clicking **SETUP.cmd** runs the same installer and asks each question. The recommended answers for Claude Code:
+
+| Flag | What it does |
+|---|---|
+| `--agents claude` | registers TakeLoop's MCP server `takeloop` with Claude Code (user scope) and copies the `takeloop` skill to `~/.claude/skills/takeloop`. Use `claude,codex,opencode` for several agents. |
+| `--desktop yes` | installs TakeLoop's own desktop window (an Electron shell in `desktop/`, about 100 MB download) and, on Windows, a **TakeLoop** Start-menu entry. Without it TakeLoop opens in a browser app window. |
+| `--auto-open yes` | adds TakeLoop's hook to `~/.claude/settings.json`: every video Claude makes opens in TakeLoop, and the **Stop** button in TakeLoop can end Claude's turn. `settings.json` is backed up first. |
+| `--global-rule yes` | adds a marked rule to `~/.claude/CLAUDE.md`: every video the agent makes or changes is shown in TakeLoop for review before anything is rendered. |
+
+Setup also asks about the workspace (default `Documents/TakeLoop` with `films`, `outputs`, `sounds` and `archive`), discovered video folders (`--watch-found`), graphics encoding (`--gpu-encoder`), a Desktop shortcut (`--shortcut`), start at login (`--startup`) and the example film (`--example`); `--yes` accepts the recommended answers and `--workspace "<folder>"` picks another workspace. Re-runs keep your answers, folders and settings. The installer only touches TakeLoop's own entries; details per agent are in [Agent integrations](#agent-integrations).
+
+**Start a new Claude Code session afterwards**: tools are loaded when a session starts, so `/mcp` in an old session will not list `takeloop`.
+
+Platform notes: on Windows the `.ps1` setup/update/uninstall files only forward to Node and respect PowerShell's execution policy; if the policy blocks one, use the `node scripts/install.mjs …` command or the `.cmd` entry instead (no policy change needed). The shortcut and `open.cmd` start the installed Node.js directly and may show a console window briefly. Linux setup installs an application menu entry and can add a Desktop copy. On macOS the optional Desktop launcher is **TakeLoop.command**, which briefly opens Terminal; if macOS blocks it, try to open it once, then use **System Settings → Privacy & Security → Open Anyway** (or run `./open.sh`). No unsigned `.app` bundle is created.
+
+### 3. First check, without an agent
+Open TakeLoop from the Desktop shortcut, the Start menu (Windows, with the desktop window), `open.cmd` (Windows) or `./open.sh` (Linux/macOS). `node server/cli.js tl_workspace` prints the workspace.
+
+![The Films page with two example films, their live covers, notes and the latest renders](docs/screenshots/films.png)
+
+1. The **Films** page shows the example film *hello-film* (if setup did not add it, the page offers **Add the example film**).
+2. Click its card: it opens in the live preview. Press Space to play, ← → to step a frame.
+3. Click the picture to leave a note, type a few words and press Enter. Nothing is sent anywhere.
+4. Press **Render…** → *Full film*: the queue renders five 2-second chunks and saves `hello-film_v1.mp4` with sound.
+5. Change a colour in `films/hello-film/film.js`, leave a note on a changed frame and press **Render…** → *Only the fixed parts*: only the touched chunks are rendered again → `hello-film_v2.mp4`, and **Watch only the changes** plays them.
+
+If all of this works, TakeLoop is installed correctly. Films always go in `<workspace>/films`, never inside the program folder.
+
+### 4. Working with Claude
+Ask in Claude Code's own window (the first request is always typed there). Examples:
+
+- *"Make a 15-second 9:16 reel that announces our spring sale, in TakeLoop."*
+- *"Show me the plan first, then build it."*
+- *"Make this film also as 1:1 and 16:9."*
+- *"Render it."* · *"Render only the parts I commented on."* · *"Export it for Instagram and YouTube."*
+- *"Open TakeLoop."*
+
+What happens:
+
+- **It opens by itself.** When Claude has a film to show it calls `tl_live`, and TakeLoop comes to the front on that film's Review tab. With `--auto-open yes`, a video Claude makes any other way (an ffmpeg edit, `hyperframes render`, `remotion render`, a slideshow skill …) also opens in TakeLoop as the film's next version. Claude then waits with `tl_wait`; the agent pill in the top bar says *Waiting for you*.
+- **Notes.** Click the picture to pin a note, or pick a drawing tool (pen, arrow, box, circle, text, marker) and draw first. Write what is wrong and press Enter; the note gets a frame picture with your drawing. When you are done, press **Send to Claude (n)**: the waiting agent receives every note with its timecode and pictures, fixes the code, marks each note fixed and waits again. **Check fixes** then walks you through before and after.
+
+  ![A note drawn on the frame, the notes list, the message box and the quick answers](docs/screenshots/notes.png)
+
+- **Dictation.** Hold **D** (or the mic button by the note box) and talk; let go and the words land in the note. See [Dictate notes](#dictate-notes).
+
+  ![Holding D: the listening strip over the video while a note is dictated](docs/screenshots/dictation.png)
+
+- **Answers without notes.** Type in **Message to Claude**, or press **Looks good ✓** (the film is approved; Claude asks about render or export), **Render this** or **Continue**. These are in the notes panel, the waiting line above the player and the agent drawer.
+- **The agent drawer** opens from the agent pill: Claude's status, its open questions (`tl_ask`) as cards with clickable answers, the plan, and **Stop**.
+
+  ![The agent drawer: a question with three options, the plan waiting for approval and the Stop button](docs/screenshots/agent-drawer.png)
+
+- **A plan, if you ask for one.** The plan's scenes are cards on the film's **Plan** tab: approve one scene, the whole plan, or leave a note on a scene.
+
+  ![The Plan tab: three scene cards, one approved, one ready to watch, one planned](docs/screenshots/plan.png)
+
+- **The self-check.** Before you watch, Claude can run `tl_check` (HyperFrames lint, blank or frozen frames, text under the platform's interface, loudness, length). The **Check** chip on the Review tab opens the checklist; an item with a time jumps there.
+
+  ![The Check chip opened: two warnings and seven passed checks](docs/screenshots/check.png)
+
+- **Stop.** The red **Stop** button (top bar, agent drawer, Now page) asks Claude Code to stop at its next step; a running render of that film can be stopped from the drawer too. See [Stop the agent from TakeLoop](#stop-the-agent-from-takeloop).
+- **Render.** Say "render it" or press **Render this**; Claude calls `tl_render`. You can also press **Render…** yourself. Renders run one at a time with CPU and RAM protection; the **Renders** page shows progress, the estimated time left, and the finished videos.
+
+  ![The Renders page with a render running, the speed presets and the recent renders](docs/screenshots/renders.png)
+
+- **Compare.** Open a version and choose *Compare with…*: side by side, a **wipe**, a difference (two renders) or *Changed only*, time-locked. The live preview can be compared with the latest render too.
+
+  ![Version 1 and version 2 compared with a wipe](docs/screenshots/compare.png)
+
+- **Formats.** A film with several frame shapes gets a format switcher in the live preview; notes are kept per format and renders are named `film_square_v1.mp4` beside `film_v1.mp4`. Ask Claude to add formats (`tl_project` with `formats`).
+
+  ![The format switcher with 16:9, 9:16 and 1:1; the film shown at 1:1](docs/screenshots/formats.png)
+
+- **Export.** *Export…* on Film details (or "export it" to Claude, `tl_export`) writes a folder ready to post: one MP4 per platform, a cover, captions, a caption template and credits. It never renders.
+
+  ![The Export pack dialog with the platforms to write](docs/screenshots/export.png)
+
+### 5. Codex and OpenCode
+Everything above works the same; select them with `--agents codex` / `--agents opencode` (or several at once). They have no hook, so new videos reach TakeLoop through the rule and the skill, and Stop takes effect at their next `tl_*` call. The Now page reads Claude Code and Codex sessions; OpenCode sessions are not read yet.
+
+### 6. HyperFrames films
+A folder whose `index.html` has a root `data-composition-id` is a HyperFrames film. TakeLoop adds the HyperFrames runtime from your computer and a small bridge when it serves the page, so the composition plays in the live preview without a render. Notes get pictures shot by TakeLoop, safe zones warn when live text sits under a platform's interface, and renders go through the queue in 2-second chunks (partial re-renders included) with the sound of its `<audio>` clips, using the film's own `render.js` or the one in [templates/hyperframes-film](templates/hyperframes-film) ([PROJECT-CONTRACT.md §2.1](docs/PROJECT-CONTRACT.md#21-hyperframes-films)).
+
+TakeLoop never ships HyperFrames or GSAP. Fetch the runtime once with `npx hyperframes --version` (set `HYPERFRAMES_NO_TELEMETRY=1` and `DO_NOT_TRACK=1` first), or point Settings → HyperFrames path at an installed copy. [examples/hello-hyperframes](examples/hello-hyperframes) is an 8-second example; copy it into `<workspace>/films` to try it.
+
+### 7. Desktop window, Start menu and `tl_open`
+With `--desktop yes` TakeLoop opens in a window of its own everywhere: the agent's live preview, the plan, `tl_open` (ask Claude to "open TakeLoop"), `open.cmd` / `open.sh`, the Desktop shortcut and, on Windows, the **TakeLoop** Start-menu entry (pin it to the taskbar from there; on Linux the menu entry does the same). An open window comes to the front and switches page; a second window never opens. Closing the window does not stop the hub, since renders may be running. **Settings → Window → Open TakeLoop in** chooses *Automatic*, *Desktop window* or *Browser window*; shortcuts follow that choice.
+
+![Settings: Window, the optional parts found on this computer (ffmpeg, browser, HyperFrames, desktop window) and Dictation](docs/screenshots/settings.png)
+
+To add the window later: `cd desktop`, `npm install`, `npm start` (or re-run setup with `--desktop yes`). More in [Desktop window](#desktop-window).
+
+### 8. Update and uninstall
+**Update:** installed with `git clone`? Click **Update now** when TakeLoop shows *update available*, or double-click `TAKELOOP-UPDATE.cmd` (Linux/macOS: `./takeloop-update.sh`); see [Update](#update). Installed from a ZIP? Download the new version into a separate folder and run, from there, `node scripts/install.mjs update --target "<installed TakeLoop folder>" --dry-run` (Windows; `UPDATE.cmd` is the clickable entry) or `bash update.sh --target "<installed TakeLoop folder>" --dry-run` (Linux/macOS), then the same without `--dry-run`. It stops only that install after checking no render or cleanup is running, backs up replaced code and keeps the workspace, settings, queue, films and notes. Start a new agent session afterwards.
+
+**Uninstall:** from the installed folder, `node scripts/install.mjs uninstall --dry-run` (Windows; `UNINSTALL.cmd`) or `bash uninstall.sh --dry-run` (Linux/macOS), then without `--dry-run`. Only this install's integrations are removed (MCP entry, skill, rule block, hook, shortcuts, login item), to the Recycle Bin / Trash where possible. Films, notes, outputs, settings and the program folder stay.
 
 ## One window
 The rail on the left holds every page; a film opens as tabs.
@@ -28,7 +189,12 @@ The rail on the left holds every page; a film opens as tabs.
 - **Skills** — the skills in your agents' skill folders (Claude Code, Codex, OpenCode and the shared `~/.agents/skills`): which agents have each one, its files, `SKILL.md` rendered, and the films that used it. Read-only.
 - **Renders** — the queue and recent renders: progress, ETA, Slow down / Normal speed / Stop, the render dialog (size, fps, workers, encoder) and a copy to any folder.
 - **Cleanup** — first the **films with leftovers**: every film with something to free, most space first, with a tick box each (films marked approved / published / done / archived, and films that look finished — a final video and no change for 7 days — are badged and ticked) and one combined review before anything moves; a film is marked approved once it was tidied. Then what can safely go in every film (old chunks, silent copies, browser profiles, check frames, old versions) and why. **Finish film…** (also on a film's Files tab and Film details) shows what stays, what goes to the Recycle Bin / Trash, what goes to the archive and the optional items, each with its size and reason, before anything moves; it keeps the film's code, inputs, voice-over, final mix and newest video, and counts only space that really comes back (a file with another hard link frees nothing). **Render leftovers** are also looked for by TakeLoop itself: after the first scan, about 45 seconds after each finished render and every 6 hours (never while a render runs or waits, or a cleanup runs), it counts silent intermediate renders, the `film_final.mp4` copies a render script made of a version, replaced chunks, browser profiles and temporary files, and the chunks of films not rendered for 7 days. When they would free 500 MB or more, a strip at the top of every page asks: *Render leftovers: 12.4 GB in 9 projects — Review · Clean now · Later*. **Review** opens Cleanup with exactly those items selected, **Clean now** moves exactly them to the Recycle Bin / Trash, **Later** keeps that set quiet for 24 hours (more leftovers may ask again sooner); with no window open, a desktop notification says so once. Sizes are the space that really comes back once the Recycle Bin / Trash is emptied. Settings → Render leftovers turns the question off and sets the days for old chunks. Always to Trash / Recycle Bin or the archive, never deleted outright, always with your approval.
-- **Settings** — watched folders, workspace, render protection, encoders, agent name, the agent-activity switch and the optional parts found on this computer.
+- **Settings** — watched folders, workspace, render protection, encoders, agent name, the agent-activity switch, dictation and the optional parts found on this computer.
+
+### Dictate notes
+Press and talk instead of typing. On the Review page, **hold D** (or press and hold the mic button by the note box): playback pauses, the note is pinned to that frame (or to the note you are drawing), and a strip over the video shows a level meter while you talk. Let go and the words land in the note box, added to anything already written, ready to edit and send with Enter. A short tap on D or the mic starts and stops recording instead, for anyone who cannot hold a key; Esc cancels. It works in live previews and rendered videos, canvas and HyperFrames films.
+
+Speech is turned into text **on this computer** by [faster-whisper](https://github.com/SYSTRAN/faster-whisper): install it once with `pip install faster-whisper` (Python 3.9+); the first note downloads the chosen model once (small, about 460 MB). TakeLoop keeps the model loaded between notes and lets it go after 5 idle minutes. whisper.cpp (`whisper-cli` with a ggml model) and the openai-whisper `whisper` command are used when they are installed instead. Settings → Dictation picks the engine, the model (base is faster, small is the default), the language (automatic, English, Urdu or any code; a fixed language is faster) and *Translate to English*. Without a local engine, Chrome and Edge can use their own speech recognition, which sends the audio to the browser vendor; the desktop window has none. Recordings are limited to 2 minutes and 25 MB and are deleted after transcription.
 
 The **agent drawer** opens from the agent pill in a film's top bar: the agent's status and current step, its open questions with clickable answers, the plan and its approval, and what it did last.
 
@@ -39,45 +205,29 @@ The Now page, the agent pill and the Skills page's "used in" lists come from the
 Built into the Node server, with no compiled helper:
 - **One render at a time** on the computer (it also waits for renders started elsewhere), progress and ETA, a desktop notification when available, and every finished render hard-linked into one outputs folder (a folder per day, no extra disk space).
 - **Partial re-render** — a film rendered in 2-second chunks re-renders only the chunks your notes touched, joins the film again and saves `film_vN.mp4`; **Watch only the changes** plays just those.
+- **Formats** — one film in several frame shapes (9:16 reel, 1:1 square, 16:9 …): switch the live preview between them, keep notes per format, and render one format or all of them (`film_square_v1.mp4` beside `film_v1.mp4`). The film lays itself out from `window.__format`; the templates show how.
+- **Export pack** — *Export…* on Film details (or `tl_export`) writes a folder ready to post: one MP4 per platform (Instagram Reels, TikTok, YouTube Shorts, YouTube 16:9, WhatsApp Status, master) at its size, letterboxed unless the film has a render of that shape, plus a cover, captions from the narration text, a caption template and credits. It never renders and waits while a render runs.
 - **Sound** — mute/solo/levels per stem, remove the music, duck it under a range, add sounds from your library or disk; renders use the rebuilt mix.
 - **CPU limits and priority** — Windows uses processor affinity; Linux uses `taskset` when installed. Renders run at low priority, with Full power / Balanced / Quiet presets and a temporary full-power window.
 - **macOS protection** — niceness and background QoS (`taskpolicy`) when a render slows down. macOS has no supported CPU-core affinity API, so TakeLoop hides the Render power and slow CPU sliders and explains the limit.
 - **RAM slow mode** — when available RAM crosses a threshold, the newest render slows down; at critical RAM, every render slows down. A list shows other programs holding RAM (TakeLoop never closes them). On Unix, restoring a numerically lower nice value can require privileges, so a slowed render may keep its lower priority until it ends; TakeLoop never asks for elevated privileges.
 - **Hardware encoders** — Windows: NVENC / AMF / QSV; Linux: NVENC / VAAPI / QSV; macOS: VideoToolbox; x264 is the processor fallback. A short encode probe decides what works with the installed ffmpeg. See [render speed](docs/RENDER-SPEED.md); Linux and macOS performance is unverified.
 
+### Brand kits and templates
+- **Brands** (rail) — brand kits in `<workspace>/brands/<name>/brand.json`: colours, Google Fonts, logo, caption style,
+  safe margins, pronunciation, music on/off and simple rules (forbidden tags, pictures that must sit in a plate, which
+  `tl_check` warns about). Edit them in a checked form; "New brand" starts from the neutral demo brand TakeLoop ships.
+  A film that names a brand gets `window.__brand` and `--brand-*` CSS variables in its page, live and in renders.
+- **Templates** (rail) — a gallery with live thumbnails: three built-in HyperFrames starters (promo offer,
+  testimonial, countdown) and your own in `<workspace>/templates`. "New film" fills in the template's fields, picks a
+  brand and formats, makes a new film folder and opens its live preview; edit a field later and the preview reloads.
+  Any film can be saved as a template. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §8 and §9.
+
 ### Agent tools (MCP)
-`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`. The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
+`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
 
-## Requirements
-All platforms need Node.js 22+, ffmpeg on PATH, a native Chrome/Chromium/Edge browser for headless rendering, and Claude Code, Codex or OpenCode for making and fixing films. No native modules or compiled render-protection helper are required.
-
-| Platform | Install missing tools | Notes |
-|---|---|---|
-| Windows 10/11 | `winget install -e --id OpenJS.NodeJS.LTS`; `winget install -e --id Gyan.FFmpeg` | Edge or Chrome; setup retains the existing Windows paths |
-| Linux desktop | Your distribution's Node 22+ package; `sudo apt install ffmpeg`, `sudo dnf install ffmpeg`, or `sudo pacman -S ffmpeg` | Install a native browser; Snap/Flatpak browser wrappers are unsupported. Optional `taskset`, `zenity`/`kdialog`, `notify-send` |
-| macOS | With Homebrew: `brew install node ffmpeg`; `brew install --cask google-chrome`, or Chrome from its download page | Chrome / Edge / Chromium in `/Applications` or `~/Applications`; Apple Silicon and Intel code paths need hardware verification |
-
-A graphical desktop session is needed for windows, folder dialogs, desktop notifications and file-manager actions. A compatible graphics encoder is optional.
-
-## Install
-Download the ZIP and unpack it, or clone the repository into a folder you want to keep. Open that folder in Claude Code, Codex or OpenCode and ask it to install TakeLoop, or run the installer yourself. Setup asks about the workspace, discovered video folders, graphics encoding, agents, review rule, shortcut, login startup and example film. Re-runs keep existing answers, folders and settings.
-
-### Windows
-Double-click **SETUP.cmd**. It runs the shared Node installer directly. Preview the steps with `node scripts/install.mjs setup --dry-run`; `--yes` accepts recommended answers. Examples: `--workspace "D:/Videos/TakeLoop"` and `--agents claude,codex,opencode`. The same answer flags shown below work on every platform.
-
-The `.ps1` setup/update/uninstall files are compatibility forwarders and respect PowerShell's existing policy. If that policy blocks one, use the Node command or `.cmd` entry point; no policy change is needed.
-
-Open TakeLoop from its Desktop shortcut or **open.cmd**. The shortcut starts the installed Node.js executable directly; a console window may appear briefly. `open.cmd` and login startup may also show a short console window. The current launch path uses neither VBScript nor hidden PowerShell. Update migrates owned shortcut/startup entries and recycles the old `open.vbs` / `open.ps1` only when those references are safe; custom, unreadable or failed migrations retain the files and show a warning. Start a new session in your selected agent to load `tl_*` tools.
-
-### Linux and macOS
-Run `chmod +x setup.sh update.sh uninstall.sh open.sh`, then `./setup.sh`. Preview first with `./setup.sh --dry-run --agents opencode`. Setup prints missing-system-tool instructions instead of silently installing system packages.
-
-Flags: `--yes`, `--workspace PATH`, `--agents claude,codex,opencode`, and `--watch-found`, `--gpu-encoder`, `--global-rule`, `--shortcut`, `--startup`, `--example` with `yes` or `no`. Launch with `./open.sh`. Linux also installs an application desktop entry and can add a Desktop copy.
-
-On macOS the optional Desktop launcher is **TakeLoop.command**, which briefly opens Terminal. There is no unsigned `.app` bundle. If macOS blocks the downloaded launcher, attempt to open it, then go to **System Settings → Privacy & Security → Open Anyway**, confirm, and open it again. You can also launch with `./open.sh` from the installed folder.
-
-### Claude Code, Codex and OpenCode
-Setup detects the installed agents. Select any of them with `--agents claude,codex,opencode` on every platform; legacy Windows `-Agents` spelling remains accepted. Each selected agent receives its own local MCP registration, the shared skill and, if you answer yes (the default is no; `--global-rule yes`), the marked review rule, which covers TakeLoop films only. Restart the selected agent after setup.
+## Agent integrations
+Setup detects the installed agents. Select any of them with `--agents claude,codex,opencode` on every platform; legacy Windows `-Agents` spelling remains accepted. Each selected agent receives its own local MCP registration, the shared skill and, if you answer yes (recommended; `--global-rule yes|no`, a rerun keeps your answer), the marked review rule: every video the agent makes or changes is shown in TakeLoop for review. With Claude Code, setup also asks `--auto-open yes|no` (recommended yes) for TakeLoop's Claude Code hook (see [Every video opens in TakeLoop](#every-video-opens-in-takeloop)). Restart the selected agent after setup.
 
 | Agent | MCP entry | Skill | Review rule |
 |---|---|---|---|
@@ -87,8 +237,10 @@ Setup detects the installed agents. Select any of them with `--agents claude,cod
 
 OpenCode's rules live under `$XDG_CONFIG_HOME` if set. When that file exists OpenCode reads it instead of Claude's global compatibility rules; setup prints this consequence. Setup only touches TakeLoop's own entries and never copies unrelated personal rules between agents. Settings → Agent name controls the review button label.
 
-### Desktop window (optional)
-TakeLoop normally opens in a browser app window. If you prefer a window of its own, the `desktop/` folder holds a small Electron shell: it reuses the running hub or starts it (the same way `open.cmd` / `open.sh` do), opens it in one window, remembers its size and place, and sends web links to your default browser. Closing the window does not stop the hub, since renders may be running; the hub stops by itself when nothing uses it.
+## Desktop window
+Without it, TakeLoop opens in a browser app window. With it, TakeLoop opens in a window of its own: the `desktop/` folder holds a small Electron shell that reuses the running hub or starts it (the same way `open.cmd` / `open.sh` do), opens it in one window, remembers its size and place, and sends web links to your default browser. Closing the window does not stop the hub, since renders may be running; the hub stops by itself when nothing uses it.
+
+Install it during setup with `--desktop yes` (setup asks; `--yes` alone leaves it out), or by hand:
 
 ```
 cd desktop
@@ -96,33 +248,22 @@ npm install
 npm start
 ```
 
-`npm install` there downloads Electron (about 100 MB, on the first `npm start` if not before); nothing else in TakeLoop downloads or needs it. No packaged installer is shipped: an unsigned packaged app would trigger Windows SmartScreen (and macOS Gatekeeper) warnings, so the shell runs from source with the Electron package from npm.
+Once installed, every way TakeLoop is shown uses it: your agent's live preview (`tl_live`, the plan, Finish film), `tl_open` (ask your agent to "open TakeLoop"), `open.cmd` / `open.sh`, the Desktop shortcut and the end of setup. The setup shortcut (Node running `scripts/install.mjs open`, like `open.cmd`) then opens the desktop window, with TakeLoop's icon (drawn from `ui/icon.svg` into `data/app.ico` by the window itself when a shortcut is made; no binary is shipped); on Windows setup also adds a **TakeLoop** entry to your Start menu, which you can pin to the taskbar, and on Linux the menu entry opens the window the same way. Shortcuts and menu entries follow the Settings choice below, so *Browser window* also applies to them. Update refreshes these owned entries; uninstall moves them to the Recycle Bin / Trash. Without the desktop window the shortcut works as before. An open desktop window jumps to the page and comes to the front; a second window never opens. **Settings → Window → Open TakeLoop in** chooses *Automatic* (the desktop window when installed, the default), *Desktop window* or *Browser window* (`"window"` in `data/config.json`: `auto`, `desktop` or `browser`); if the desktop window cannot start, the browser window opens instead. Update keeps an installed desktop window and installs it again only when its Electron version changed; uninstall leaves it in the program folder.
 
-## Your first film
-1. If setup added the example film, its card is on the Films page. Otherwise the page shows **Welcome to
-   TakeLoop** with your workspace and films folder (`<workspace>/films`): click **Add the example film**.
-2. Click its card: it opens in the **live preview**. Press Space, step with ← →, click on the video to leave a note.
-3. Press **Render…** → *Full film*: the queue renders 5 two-second chunks and saves `hello-film_v1.mp4` with sound.
-4. Leave a note on a frame, change `film.js` (for example a colour), then **Render…** → *Only the fixed parts*: only the
-   touched chunks are rendered again → `hello-film_v2.mp4`, and **Watch only the changes** plays them.
+The window grants the hub's own pages the clipboard, full screen, notifications and the **microphone** (for dictating notes; audio only, the camera stays refused; never to a film page in the live preview), and nothing to any other page.
 
-What a film folder must contain for each feature: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md). New films start
-from [templates/new-film](templates/new-film).
+Installing it downloads Electron (about 100 MB, on the first `npm start` if not before); nothing else in TakeLoop downloads or needs it. No packaged installer is shipped: an unsigned packaged app would trigger Windows SmartScreen (and macOS Gatekeeper) warnings, so the shell runs from source with the Electron package from npm.
 
-**HyperFrames compositions** play in the live preview too. A folder whose `index.html` has a root
-`data-composition-id` is a HyperFrames film: TakeLoop adds the HyperFrames runtime from your PC and a small bridge when
-it serves the page, so the composition plays in the live preview without a render. [examples/hello-hyperframes](examples/hello-hyperframes)
-is an 8-second one. Notes on its frames get pictures shot by TakeLoop,
-it renders through the queue in 2-second chunks (partial re-renders included) with the sound of its `<audio>` clips,
-using its own render.js or, when it has none, the one in [templates/hyperframes-film](templates/hyperframes-film)
-([PROJECT-CONTRACT.md §2.1](docs/PROJECT-CONTRACT.md#21-hyperframes-films)).
+## Every video opens in TakeLoop
+Whatever builds the video — HyperFrames, Remotion, a canvas film, an ffmpeg edit, a slideshow or reel skill — TakeLoop is the review step afterwards. Those skills keep doing the building; TakeLoop never replaces or blocks them, and nothing is rendered unless you ask. Two layers make sure the video shows up:
+- **The rule (all agents).** The global rule setup adds (`--global-rule yes`, recommended) tells the agent to finish any video work by showing it in TakeLoop: `tl_live` for a film that plays from its code; `tl_register_version` and then `tl_live` for a rendered or edited video file; then `tl_wait` for your notes. The `takeloop` skill says the same.
+- **The hook (Claude Code, does not depend on the model).** With `--auto-open yes` (recommended), setup adds an entry under `hooks.PostToolUse` in `~/.claude/settings.json` (matcher `Bash|PowerShell|Write|Edit|MultiEdit`, command `node "<TakeLoop>/hooks/claude-video-hook.mjs"`). After a command such as `ffmpeg`, `hyperframes render`, `remotion render` or `node render.js` that wrote a `.mp4`/`.mov`/`.webm`/`.mkv` in the last two minutes, or after Claude writes a HyperFrames `index.html` (`data-composition-id`) or the `render.js` of a video project (one that uses puppeteer / ffmpeg / chunks / renderOut, has a film page next to it, or depends on HyperFrames or Remotion; a web app's render.js is ignored), the hook tells TakeLoop, which finds the film folder, registers a new video as the next version and opens the film (in TakeLoop's own desktop window when installed; while you are writing a note it shows a "New video ready" toast with Open instead of switching pages) — at most once per film every 2 minutes. The hook is silent, always lets Claude go on, and does nothing when TakeLoop is not running. Switch it off any time in Settings → **Open new videos from Claude automatically**.
+- **Films outside your folders.** When the video's folder is outside TakeLoop's watched folders, TakeLoop adds that film folder as a project folder (Settings → Folders lists it) and says so. It never adds a drive, your home folder, a top-level user folder (Desktop, Documents, Downloads …), a system folder or TakeLoop's own folders.
 
-## Working with your agent
-1. **Ask** for a video in your agent's window. It makes the film folder in your workspace and starts building.
-2. **A plan, if you want one** — ask for the plan first and the agent puts it on the film's Plan tab (`tl_plan`); approve it or leave a note on a scene, and the agent gets that through `tl_wait`.
-3. **Preview** — when the film plays, the agent calls `tl_live` and waits. Answer its questions in the agent drawer.
-4. **Notes** — watch, leave notes, press **Send to agent**. The waiting agent gets them at once, fixes the code, marks the notes fixed and waits again; the preview updates itself. **Check fixes** walks you through what it changed.
-5. **Render** — when you ask, the agent calls `tl_render`, or you press Render. Later fixes can render only the changed chunks.
+Codex and OpenCode have no such hook here; they rely on the rule and the skill. Setup's hook entry is recognised by its path: updates refresh it, uninstall removes only it, other hooks stay as they are, and `settings.json` is backed up (`settings.json.takeloop-backup`) before each change.
+
+## Stop the agent from TakeLoop
+A **Stop** button sits in the agent drawer's header, next to the agent pill in a film's top bar while the agent works or waits, and on each working or waiting session on the Now page. It asks "Stop Claude Code's task?" in the page; after you confirm it shows "Stop sent — Claude Code stops at its next step" and then "Stopped". TakeLoop cannot interrupt an agent mid-step: the request waits (up to 10 minutes) for the agent's next contact. A `tl_wait` that is open returns `STOPPED` at once, any other `tl_*` call answers `STOPPED` instead of acting, and with the Claude Code hook (`--auto-open yes` adds a `hooks.PreToolUse` entry for every tool) Claude Code's next tool call of that session is blocked and the turn ends. When the film has a render running, the drawer also shows that render's Stop.
 
 Older agent sessions that do not know `tl_wait` still work: press **Copy as message** and paste it into the chat; the agent reads the notes with `tl_notes`. If MCP tools are not loaded, the same tools work through `node <TakeLoop>/server/cli.js <tool> "<json>"`.
 
@@ -132,6 +273,7 @@ Older agent sessions that do not know `tl_wait` still work: press **Copy as mess
 | Ready-made sound effects | a 3D studio engine with `engine/audio/synth.js` (`studioDir` in Settings) | your own sound folder and files from disk |
 | Scene editor / 2D layers in the preview | the page includes the hooks from `engine-hooks/` | those editors are hidden |
 | Snipp export status | Snipp writing `.renders\*.json` in a watched folder | not shown |
+| Dictating notes (hold D) | `pip install faster-whisper` (or whisper.cpp / openai-whisper) | type the note, or Chrome / Edge speech recognition if Settings allows it |
 | HyperFrames films in the live preview | the HyperFrames runtime on this PC: run `npx hyperframes --version` once (with `HYPERFRAMES_NO_TELEMETRY=1` and `DO_NOT_TRACK=1` set), or set Settings → HyperFrames path (TakeLoop never ships it or GSAP) | the film is listed, but the preview says the runtime was not found |
 Settings → *Optional parts on this computer* shows what was found.
 
@@ -160,39 +302,40 @@ If an examined distributable still receives a malware detection, use that produc
 
 
 ## Update
-Download the new version and unpack it separately. Windows: double-click `UPDATE.cmd`, or run `node scripts/install.mjs update --target "C:/path/to/installed/TakeLoop" --dry-run`, then repeat without `--dry-run`. Linux/macOS: from the new copy run `./update.sh --target /path/to/installed/TakeLoop --dry-run`, then repeat without `--dry-run`.
+**Installed with `git clone`** (setup ran inside the clone): one command, or one click.
+- **In the app:** when GitHub has a newer TakeLoop, a strip at the top says *TakeLoop update available (N changes)*. **Update now** waits for nothing to be rendering, restarts TakeLoop on the new version and reloads the page; **Later** hides that update until a newer one appears. Settings → Updates: *Check for updates automatically* (on) and *Install updates automatically when no render is running* (off; at most once a day).
+- **Windows:** double-click `TAKELOOP-UPDATE.cmd` in the TakeLoop folder (or `node scripts/install.mjs self-update`).
+- **Linux/macOS:** `./takeloop-update.sh` in the TakeLoop folder.
 
-The update backs up replaced code and keeps the workspace, settings, queue, films and notes. Use the existing launcher afterwards and restart your agent session so it loads the new skill and tools (`tl_plan`, `tl_ask`, `tl_wait`). The update copies the desktop shell's source; an Electron already installed in `desktop/node_modules` stays. Downloaded or shared copies do not change automatically: distribute this version and explicitly update each installed copy that needs it.
+Add `--check` to only look, `--dry-run` to see the steps, `--yes` to skip the question, `--branch NAME` to follow another branch. The update fetches `origin`, fast-forwards (`git merge --ff-only`), runs `npm ci` only when `package-lock.json` changed (and in `desktop/` when Electron is installed there and its lock changed), refreshes the skill, rule, MCP entry and shortcut in place with your setup answers, and starts TakeLoop again if it was running. A running render or cleanup is waited for (up to 30 minutes, `--wait-minutes N`). Afterwards it prints old → new version and what changed; start a new agent session when the skill or tools changed.
 
-## Uninstall
-Windows: from the installed folder run `node scripts/install.mjs uninstall --dry-run`, then repeat without `--dry-run` or use `UNINSTALL.cmd`. Linux/macOS: `./uninstall.sh --dry-run`, then `./uninstall.sh` from the installed folder.
+It never discards your work: local changes to tracked files stop it with the list and how to keep them (`git stash`, commit). If your copy and GitHub went separate ways (history rewritten upstream, or commits made here), it explains and does nothing; `--reset-to-origin --yes` then saves the current commit as tag `pre-update-<date>-<time>` and moves the branch to `origin` (clean tree only). Private repository: git signs in with your own credentials; if the fetch fails to sign in, run `gh auth login` and `gh auth setup-git` (or sign in through Git Credential Manager). TakeLoop never stores tokens.
 
-Only integrations owned by this install are removed: MCP entry, skill, managed rule block, shortcut and login startup. Reversible removals use Trash / Recycle Bin. Films, notes, outputs, settings and the program folder remain (including an Electron download in `desktop/node_modules`, which you can delete with the program folder).
+**Installed from a downloaded ZIP:** download the new version and unpack it separately. Windows: double-click `UPDATE.cmd` in the new copy, or run `node scripts/install.mjs update --target "C:/path/to/installed/TakeLoop" --dry-run`, then repeat without `--dry-run`. Linux/macOS: from the new copy run `./update.sh --target /path/to/installed/TakeLoop --dry-run`, then repeat without `--dry-run`. This update backs up replaced code; an Electron already installed in `desktop/node_modules` stays.
+
+Both keep the workspace, settings, queue, films and notes. Restart your agent session afterwards so it loads the new skill and tools (`tl_plan`, `tl_ask`, `tl_wait`). Other copies do not change automatically: update each installed copy that needs it.
 
 ## Troubleshooting
-- **macOS Trash permission** — Finder may ask for Automation permission the first time TakeLoop moves a file to Trash. Allow it in System Settings → Privacy & Security → Automation for the requesting terminal/process. If denied, TakeLoop refuses the operation and keeps the source; it never falls back to permanent deletion.
-- **macOS launcher blocked** — use Privacy & Security → Open Anyway after the first blocked launch of `TakeLoop.command`, or run `./open.sh`. No `.app` bundle is shipped.
-- **macOS Render power is missing** — macOS has no supported CPU-core limit. Low priority, background QoS and RAM protection remain available; the Renders page explains the limitation.
-- **Linux folder picker is unavailable** — install `zenity`/`kdialog`, or enter the path in the text field.
-- **Linux CPU limit unavailable** — install `taskset` (util-linux). Low priority and RAM watching still work. Raising Unix priority after slowing down may require privileges; a fresh render starts with its configured priority.
-- **Linux browser not found** — use a native browser package. Snap/Flatpak browser wrappers cannot reliably be driven by Puppeteer; `TAKELOOP_BROWSER` can select a native executable.
-- **Linux Trash unavailable** — TakeLoop tries `gio`, `trash-put`, then the freedesktop Trash format; it refuses an unsafe or unwritable destination and leaves the item in place.
-- **The page is blank** — open it in a browser and look at the console; a missing Node 22 or a broken update are the
-  usual causes. Restart with the Desktop shortcut.
-- **Your agent does not see `tl_*` tools** — start a new session; `claude mcp list`, `codex mcp list` or `opencode mcp list` should show `takeloop`. Re-run the installer for that agent if needed.
-- **The agent ends its turn instead of waiting** — it runs with an old skill: start a new session after setup or update. Notes you sent stay in the inbox until its next `tl_wait`; **Copy as message** works meanwhile.
+- **The `tl_*` tools are not in `/mcp`** — tools load when a session starts: start a new Claude Code session after setup or update. `claude mcp list` (or `codex mcp list`, `opencode mcp list`) should show `takeloop`; if not, re-run setup with `--agents claude`. Meanwhile the same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`.
+- **"HyperFrames runtime not found"** — the film is listed but the preview cannot play it. Run `npx hyperframes --version` once (with `HYPERFRAMES_NO_TELEMETRY=1` and `DO_NOT_TRACK=1`), or set Settings → HyperFrames path to an installed `hyperframes` package; Settings → *Optional parts on this computer* shows what was found.
+- **Port 7810 is taken** — another program uses it. Set `"port"` in `data/config.json` (in the TakeLoop folder) and restart TakeLoop; the agent tools follow it. Never expose the port to the network.
+- **Claude Code feels slower after setup** — the hook runs on Claude's tool calls but is built to be cheap: most calls leave after one pattern check, the hub gets at most 1.5 s after a video command and 300 ms for the Stop check, and nothing happens when TakeLoop is not running. If you still want it off, switch off Settings → **Open new videos from Claude automatically**, or re-run setup with `--auto-open no` (this also removes the Stop hook).
+- **The agent ends its turn instead of waiting** — it runs with an old skill: start a new session. Notes you sent stay in the inbox until its next `tl_wait`; **Copy as message** works meanwhile.
 - **Codex stops `tl_wait` after about a minute** — its entry lacks `tool_timeout_sec`; re-run setup with `--agents codex` (TakeLoop sets 600 s; `tl_wait` returns safely before the limit either way and the agent calls it again).
 - **The Now page is empty** — Settings → Show agent activity must be on, and only Claude Code and Codex sessions changed in the last few hours are shown; OpenCode sessions are not read yet.
 - **The desktop window says Node.js was not found** — it starts the hub with the installed Node.js from `PATH`; install Node 22+ or start TakeLoop once with `open.cmd` / `./open.sh`, then open the window again.
-- **"This folder is not a project TakeLoop knows"** — put the film inside a watched folder or add its parent folder
-  in Settings → Watched folders.
-- **"The live preview could not open"** — the page lacks `window.renderOut(t)` / `window.READY`; see
-  PROJECT-CONTRACT.md. The message says what is missing.
-- **Partial renders refused** — the render script is not chunked (family A) or the film length is unknown:
-  `tl_project({set:{render:{env:{DUR:"…"}}}})`.
-- **Renders fail at once** — ffmpeg or a native Chrome/Chromium/Edge browser missing (Settings → Tools), or `puppeteer-core` missing for a
-  film's render script (TakeLoop ships one; run `npm install` in TakeLoop's folder).
-- **Port 7810 is taken** — set `"port"` in `data\config.json`.
+- **The page is blank** — open it in a browser and look at the console; a missing Node 22 or a broken update are the usual causes. Restart with the Desktop shortcut.
+- **"This folder is not a project TakeLoop knows"** — put the film inside a watched folder or add its parent folder in Settings → Watched folders.
+- **"The live preview could not open"** — the page lacks `window.renderOut(t)` / `window.READY`; see [PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md). The message says what is missing.
+- **Partial renders refused** — the render script is not chunked (family A) or the film length is unknown: `tl_project({set:{render:{env:{DUR:"…"}}}})`.
+- **Renders fail at once** — ffmpeg or a native Chrome/Chromium/Edge browser is missing (Settings → *Optional parts on this computer*), or `puppeteer-core` is missing for a film's render script (TakeLoop ships one; run `npm ci` in TakeLoop's folder).
+- **macOS Trash permission** — Finder may ask for Automation permission the first time TakeLoop moves a file to Trash. Allow it in System Settings → Privacy & Security → Automation. If denied, TakeLoop refuses the operation and keeps the source; it never falls back to permanent deletion.
+- **macOS launcher blocked** — use Privacy & Security → Open Anyway after the first blocked launch of `TakeLoop.command`, or run `./open.sh`. No `.app` bundle is shipped.
+- **macOS Render power is missing** — macOS has no supported CPU-core limit. Low priority, background QoS and RAM protection remain available; the Renders page explains the limitation.
+- **Linux folder picker is unavailable** — install `zenity`/`kdialog`, or enter the path in the text field.
+- **Linux CPU limit unavailable** — install `taskset` (util-linux). Low priority and RAM watching still work.
+- **Linux browser not found** — use a native browser package; Snap/Flatpak wrappers cannot reliably be driven by Puppeteer. `TAKELOOP_BROWSER` can select a native executable.
+- **Linux Trash unavailable** — TakeLoop tries `gio`, `trash-put`, then the freedesktop Trash format; it refuses an unsafe or unwritable destination and leaves the item in place.
 - **Coming from VideoHub** — see [Migrating from VideoHub](#migrating-from-videohub) below and [docs/MIGRATING.md](docs/MIGRATING.md). <!-- rebrand:keep -->
 
 <!-- rebrand:keep-start (scripts/rebrand.mjs leaves this block alone) -->
@@ -223,4 +366,3 @@ skill, rules or login item; both can run at once (VideoHub on port 7788, TakeLoo
 
 ## License
 [MIT](LICENSE) © 2026 TakeLoop contributors. Includes code from VideoHub (MIT); its copyright notice is kept in [LICENSE](LICENSE). <!-- rebrand:keep -->
-

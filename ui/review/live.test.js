@@ -213,3 +213,14 @@ test('reload respects pausing during load and destroy cancels delayed play, seek
   assert.equal(h.draws.length, draws); assert.equal(h.audio.playCount, 1); assert.equal(h.src.paused, true);
   assert.equal(h.src.snap(20), null); assert.equal(h.iframes.at(-1).removed, true);
 });
+
+test('playing to the end leaves the clock at the duration but never draws past the last frame', async () => {
+  const h = harness(); let ended = 0; h.src.addEventListener('ended', () => ended++);
+  await h.src.play(); h.advance(125_000); h.frame();
+  assert.equal(ended, 1); assert.equal(h.src.paused, true); assert.equal(h.src.currentTime, 120);
+  assert.equal(h.draws.at(-1), 7199 / 60, 'a 120 s film at 60 fps ends on frame 7199, not on t = 120 (frame 7200, one past the last)');
+  assert.ok(h.draws.every(t => t <= 7199 / 60));
+  h.src.currentTime = 119.995; h.frame(); assert.equal(h.draws.at(-1), 7199 / 60);
+  h.src.currentTime = 60; h.frame(); assert.equal(h.draws.at(-1), 60, 'moments inside the film are drawn unchanged');
+  h.src.destroy();
+});

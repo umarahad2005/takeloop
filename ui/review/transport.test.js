@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseTime, fmtTC, createShuttle } from './transport.js';
+import { parseTime, fmtTC, createShuttle, frameAt, lastFrame } from './transport.js';
 
 const F = 30, frameOf = t => Math.floor(t * F + 1e-4);
 
@@ -79,4 +79,15 @@ test('shuttle reverse gives up when someone else moves the playhead; forward aft
   sh.reverse(); frame(100); S.t = 1; frame(100); assert.equal(sh.active(), false);
   sh.reverse(); sh.forward(); assert.equal(sh.speed(), 1); assert.equal(S.playing, true); frame(100); assert.equal(S.t, 1);
   sh.stop({ pause: false }); assert.equal(S.playing, true); assert.equal(S.rate, 1);
+});
+
+test('frameAt: the end of the film (t = duration) is the last frame, never one past it', () => {
+  assert.equal(lastFrame(90, 30), 2699);                 // 90 s at 30 fps: frames 0 … 2699
+  assert.equal(frameAt(90, 90, 30), 2699);               // playback ended at 1:30.00 showed "frame 2700"
+  assert.equal(frameAt(90 - 1 / 30, 90, 30), 2699);
+  assert.equal(frameAt(89.95, 90, 30), 2698);
+  assert.equal(frameAt(0, 90, 30), 0); assert.equal(frameAt(-1, 90, 30), 0);
+  assert.equal(frameAt(10 / 30, 90, 30), 10);            // float noise does not drop a frame
+  assert.equal(lastFrame(10.01, 30), 300);               // a partial last frame still counts
+  assert.equal(frameAt(5, 0, 30), 150);                  // unknown duration: no clamp
 });

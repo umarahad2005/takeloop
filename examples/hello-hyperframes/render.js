@@ -14,7 +14,9 @@
 // set this script stops after the chunks. Keep those names if you adapt this script.
 //
 // Size, fps and length come from the composition root (data-width, data-height, data-fps, data-duration) unless VW, VH,
-// FPS or DUR are set. HyperFrames' runtime steps its timelines on the root's data-fps (30 when it is not set); a render at
+// FPS or DUR are set. Formats (a film with "formats" in .takeloop/project.json): TakeLoop renders each one with FORMAT,
+// VW, VH and CHUNKS (render/chunks_<id> for all but the first) set; the page gets window.__format = { id, w, h } before
+// its scripts and the root's data-width / data-height of the format (server/formats.js, as in the live preview). HyperFrames' runtime steps its timelines on the root's data-fps (30 when it is not set); a render at
 // another rate (FPS, or PREVIEW's 30 for a 60 fps film) asks the bridge for exact seeks on its own frame grid (?hfFps=).
 //
 // How a frame is made (docs/takeloop/spike-hyperframes/REPORT.md in the TakeLoop folder):
@@ -88,7 +90,17 @@
   // which ROOT.fps already says: hf.parseFps): a render at another rate asks the bridge to seek exactly on its own frame
   // grid instead (engine-hooks/hf-bridge.js hfFps), else frames would repeat or be unevenly spaced
   const PAGE_QUERY = Math.abs(fps - ROOT.fps) > 1e-6 ? '?hfFps=' + fps : '';
-  const OUT = PREVIEW ? path.resolve('render/preview') : path.resolve('render/chunks');
+  const OUT = PREVIEW ? path.resolve('render/preview') : path.resolve(process.env.CHUNKS || 'render/chunks');
+  const FORMAT = process.env.FORMAT ? { id: String(process.env.FORMAT), w: VW, h: VH } : null;
+  const formats = FORMAT ? await import(pathToFileURL(path.join(TL, 'server', 'formats.js')).href) : null;
+  // a brand kit and template fields (docs/PROJECT-CONTRACT.md "Brand kits", "Templates"): window.__brand and window.__vars
+  // go into the page as in the live preview (server/filmdata.js); the brand's files are served under /__brand/. The
+  // brand folder: TAKELOOP_BRANDS_DIR (set by the queue), else a "brands" folder above the film.
+  const fd = await import(pathToFileURL(path.join(TL, 'server', 'filmdata.js')).href).catch(() => null);
+  const compat = await import(pathToFileURL(path.join(TL, 'server', 'compat.js')).href).catch(() => null);
+  let META = {}; try { META = JSON.parse(fs.readFileSync(path.join(compat ? compat.filmMetaDir(process.cwd()) : '.takeloop', 'project.json'), 'utf8')); } catch (e) { }
+  const DATA = fd ? fd.filmData(process.cwd(), META, { logoBase: '/__brand/' }) : { brand: null, vars: null, brandDir: null };
+  if (fd && fd.filmBrandName(META) && !DATA.brand) console.log(`brand "${fd.filmBrandName(META)}" not found (TAKELOOP_BRANDS_DIR or a brands folder above the film): the page renders without window.__brand`);
   // what happens once the chunks are made: a preview is renamed, a partial render stops, a render run by TakeLoop's queue
   // (TAKELOOP_JOB) stops too (the queue joins the chunks and lays the sound itself), and a render run by hand joins the
   // chunks and adds audio/mix.wav
@@ -153,6 +165,7 @@
     if (rel === hf.RUNTIME_PATH) return sendFile(req, res, rt.runtimeFile, MIME['.js']);
     if (rel === hf.BRIDGE_PATH) return sendFile(req, res, BRIDGE, MIME['.js']);
     if (rel === '/favicon.ico') { res.writeHead(204); return res.end(); }
+    if (rel.startsWith('/__brand/')) { const bf = fd && fd.brandFile(DATA.brandDir, rel.slice(9)); if (!bf) { res.writeHead(404); return res.end(); } return sendFile(req, res, bf, MIME[path.extname(bf).toLowerCase()] || 'application/octet-stream'); }
     const f = path.resolve(FILM, '.' + (rel.endsWith('/') ? rel + 'index.html' : rel));
     if (f !== FILM && !f.startsWith(FILM + path.sep)) { res.writeHead(403); return res.end(); }
     const type = MIME[path.extname(f).toLowerCase()] || 'application/octet-stream';
@@ -163,7 +176,8 @@
       const isPage = samePath(f, PAGE_FILE) && req.headers['sec-fetch-dest'] !== 'empty';
       return fs.readFile(f, 'utf8', (err, html) => {
         if (err) { res.writeHead(404); return res.end(); }
-        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); res.end(isPage ? hf.injectHyperframes(html) : html);
+        res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' }); const page = isPage ? (FORMAT ? formats.formatHtml(hf.injectHyperframes(html), FORMAT, { hyperframes: true }) : hf.injectHyperframes(html)) : html;
+        res.end(isPage && fd ? fd.dataHtml(page, DATA) : page);
       });
     }
     sendFile(req, res, f, type);
@@ -181,10 +195,25 @@
   // same bytes, so a chunk rendered alone (ONLY=) matches the full render. TAKELOOP_HF_GPU=1 keeps the GPU (WebGL-heavy
   // films render faster, partial re-renders may then differ at that noise level). TakeLoop's note pictures use the same
   // flags (server/hyperframes.js HF_BROWSER_ARGS; a test keeps the two lists equal).
-  const launch = () => puppeteer.launch({ executablePath: exe, headless: true, protocolTimeout: 0,
-    args: ['--force-color-profile=srgb', '--hide-scrollbars', '--mute-audio', '--force-device-scale-factor=1', '--no-first-run', '--autoplay-policy=no-user-gesture-required',
-      '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--font-render-hinting=none',
-      ...(process.env.TAKELOOP_HF_GPU === '1' ? [] : ['--disable-gpu'])] });
+  // a cold browser start can take longer than puppeteer's 30 s on a busy PC (then a misleading "already running"
+  // error follows): 90 s, and one more try with a fresh profile
+  const launch = async (n = 1) => { try { return await launchOnce(); } catch (e) { if (n >= 2) throw e; console.log(`the browser did not start (${String(e.message).split(String.fromCharCode(10))[0]}); trying again`); return launch(n + 1); } };
+  // every browser gets its own profile folder in the temp folder, removed once it exits (each try a fresh one). With
+  // puppeteer's default folder, Windows reported any failed start ("Target closed" on a busy PC) as "The browser is
+  // already running for …puppeteer_dev_chrome_profile…" (the new browser's own lockfile) and the folder stayed behind
+  const profiles = new Set(), dropProfile = d => { if (profiles.delete(d)) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { } };
+  process.on('exit', () => { for (const d of [...profiles]) dropProfile(d); });
+  const launchOnce = async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tl-chrome-${process.pid}-`)); profiles.add(dir);
+    try {
+      const br = await puppeteer.launch({ executablePath: exe, headless: true, protocolTimeout: 0, timeout: 90000, userDataDir: dir,
+        args: ['--force-color-profile=srgb', '--hide-scrollbars', '--mute-audio', '--force-device-scale-factor=1', '--no-first-run', '--autoplay-policy=no-user-gesture-required',
+          '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--font-render-hinting=none',
+          ...(process.env.TAKELOOP_HF_GPU === '1' ? [] : ['--disable-gpu'])] });
+      const proc = br.process(); if (proc) proc.once('exit', () => dropProfile(dir));
+      return br;
+    } catch (e) { dropProfile(dir); throw e; }
+  };
   async function openPage(br) {
     const p = await br.newPage();
     p.on('pageerror', e => console.error('PAGE ERROR', e.message));
@@ -285,15 +314,16 @@
     if (next === 'partial') { console.log('partial done'); return; }
     if (next === 'queue') { console.log('chunks done: TakeLoop joins them and adds the sound'); return; }
     // run by hand: the joined picture, the composition's sound (audio/mix.wav) and the film with its sound
-    fs.writeFileSync('render/list.txt', Array.from({ length: nCh }, (_, c) => `file '${cf(c).split(path.sep).join('/')}'`).join('\n'));
-    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', 'render/list.txt', '-c', 'copy', 'render/video.mp4']);
+    const sfx = FORMAT && process.env.CHUNKS && !/[\\/]chunks$/.test(process.env.CHUNKS) ? '_' + FORMAT.id : '';   // a non-default format
+    fs.writeFileSync(`render/list${sfx}.txt`, Array.from({ length: nCh }, (_, c) => `file '${cf(c).split(path.sep).join('/')}'`).join('\n'));
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', `render/list${sfx}.txt`, '-c', 'copy', `render/video${sfx}.mp4`]);
     try {
       const au = await import(pathToFileURL(path.join(TL, 'server', 'hfaudio.js')).href);
       console.log(au.describeMix(await au.ensureMix(FILM, { page: PAGE, ffmpeg: FFMPEG, duration: DUR })));
     } catch (e) { console.log('sound: ' + e.message); }
     if (fs.existsSync('audio/mix.wav')) {
-      const name = path.basename(process.cwd());
-      execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', 'render/video.mp4', '-i', 'audio/mix.wav', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', `render/${name}.mp4`]);
+      const name = path.basename(process.cwd()) + sfx;
+      execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', `render/video${sfx}.mp4`, '-i', 'audio/mix.wav', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', `render/${name}.mp4`]);
       console.log(`done: render/${name}.mp4`);
     }
     console.log('done', sec.toFixed(0) + 's');

@@ -27,8 +27,9 @@ function fixture({ packages = true } = {}) {
   const factory = install => ({
     OS: 'win32', IS_WIN: true, IS_MAC: false, IS_LINUX: false, dirs: { home, desktop, config }, casePath: p => String(p).toLowerCase(), findTool: () => null, findBrowser: () => ({ path: null }),
     shellCommand: command => ({ file: 'cmd.exe', args: ['/d', '/s', '/c', '"' + command + '"'], opts: { windowsVerbatimArguments: true } }),
-    getShortcut: async () => ({ path: path.join(desktop, 'TakeLoop.lnk'), exists: state.shortcutUnknown || !!state.shortcut, owned: !state.shortcutUnknown && !!state.shortcut && same(state.shortcut, install), install: state.shortcutUnknown ? null : state.shortcut }),
-    setShortcut: async on => { calls.push(['shortcut', install, on]); if (state.shortcutFailure) throw new Error('Shortcut write failed'); if (state.shortcutUnknown || (state.shortcut && !same(state.shortcut, install))) throw new Error('Shortcut belongs to another install'); state.shortcut = on ? install : null; return { changed: true, owned: on, exists: on }; },
+    getShortcut: async (where = 'desktop') => where === 'start' ? { path: path.join(config, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'TakeLoop.lnk'), exists: !!state.start, owned: !!state.start && same(state.start, install), install: state.start } : ({ path: path.join(desktop, 'TakeLoop.lnk'), exists: state.shortcutUnknown || !!state.shortcut, owned: !state.shortcutUnknown && !!state.shortcut && same(state.shortcut, install), install: state.shortcutUnknown ? null : state.shortcut }),
+    setShortcut: async (on, where = 'desktop') => { if (where === 'start') { calls.push(['start', install, on]); if (state.start && !same(state.start, install)) throw new Error('Start-menu entry belongs to another install'); state.start = on ? install : null; return { changed: true, owned: on, exists: on }; }
+      calls.push(['shortcut', install, on]); if (state.shortcutFailure) throw new Error('Shortcut write failed'); if (state.shortcutUnknown || (state.shortcut && !same(state.shortcut, install))) throw new Error('Shortcut belongs to another install'); state.shortcut = on ? install : null; return { changed: true, owned: on, exists: on }; },
     getAutostart: async () => !!state.startup && same(state.startup, install),
     getAutostartState: async () => ({ exists: state.startupUnknown || !!state.startup, owned: !state.startupUnknown && !!state.startup && same(state.startup, install), install: state.startupUnknown ? null : state.startup }),
     setAutostart: async on => { calls.push(['startup', install, on]); if (state.startupFailure) throw new Error('Startup update failed'); if (state.startupUnknown || (state.startup && !same(state.startup, install))) throw new Error('Startup belongs to another install'); state.startup = on ? install : null; },
@@ -59,6 +60,60 @@ test('Windows runtime package command uses a fixed cmd plan with cwd and environ
   const o = fixture({ packages: false }), commands = [];
   await runInstaller({ action: 'setup', yes: true, workspace: path.join(o.base, 'Work'), agents: 'opencode', shortcut: 'no', example: 'no' }, { ...o, run: (file, args, options) => { commands.push({ file, args, options }); return { status: 0 }; } });
   assert.equal(commands.length, 1); assert.equal(commands[0].file, 'cmd.exe'); assert.deepEqual(commands[0].args, ['/d', '/s', '/c', '"npm ci --no-audit --no-fund"']); assert.equal(commands[0].options.cwd, o.hub); assert.equal(commands[0].options.env, o.env); assert.equal(commands[0].options.windowsVerbatimArguments, true);
+});
+test('Windows --desktop yes runs npm ci in desktop/ through the same fixed cmd plan, then the Electron download with Node', async () => {
+  const o = fixture(), commands = [], dir = path.join(o.hub, 'desktop');
+  write(path.join(dir, 'main.js'), '// shell'); write(path.join(dir, 'package.json')); write(path.join(dir, 'package-lock.json'));
+  const run = (file, args, options) => {
+    commands.push({ file, args, options });
+    const pkg = path.join(dir, 'node_modules', 'electron'); write(path.join(pkg, 'package.json')); write(path.join(pkg, 'install.js'), '// fetch');
+    if (file === process.execPath) { write(path.join(pkg, 'path.txt'), 'electron.exe'); write(path.join(pkg, 'dist', 'electron.exe'), 'binary'); }
+    return { status: 0 };
+  };
+  assert.equal(parseOptions(['setup', '-Desktop', 'YES']).desktop, 'yes');
+  const r = await runInstaller({ action: 'setup', yes: true, workspace: path.join(o.base, 'Work'), agents: 'opencode', shortcut: 'no', example: 'no', desktop: 'yes' }, { ...o, run });
+  // npm ci and the Electron download; no shortcut wanted, so no shortcut icon (Electron is not started for nothing)
+  assert.equal(commands.length, 2); assert.ok(!r.actions.some(s => /draw the shortcut icon/.test(s)));
+  assert.equal(commands[0].file, 'cmd.exe'); assert.deepEqual(commands[0].args, ['/d', '/s', '/c', '"npm ci --no-audit --no-fund"']); assert.equal(commands[0].options.cwd, dir); assert.equal(commands[0].options.env, o.env); assert.equal(commands[0].options.windowsVerbatimArguments, true);
+  assert.equal(commands[1].file, process.execPath); assert.deepEqual(commands[1].args, [path.join(dir, 'node_modules', 'electron', 'install.js')]); assert.equal(commands[1].options.cwd, dir);
+  assert.deepEqual(r.warnings.filter(s => /desktop/i.test(s)), []);
+});
+const fakeElectron = install => { const pkg = path.join(install, 'desktop', 'node_modules', 'electron'); write(path.join(install, 'desktop', 'main.js'), '// shell'); write(path.join(install, 'desktop', 'package.json')); write(path.join(pkg, 'package.json')); write(path.join(pkg, 'path.txt'), 'electron.exe'); write(path.join(pkg, 'dist', 'electron.exe'), 'binary'); };
+test('Windows setup with the desktop window adds an owned Start-menu entry next to the shortcut; without it, only the shortcut', async () => {
+  let o = fixture(), workspace = path.join(o.base, 'Work'); fakeElectron(o.hub); write(path.join(o.hub, 'data', 'app.ico'), 'icon');
+  let r = await runInstaller({ action: 'setup', yes: true, workspace, agents: 'opencode', shortcut: 'yes', example: 'no' }, o);
+  assert.ok(o.calls.some(c => c[0] === 'shortcut' && c[2] === true)); assert.ok(o.calls.some(c => c[0] === 'start' && c[1] === o.hub && c[2] === true));
+  assert.ok(r.actions.some(s => /Desktop shortcut through the installed Node runtime \(it opens TakeLoop's desktop window/.test(s))); assert.equal(o.state.start, o.hub);
+  // no shortcut wanted: no Start-menu entry either
+  o = fixture(); fakeElectron(o.hub); write(path.join(o.hub, 'data', 'app.ico'), 'icon');
+  await runInstaller({ action: 'setup', yes: true, workspace: path.join(o.base, 'Work'), agents: 'opencode', shortcut: 'no', example: 'no' }, o); assert.ok(!o.calls.some(c => c[0] === 'start'));
+  // no desktop window: today's shortcut only
+  o = fixture(); r = await runInstaller({ action: 'setup', yes: true, workspace: path.join(o.base, 'Work'), agents: 'opencode', shortcut: 'yes', example: 'no' }, o);
+  assert.ok(o.calls.some(c => c[0] === 'shortcut' && c[2] === true)); assert.ok(!o.calls.some(c => c[0] === 'start')); assert.ok(r.actions.some(s => /through the installed Node runtime/.test(s)));
+});
+test('the shortcut icon is drawn by the desktop window only when a shortcut is made (setup) or owned (update)', async () => {
+  const run = cmds => (file, args) => { cmds.push({ file, args }); return { status: 0 }; };
+  let o = fixture(), cmds = []; fakeElectron(o.hub);
+  let r = await runInstaller({ action: 'setup', yes: true, workspace: path.join(o.base, 'Work'), agents: 'opencode', shortcut: 'yes', example: 'no' }, { ...o, run: run(cmds) });
+  assert.ok(r.actions.some(s => /draw the shortcut icon/.test(s))); assert.ok(cmds.some(c => c.args.some(a => /^--write-icon=/.test(a))));
+  o = fixture(); cmds = []; fakeElectron(o.hub);
+  r = await runInstaller({ action: 'setup', yes: true, workspace: path.join(o.base, 'Work'), agents: 'opencode', shortcut: 'no', example: 'no', desktop: 'yes' }, { ...o, run: run(cmds) });
+  assert.ok(!r.actions.some(s => /draw the shortcut icon/.test(s))); assert.ok(!cmds.some(c => c.args.some(a => /^--write-icon=/.test(a))));
+  // update: a target with the desktop window but no owned shortcut or Start-menu entry draws nothing
+  o = fixture(); cmds = []; fakeElectron(o.target);
+  r = await runInstaller({ action: 'update', target: o.target, 'no-skill': true }, { ...o, run: run(cmds) });
+  assert.ok(!r.actions.some(s => /draw the shortcut icon/.test(s)));
+  o = fixture(); cmds = []; fakeElectron(o.target); o.state.start = o.target;
+  r = await runInstaller({ action: 'update', target: o.target, 'no-skill': true }, { ...o, run: run(cmds) });
+  assert.ok(r.actions.some(s => /draw the shortcut icon/.test(s)), 'an owned Start-menu entry uses the icon');
+});
+test('Windows update adds the Start-menu entry once the target has the desktop window; uninstall recycles only an owned one', async () => {
+  const o = fixture(); o.state.shortcut = o.target; fakeElectron(o.target); write(path.join(o.target, 'data', 'app.ico'), 'icon');
+  await runInstaller({ action: 'update', target: o.target, 'no-skill': true }, o);
+  assert.ok(o.calls.some(c => c[0] === 'start' && c[1] === o.target && c[2] === true)); assert.equal(o.state.start, o.target);
+  o.calls.length = 0; await runInstaller({ action: 'update', target: o.target, 'no-skill': true }, o); assert.ok(o.calls.some(c => c[0] === 'start' && c[2] === true), 'an owned entry is refreshed');
+  const u = fixture(); u.state.start = u.hub; await runInstaller({ action: 'uninstall' }, u); assert.ok(u.calls.some(c => c[0] === 'start' && c[1] === u.hub && c[2] === false)); assert.equal(u.state.start, null);
+  const foreign = fixture(); foreign.state.start = path.join(foreign.base, 'another-install'); await runInstaller({ action: 'uninstall' }, foreign); assert.ok(!foreign.calls.some(c => c[0] === 'start'));
 });
 test('Windows update discovers the installed shortcut, keeps data, and migrates only target-owned integrations', async () => {
   const o = fixture(); o.state.shortcut = o.target; o.state.startup = o.target;

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createPlatform } from './platform.js';
 
-function harness({ existing = [], directories = [], result = { code: 0, stdout: '', stderr: '' }, cores = 8, env = {}, spawnThrows = false, temp = 'C:\\test-temp', hubDir = 'C:\\TakeLoop', home = 'C:\\Users\\me', desktopDir = null, realpath } = {}) {
+function harness({ existing = [], directories = [], result = { code: 0, stdout: '', stderr: '' }, cores = 8, env = {}, spawnThrows = false, temp = 'C:\\test-temp', hubDir = 'C:\\TakeLoop', home = 'C:\\Users\\me', desktopDir = null, realpath, texts = {} } = {}) {
   const calls = [], priorities = [], files = new Map(), children = [], requests=[];
   const spawn = (file, args, opts) => {
     calls.push({ file, args, opts }); if (spawnThrows) throw new Error('Spawn failed'); const child = new EventEmitter();
@@ -12,7 +12,7 @@ function harness({ existing = [], directories = [], result = { code: 0, stdout: 
     children.push(child); return child;
   };
   const platform = createPlatform({ osName: 'win32', env: { PATH: '', ...env }, home, temp, hubDir, desktopDir, path: path.win32,
-    fs: { existsSync: f => existing.includes(f), statSync: f => { if (!existing.includes(f)) throw new Error('ENOENT'); return { isFile: () => !directories.includes(f) }; }, mkdirSync() {}, writeFileSync: (f, data) => files.set(f, data), unlinkSync: f => files.delete(f), ...(realpath?{realpathSync:realpath}:{}) },
+    fs: { existsSync: f => existing.includes(f), statSync: f => { if (!existing.includes(f)) throw new Error('ENOENT'); return { isFile: () => !directories.includes(f) }; }, mkdirSync() {}, writeFileSync: (f, data) => files.set(f, data), unlinkSync: f => files.delete(f), readFileSync: f => { if (!(f in texts)) throw new Error('ENOENT'); return texts[f]; }, ...(realpath?{realpathSync:realpath}:{}) },
     os: { cpus: () => Array(cores), setPriority: (...args) => priorities.push(args), constants: { priority: { PRIORITY_NORMAL: 0, PRIORITY_BELOW_NORMAL: 10, PRIORITY_LOW: 19 } } },
     run: async (file, args, opts) => { calls.push({ file, args, opts }); for(const value of files.values()) {const data=JSON.parse(value);if(data.action||data.name)requests.push(data);} return typeof result === 'function' ? result(file, args, opts) : result; }, spawn,
   });
@@ -136,10 +136,10 @@ test('Windows process parser preserves private RAM and handles a single process'
 });
 
 const flush = async () => { for(let i=0;i<20;i++)await Promise.resolve(); };
-function shortcutFixture({target,arguments:args,hubDir="C:\\test-home\\Hub's & ! % é",readError=false,saveError=false,realpath=value=>value}={}) {
+function shortcutFixture({target,arguments:args,hubDir="C:\\test-home\\Hub's & ! % é",readError=false,saveError=false,realpath=value=>value,existing=[],texts={}}={}) {
   const desktop='D:\\test-home\\Redirected Desktop & ! % é', linkPath=path.win32.join(desktop,'TakeLoop.lnk');
   let link=target?{path:linkPath,exists:true,target,arguments:args||'',workingDirectory:hubDir,stamp:'638999999999999999',size:128}:{path:linkPath,exists:false,target:'',arguments:'',workingDirectory:'',stamp:null,size:0},h;
-  h=harness({hubDir,home:'C:\\test-home',temp:'C:\\test-home\\temp',realpath,result:(_file,commands)=>{
+  h=harness({hubDir,home:'C:\\test-home',temp:'C:\\test-home\\temp',realpath,existing,texts,result:(_file,commands)=>{
     const request=[...h.files.values()].map(JSON.parse).find(r=>r.action);
     if(readError)return {code:1,stdout:'',stderr:'Shortcut access denied'};
     if(request?.action==='write') {
@@ -182,6 +182,23 @@ test('Windows shortcut ownership recognizes Node and legacy launcher forms witho
     await assert.rejects(h.setShortcut(true),/another install/); await assert.rejects(h.setShortcut(false),/another install/);
     assert.equal(h.requests.some(r=>r.action==='write'),false); assert.equal(h.children.length,0);
   }
+});
+
+test('with the desktop window installed, the shortcut and the Start-menu entry run Node `install.mjs open` (config.window picks the window)', async () => {
+  const hub='C:\\test-home\\Hub', dir=hub+'\\desktop', pkg=dir+'\\node_modules\\electron', exe=pkg+'\\dist\\electron.exe', ico=hub+'\\data\\app.ico';
+  const h=shortcutFixture({hubDir:hub,existing:[dir+'\\main.js',pkg+'\\package.json',exe,ico],texts:{[pkg+'\\path.txt']:'electron.exe'}});
+  const absent=await h.getShortcut('start'); assert.equal(absent.exists,false);
+  await h.setShortcut(true,'start');
+  const request=h.requests.find(r=>r.action==='write');
+  // never Electron directly: a user who chose "Browser window" in Settings must get the browser from the shortcut too
+  assert.equal(request.where,'start'); assert.equal(request.target,process.execPath); assert.equal(request.arguments,'"'+path.win32.join(hub,'scripts','install.mjs')+'" open'); assert.equal(request.workingDirectory,hub); assert.equal(request.windowStyle,undefined); assert.equal(request.icon,ico);
+  const command=h.calls.find(c=>/action -eq 'write'/.test(c.args.at(-1))).args.at(-1);
+  assert.match(command,/SpecialFolders\.Item\('Programs'\)/); assert.match(command,/\$request\.windowStyle/);
+  // an older launcher that starts Electron directly is still recognized as this install's (update turns it into the Node
+  // one, uninstall recycles it); another install's is not
+  assert.equal((await shortcutFixture({hubDir:hub,target:exe,arguments:'"'+dir+'"'}).getShortcut('start')).owned,true);
+  const other='C:\\test-home\\Other'; assert.equal((await shortcutFixture({hubDir:hub,target:other+'\\desktop\\node_modules\\electron\\dist\\electron.exe',arguments:'"'+other+'\\desktop"'}).getShortcut()).owned,false);
+  assert.equal((await shortcutFixture({hubDir:hub,target:'C:\\elsewhere\\electron.exe',arguments:'"'+dir+'"'}).getShortcut()).owned,false);
 });
 
 test('Windows shortcut read and snapshot failures refuse changes and clean manifests', async () => {

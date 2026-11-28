@@ -19,12 +19,14 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { HUB_DIR, TOOLS } from './util.js';
-import { config } from './config.js';
+import { config, baseDir } from './config.js';
 import { filmMetaDir } from './compat.js';
 import { HF_ENV, locateRuntime, hfBrowserArgs } from './hyperframes.js';
 import * as hfshot from './hfshot.js';
 import { NO_SOUND } from './hfaudio.js';
 import { killTree as platformKillTree } from './platform.js';
+import { brandCheckItems, renderScriptItem } from './brand-check.js';
+import { readMeta } from './legacy.js';
 
 export const RESULT_FILE = 'check.json';
 export const ZONES_FILE = path.join(HUB_DIR, 'ui', 'safezones', 'zones.json');
@@ -41,7 +43,7 @@ export const LENGTH_LIMITS = Object.freeze({ 'ig-reels': 180, 'fb-reels': 90, 'y
 // a text line this much inside an unsafe zone: warn / fail (zones.json warnAt / failAt win; the player badge uses warnAt)
 export const WARN_AT = 0.1, FAIL_AT = 0.5;
 // the default platform per aspect ratio (w/h), when the caller names none
-const ASPECT_DEFAULTS = [['9:16', 'ig-reels'], ['4:5', 'ig-feed-4x5'], ['16:9', 'yt-16x9']];
+const ASPECT_DEFAULTS = [['9:16', 'ig-reels'], ['4:5', 'ig-feed-4x5'], ['1:1', 'ig-feed-1x1'], ['16:9', 'yt-16x9']];
 const LINT_MS = 60e3, CHECK_MS = 150e3, AUDIO_MS = 120e3, READY_MS = 60e3, SHOT_MS = 20e3, MIX_MS = 120e3;
 export const BUDGET_MS = 240e3;          // the whole check (the tool waits up to 290 s)
 const OUT_OF_TIME = 'time budget used up (the check stops at 4 minutes); run tl_check again';
@@ -50,7 +52,8 @@ const OUT_OF_TIME = 'time budget used up (the check stops at 4 minutes); run tl_
 let deps = null;
 function defaults() {
   return {
-    async info(p) { const { liveInfo } = await import('./live.js'); return liveInfo(p); },
+    // format (G1): the film's format to check (its size, window.__format); null = the default format
+    async info(p, format = null) { const { liveInfo } = await import('./live.js'); return liveInfo(p, { format }); },
     runtime: p => locateRuntime({ filmDir: p.path, config: config() }),
     // on a timeout the whole process tree is stopped (hyperframes check's own headless Chrome is a grandchild)
     run: (cmd, args, opts) => runProc(cmd, args, { killTree: D().killTree, ...opts }),
@@ -287,7 +290,8 @@ async function shootCanvas(p, info, times, { deadline = Infinity, readyMs = READ
   const exe = findBrowser().path;
   if (!exe) throw new Error('No Chrome or Edge found for the frame check.');
   const puppeteer = (await import('puppeteer-core')).default;
-  const browser = await puppeteer.launch({ executablePath: exe, headless: true, protocolTimeout: 120e3, args: hfBrowserArgs() });
+  const { launchChrome } = await import('./chrome-profile.js');   // own profile folder, removed after; one more try
+  const browser = await launchChrome(puppeteer, { executablePath: exe, headless: true, protocolTimeout: 120e3, args: hfBrowserArgs() }, { log: s => console.log('[check] ' + s) });
   try {
     const page = await browser.newPage();
     const scale = Math.min(1, 640 / Math.max(info.w || 1920, info.h || 1080));
@@ -325,7 +329,7 @@ async function frameChecks(p, info, out, zonesCtx, bud) {
   try {
     if (info.type === 'hyperframes') {
       shots = times.map(t => ({ t }));
-      bufs = await D().shootHf(p, shots, { quality: 80, probe: zonesCtx.zones ? textBoxesProbe : null, deadline });
+      bufs = await D().shootHf(p, shots, { quality: 80, probe: zonesCtx.zones ? textBoxesProbe : null, deadline, format: info.format || null });
     } else bufs = await D().shootCanvas(p, info, times, { deadline, readyMs: Math.min(READY_MS, Math.max(5e3, bud.left() / 4)) });
   } catch (e) {
     const why = 'the live page could not be shot: ' + String(e?.message || e).slice(0, 200);
@@ -482,9 +486,11 @@ export function budget(ms = BUDGET_MS, clock = () => Date.now()) {
   const end = clock() + ms, left = () => Math.max(0, end - clock());
   return { left, out: () => left() < 1000, cap: stepMs => Math.max(1000, Math.min(stepMs, left())) };
 }
-async function runCheck0(p, { platform = null, onRebuilt = null } = {}) {
+async function runCheck0(p, { platform = null, format = null, onRebuilt = null } = {}) {
   if (!p || !p.path) throw Object.assign(new Error('This project has no folder to check.'), { code: 400 });
-  let info = await D().info(p);
+  let info = await D().info(p, format);
+  // liveInfo plays the default format for an unknown id (an old browser choice); a check asked for one must say so
+  if (format && info?.ok && info.format !== format) throw Object.assign(new Error(info.formats || info.format ? `Unknown format "${format}". This film has: ${(info.formats || [{ id: info.format }]).map(f => f.id).join(', ')}.` : 'This film has no formats.'), { code: 400 });
   if (!info || !info.ok) throw Object.assign(new Error('The film cannot play live, so it cannot be checked: ' + (info?.reason || 'no live page')), { code: 409 });
   const bud = budget(D().budgetMs || BUDGET_MS, D().clock);
   const type = info.type === 'hyperframes' ? 'hyperframes' : 'canvas';
@@ -497,12 +503,14 @@ async function runCheck0(p, { platform = null, onRebuilt = null } = {}) {
   let mixWhy = null;
   if (type === 'hyperframes') {
     mixWhy = await buildMix(p, info, bud, onRebuilt);
-    if (!mixWhy) { const again = await D().info(p).catch(() => null); if (again?.ok) info = again; }   // audioPath / revision with the new mix
+    if (!mixWhy) { const again = await D().info(p, format).catch(() => null); if (again?.ok) info = again; }   // audioPath / revision with the new mix
   }
   await audioChecks(p, info, items, bud, mixWhy);
   items.push(lengthItem(+info.dur || 0, info.durFrom, zctx.platform));
+  // brand rules (forbiddenTags, requiresPlate) of the film's brand kit: a heuristic over its files, only for a film with a brand
+  try { const meta = readMeta(path.join(filmMetaDir(p.path), 'project.json'), {}); items.push(...brandCheckItems(p, meta, { brandsDir: path.join(baseDir(), 'brands') })); const rs = renderScriptItem(p, meta); if (rs) items.push(rs); } catch (e) { items.push(item('brand', 'skip', 'brand rules not checked: ' + (e?.message || e))); }
   const pid = zctx.platform?.id || null;
-  const result = { version: 1, project: p.id, title: p.title || p.name, at: D().now().toISOString(), platform: pid,
+  const result = { version: 1, project: p.id, title: p.title || p.name, at: D().now().toISOString(), platform: pid, ...(info.format ? { format: info.format } : {}),
     film: { type, w: info.w, h: info.h, dur: info.dur, fps: info.fps, revision: info.revision ?? null },
     ok: !items.some(i => i.status === 'fail'), items, summary: summarize(items, p.title || p.name, pid) };
   try { const dir = filmMetaDir(p.path); await fsp.mkdir(dir, { recursive: true }); await fsp.writeFile(path.join(dir, RESULT_FILE), JSON.stringify(result, null, 2)); } catch (e) { result.saveError = String(e?.message || e); }
@@ -517,7 +525,7 @@ export const busy = () => inFlight > 0;
 // fn(projectId, result) once per finished check (not once per joined call); the hub tells open Review tabs
 export function onCheck(fn) { doneSubs.add(fn); return () => doneSubs.delete(fn); }
 export function runCheck(p, opts = {}) {
-  const key = (p?.id || '') + '|' + (opts.platform || '');
+  const key = (p?.id || '') + '|' + (opts.platform || '') + '|' + (opts.format || '');
   if (running.has(key)) return running.get(key);
   inFlight++;
   const job = chain.then(() => runCheck0(p, opts)).then(r => { for (const f of doneSubs) { try { f(p.id, r); } catch { } } return r; })

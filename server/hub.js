@@ -5,7 +5,8 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { reveal, openUrlWindow, capabilities, findBrowser } from './platform.js';
+import { reveal, capabilities, findBrowser } from './platform.js';
+import { openTakeLoop, chooseWindow, desktopShell } from './window.js';
 import { config, saveConfig, discoverRoots, baseDir } from './config.js';
 import { detectEncoders, LABELS as ENC_LABELS } from './encoders.js';
 import { scan, index, project, rescanProject, thumbnail, onScan, dropProject, hideKey } from './scan.js';
@@ -22,7 +23,9 @@ import * as jobs from './jobs.js';
 import * as media from './media.js';
 import * as live from './live.js';
 import * as hfshot from './hfshot.js';
+import { formatProblems } from './formats.js';
 import * as check from './check.js';
+import * as exportPack from './export.js';
 import { refreshSources } from './source-revision.js';
 import * as sound from './sound.js';
 import * as outputsApi from './outputs.js';
@@ -42,6 +45,12 @@ import { createSkillUsage } from './skill-usage.js';
 import { nowRenders } from '../ui/render-status.js';
 import { filmMetaDir } from './compat.js';
 import { hyperframesStatus, clearRuntimeCache } from './hyperframes.js';
+import { createDictation } from './dictate.js';
+import * as autoOpen from './autoopen.js';
+import * as stopApi from './stop.js';
+import { createUpdates, gitRunner, launchSelfUpdate } from './updates.js';
+import * as brands from './brands.js';
+import * as templates from './templates.js';
 
 const UI = path.join(HUB_DIR, 'ui');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.json': 'application/json', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.aac': 'audio/aac', '.flac': 'audio/flac' };
@@ -137,6 +146,10 @@ async function integrations() {
     sfx: { ok: !!studio, why: studio ? null : 'Ready-made sound effects need the optional 3D studio engine (studioDir). Your own sound folder works without it.' },
     // HyperFrames runtime (film type 'hyperframes'): newest npx-cache copy, else Settings → HyperFrames path; cached lookup
     hyperframes: await hyperframesStatus(config()).catch(e => ({ ok: false, version: null, path: null, source: null, why: String(e?.message || e) })),
+    // voice dictation of notes (server/dictate.js): the speech-to-text engine found on this PC; a cold check never holds Settings up
+    dictation: await dictate.status({ wait: 4000 }).catch(e => ({ engine: 'off', local: { ok: false, why: String(e?.message || e) } })),
+    // TakeLoop's own Electron window (desktop/node_modules/electron) and which window config.window picks now
+    desktop: (s => ({ ok: s.available, path: s.electronPath, why: s.reason, use: chooseWindow({ config: config(), shell: s }).use }))(desktopShell({ hubDir: HUB_DIR })),
   };
 }
 function projectMetaPath(p) { return p.group ? path.join(DATA_DIR, 'meta', p.id + '.json') : path.join(filmMetaDir(p.path), 'project.json'); }
@@ -176,6 +189,8 @@ route('GET', '/api/project/:id', async (req, url, { id }) => {
 route('POST', '/api/project/:id/meta', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
   const body = await readBody(req), file = projectMetaPath(p);
+  const fErr = body && 'formats' in body ? formatProblems(body.formats) : []; if (fErr.length) throw Object.assign(new Error(fErr.join('; ')), { code: 400 });   // G1 (server/formats.js)
+  if (body && body.brand != null) body.brand = brands.getBrand(body.brand).name;   // a brand kit in <workspace>/brands (server/brands.js)
   const meta = normalizeMeta({ ...readMeta(file, {}), ...body, updated: new Date().toISOString() });   // a Turkish status word is accepted too
   writeJson(file, meta);
   return await rescanProject(id).then(lite);
@@ -487,6 +502,14 @@ route('GET', '/api/leftovers', (req, url) => url.searchParams.get('summary') ? l
 route('POST', '/api/leftovers/check', () => leftovers.check('manual', { fresh: true }));
 route('POST', '/api/leftovers/later', async (req) => { const { key } = await readBody(req); return leftovers.later(key); });
 route('POST', '/api/leftovers/clean', async (req) => { const { key } = await readBody(req); return leftovers.clean(key); });
+// ---------- TakeLoop updates for git-clone installs (server/updates.js; the strip at the top is ui/updates.js)
+const updates = createUpdates({ dir: HUB_DIR, dataDir: DATA_DIR, config, enabled: process.env.TAKELOOP_UPDATES !== 'off', run: gitRunner(), listening: () => clients.size > 0,
+  busy: auto => jobs.busy() ? 'a render is running or queued' : (guardState().renders || []).length ? 'a render is running' : cleanStatus()?.state === 'running' ? 'a cleanup is running' : check.busy() || exportPack.busy() ? 'a check or export is running' : auto && channel.waitCount() ? 'an agent is waiting' : null,
+  onChange: st => broadcast('update', st), launch: () => launchSelfUpdate({ dir: HUB_DIR, dataDir: DATA_DIR }), log: m => console.error(m) });
+route('GET', '/api/update', () => updates.state());
+route('POST', '/api/update/check', () => updates.check('manual'));
+route('POST', '/api/update/run', () => updates.run());
+route('POST', '/api/update/later', () => updates.later());
 onClean(st => { broadcast('clean', st); if (st.state === 'done') { finish.invalidate(); finish.afterRun(st).catch(() => { }); ciktilar.afterClean(st.results).catch(() => { }); scan().catch(() => { }); } });
 // ---------- "Finish film": what a finished film no longer needs (server/finish.js), reviewed in a dialog, then one cleanup run
 const finish = createFinish({
@@ -509,12 +532,17 @@ route('GET', '/api/activity', async () => {
 });
 route('GET', '/api/config', async () => ({ ...config(), workspace: baseDir(), capabilities: capabilities(), discovered: discoverRoots(), tools: TOOLS, example: example.info(), integrations: await integrations() }));
 example.routes(route, readBody, () => scan());
+// brand kits and templates (server/brands.js, server/templates.js); an edited brand reloads the open previews of its films
+brands.routes(route, readBody, { reveal, onChanged: name => { for (const p of index().projects) if (!p.group && p.path && readMeta(projectMetaPath(p), {}).brand === name) broadcast('live-changed', { project: p.id, files: ['brand.json'] }); } });
+templates.routes(route, readBody, { project, projects: () => index().projects, rescan: () => scan(), shoot: (p, s, o) => hfshot.shoot(p, s, o), setPort: port => hfshot.setHubPort(port) });
 route('POST', '/api/config', async (req) => { const body = await readBody(req); const c = saveConfig(body); scan().catch(() => { }); if ('hyperframes' in body) clearRuntimeCache(); if ('agentActivity' in body) refreshActivity().catch(() => { });
   if (['autoCleanPrompt', 'chunkDays', 'autoCleanMinMB'].some(k => k in body)) scanSettled().then(() => new Promise(r => setTimeout(r, 1500))).then(() => lookForLeftovers('settings'));   // the banner follows the switch
   return c; });
 // render encoders this PC can use (one tiny test encode each, cached in data/encoders.json; ?refresh=1 probes again)
 route('GET', '/api/encoders', async (req, url) => ({ ...(await detectEncoders({ ffmpeg: TOOLS.ffmpeg, cacheFile: path.join(DATA_DIR, 'encoders.json'), refresh: url.searchParams.get('refresh') === '1' })), chosen: config().render?.encoder || 'auto', labels: ENC_LABELS }));
 notesApi.routes(route, readBody);
+const dictate = createDictation({ settings: () => config().dictation, dataDir: DATA_DIR, ffmpeg: TOOLS.ffmpeg, log: m => console.log('TakeLoop: ' + m) });
+dictate.routes(route);   // POST /api/dictate (a recording → its text), GET /api/dictate/status
 sound.routes(route, project);
 outputsApi.routes(route, readBody);
 ciktilar.routes(route);
@@ -528,6 +556,12 @@ media.onProxy(ev => broadcast('proxy', ev));
 notesApi.onNote(ev => broadcast('note', ev));
 // the agent channel (server/channel.js): plan, questions, "Send to agent" and tl_wait's long-polls
 channel.routes(route, readBody, { project, fileFor: p => live.liveCapable(p) ? '~live' : (p.latest || null), fps: p => p.render?.fps || null });
+// every video an agent makes opens here (server/autoopen.js; the Claude Code hook posts to /api/auto-open)
+// it shows the film the same way as /api/show (TakeLoop's own desktop window when chosen); `auto` lets an open page that has
+// a note being written turn the jump into a "New video ready" toast
+autoOpen.routes(route, readBody, { show: async (hash, info) => (await showPage(hash, { auto: { film: String(info?.film || '').slice(0, 200) } })).how });
+// the Stop button (server/stop.js): kept until the agent's next tool call; an open tl_wait returns at once
+stopApi.routes(route, readBody, { index, interrupt: channel.interrupt, markerFile: path.join(DATA_DIR, 'agent-stop.json'), onStop: r => broadcast('agent-stop', { session: r.session, project: r.project }) });
 channel.onChannel(ev => { broadcast('channel', ev); if (ev.what === 'wait' && clients.size) refreshActivity().catch(() => { }); });
 setTimeout(() => { try { notesApi.resumePending(index().projects); } catch (e) { console.error('[notes] resume:', e.message); } }, 8000);
 
@@ -537,16 +571,32 @@ route('GET', '/api/project/:id/transcript', (req, url, { id }) => {
   return transcript(p);
 });
 
-// show a page to the user (Claude's tl_live): an open TakeLoop window jumps there, otherwise a window opens
+// show a page to the user (Claude's tl_live): an open TakeLoop window jumps there, otherwise a window opens (TakeLoop's
+// own desktop window when installed and chosen, else a browser app window: server/window.js). An open desktop window is
+// also brought to the front (its single-instance lock takes the second launch; no second window opens).
+// `how` stays window | opened | none (tools.js reads it); `via` says desktop or browser.
 route('POST', '/api/show', async (req) => {
-  const { hash } = await readBody(req);
-  if (typeof hash !== 'string' || !/^#\/[\w\-/~%.]*$/.test(hash)) throw Object.assign(new Error('invalid page'), { code: 400 });
-  if (process.env.TAKELOOP_GUARD !== 'off') ensureGuard().catch(() => { });
-  if (clients.size) { broadcast('navigate', { hash }); return { ok: true, how: 'window' }; }
-  if (process.env.TAKELOOP_NO_WINDOW) return { ok: true, how: 'none' };
-  await openUrlWindow(`http://127.0.0.1:${port}/${hash}`);
-  return { ok: true, how: 'opened' };
+  // { focus: true } without a hash (tl_open): open TakeLoop or bring it to the front, keeping the page it shows
+  const { hash, focus } = await readBody(req);
+  if (!(focus === true && hash == null) && (typeof hash !== 'string' || !/^#\/[\w\-/~%.]*$/.test(hash))) throw Object.assign(new Error('invalid page'), { code: 400 });
+  return showPage(hash || '');
 });
+// /api/show and auto-open (server/autoopen.js). Open pages get 'navigate' (a page with a note being written shows a toast
+// instead: ui/app.js); the desktop window then only comes to the front (--keep-page: desktop/hub-link.js launchPage), so its
+// page is never replaced under a note either. auto: {film} marks an auto-opened video for that toast.
+async function showPage(hash, { auto = null } = {}) {
+  if (process.env.TAKELOOP_GUARD !== 'off') ensureGuard().catch(() => { });
+  const url = `http://127.0.0.1:${port}/${hash || ''}`, opts = { config: config(), hubDir: HUB_DIR };
+  if (clients.size) {
+    if (hash) broadcast('navigate', { hash, ...(auto ? { auto: true, film: auto.film || '' } : {}) });
+    const front = !process.env.TAKELOOP_NO_WINDOW && chooseWindow(opts).use === 'desktop';
+    if (front) openTakeLoop(url, { ...opts, extraArgs: ['--keep-page'] }).catch(e => console.error('[show] desktop window:', e.message));
+    return { ok: true, how: 'window', ...(front ? { via: 'desktop' } : {}) };
+  }
+  if (process.env.TAKELOOP_NO_WINDOW) return { ok: true, how: 'none' };
+  const r = await openTakeLoop(url, opts);
+  return { ok: true, how: r.how === 'none' ? 'none' : 'opened', via: r.window, ...(r.reason ? { reason: r.reason } : {}) };
+}
 
 // tl_check (server/check.js): the agent's self-check of a film before the user watches it; never a render. POST runs
 // one (one at a time on this hub; the headless shots open this same hub, so it learns the port first), GET gives the last.
@@ -557,20 +607,52 @@ const undeliveredChecks = new Map();
 route('POST', '/api/project/:id/check', async (req, url, { id }, res) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
   const b = await readBody(req);
-  const platform = typeof b.platform === 'string' && b.platform.trim() ? b.platform.trim() : null, key = p.id + '|' + (platform || '');
+  const platform = typeof b.platform === 'string' && b.platform.trim() ? b.platform.trim() : null;
+  const format = typeof b.format === 'string' && b.format.trim() ? b.format.trim().toLowerCase() : null, key = p.id + '|' + (platform || '') + '|' + (format || '');
   let kept = undeliveredChecks.get(key); undeliveredChecks.delete(key);
   if (kept && Date.now() - kept.t >= 10 * 60e3) kept = null;
   // the film changed since that check ran: it no longer answers, run a fresh one
-  if (kept) { let info = null; try { info = await live.liveInfo(p); } catch { } if ((info?.revision ?? null) !== (kept.r?.film?.revision ?? null)) kept = null; }
+  if (kept) { let info = null; try { info = await live.liveInfo(p, { format }); } catch { } if ((info?.revision ?? null) !== (kept.r?.film?.revision ?? null)) kept = null; }
   if (kept) return { ...kept.r, late: true };
   hfshot.setHubPort(req?.socket?.localPort);
-  const r = await check.runCheck(p, { platform, onRebuilt: () => broadcast('live-audio', { project: p.id }) });
+  const r = await check.runCheck(p, { platform, format, onRebuilt: () => broadcast('live-audio', { project: p.id }) });
   // handlers sharing one runCheck resume in the order they began waiting: a retry that got the result clears what an
   // earlier, abandoned caller kept, so the next call runs a fresh check
   if (res?.destroyed || req?.socket?.destroyed) undeliveredChecks.set(key, { r, t: Date.now() }); else undeliveredChecks.delete(key);
   return r;
 });
 check.onCheck((pid, r) => broadcast('check', { project: pid, at: r?.at || null }));
+
+// tl_export / "Export…" (server/export.js): a finished film → <outputs>/<date>/<title>/ (one MP4 per platform preset,
+// cover, captions, caption.md, CREDITS.md, export.json). POST starts one (or joins this film's running one) and answers
+// at once; GET ?wait=N long-polls its state. One export at a time, never an ffmpeg step beside a render.
+// ?project=<id>: that film's defaults (a film with formats also gets the preset of each format's shape)
+route('GET', '/api/export/presets', (req, url) => { const p = url.searchParams.get('project') ? project(url.searchParams.get('project')) : null; return { presets: exportPack.loadPresets(), defaults: p ? exportPack.defaultPresetsOf(p) : exportPack.DEFAULT_PRESETS }; });
+const exportView = st => st && (({ argKey, reqKey, manifest, ...rest }) => ({ ...rest, manifest: manifest || null, text: exportPack.exportText(st) }))(st);
+route('POST', '/api/project/:id/export', async (req, url, { id }) => {
+  const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
+  const b = await readBody(req);
+  const presets = Array.isArray(b.presets) ? b.presets.filter(x => typeof x === 'string') : null;
+  const version = b.version == null || b.version === '' ? null : +b.version;
+  if (version != null && !Number.isInteger(version)) throw Object.assign(new Error('version must be a version number'), { code: 400 });
+  const cover = b.cover && isFinite(+b.cover.t) ? { t: +b.cover.t } : null;
+  hfshot.setHubPort(req?.socket?.localPort);   // a HyperFrames cover is shot from this hub's live page
+  return exportView(exportPack.markDelivered(exportPack.startExport(p, { presets, version, cover })));
+});
+route('GET', '/api/project/:id/export', async (req, url, { id }) => {
+  const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
+  const end = Date.now() + Math.min(100, Math.max(0, +(url.searchParams.get('wait') || 0))) * 1000;
+  let st = exportPack.status(p.id);
+  while (st && ['queued', 'running'].includes(st.state) && Date.now() < end) { await new Promise(r => setTimeout(r, 500)); st = exportPack.status(p.id); }
+  if (!st) return { none: true, project: id };
+  return exportView(exportPack.markDelivered(st));
+});
+route('POST', '/api/project/:id/export/reveal', async (req, url, { id }) => {   // "Show folder": only the folder this film's export wrote
+  const st = exportPack.status(id); if (!st?.dir || !fs.existsSync(st.dir)) throw Object.assign(new Error('No export folder for this film'), { code: 404 });
+  if (!process.env.TAKELOOP_NO_WINDOW) await reveal(st.dir);
+  return { ok: true, dir: st.dir };
+});
+exportPack.onExport(st => broadcast('export', { project: st.project, state: st.state, step: st.step, dir: st.dir }));
 route('GET', '/api/project/:id/check', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
   return (await check.lastCheck(p)) || { none: true, project: id };
@@ -579,7 +661,7 @@ route('GET', '/api/project/:id/check', async (req, url, { id }) => {
 // live preview (no render): what to play for a project; open players hear about code changes
 route('GET', '/api/project/:id/live', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
-  const info = await live.liveInfo(p);
+  const info = await live.liveInfo(p, { format: url.searchParams.get('format') });   // format: G1 (server/formats.js)
   if (info.ok && !url.searchParams.get('probe')) { live.watch(p, ev => { broadcast('live-changed', ev); liveMixAfterEdit(ev.project); }); liveMix(p, info); }   // a HyperFrames film's sound: (re)built in the background
   return info;
 });
@@ -602,8 +684,7 @@ route('GET', '/__tl/hf-runtime.js', (req, url, _, res) => live.serveHf(req, res,
 
 route('GET', '/api/events', (req, url, _, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
-  res.write(`event: hello\ndata: ${JSON.stringify({ v: uiVersion })}\n\n`); clients.add(res);
-  req.on('close', () => { clients.delete(res); lastUse = Date.now(); });   // the 2 min count from the window closing
+  res.write(`event: hello\ndata: ${JSON.stringify({ v: uiVersion })}\n\n`); clients.add(res);  req.on('close', () => { clients.delete(res); lastUse = Date.now(); });   // the 2 min count from the window closing
   softScan(30e3);   // a TakeLoop window opened: pick up projects other chats made meanwhile
   if (!GUARD_OFF) ensureGuard().catch(() => { });
 });
@@ -650,7 +731,7 @@ async function alwaysOn() {
 }
 setInterval(async () => {
   const g = guardState();
-  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || hfshot.busy() || check.busy() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
+  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || hfshot.busy() || check.busy() || exportPack.busy() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
   if (Date.now() - lastUse < IDLE_MS || await alwaysOn()) return;
   console.log('TakeLoop: not in use, closing together with the render protection.');
   if (!GUARD_OFF) await quitGuard().catch(() => { });
@@ -713,4 +794,5 @@ server.listen(port, '127.0.0.1', () => {
   console.log(`TakeLoop: http://127.0.0.1:${port}`);
   if (!index().at || index().projects.length === 0) scan().catch(e => console.error('scan:', e.message)); else scan().catch(() => { });
   if (process.env.TAKELOOP_JOBS !== 'off') jobs.resume();   // test instances never pick up the real render queue
+  updates.start();   // a background git fetch (git clones only; TAKELOOP_UPDATES=off never fetches)
 });

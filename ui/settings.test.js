@@ -26,7 +26,7 @@ async function settings({ platform = 'linux', roots = ['/home/me/film'], failSav
       calls.push(JSON.parse(JSON.stringify(options.body)));
       if (failSave) throw new Error('disk is unavailable');
       return { ...config, ...options.body, agentName: String(options.body.agentName || '').trim() || 'Claude' };
-    }, renderSpeedControl: () => element('span'),
+    }, renderSpeedControl: () => element('span'), dictationSection: () => [element('h2', {}, 'Dictation')],  updateSettings: () => element('div'),
     folderButton: (start, pick, title, label) => { const el = element('button', {}, label); pickers.push({ start, pick, title, el }); return el; } };
   vm.createContext(ctx); vm.runInContext(settingsCode, ctx);
   const page = element('div'); await ctx.settingsPage(page);
@@ -81,6 +81,16 @@ test('"Show agent activity" is on by default and saves at once', async () => {
   const target = { checked: false }; await box.onchange({ target });
   assert.deepEqual(s.calls.at(-1), { agentActivity: false });
   assert.ok(s.messages.some(m => /off/.test(m.message) && !m.error));
+});
+
+test('"Open new videos from Claude automatically" is on by default and saves autoOpen at once', async () => {
+  const s = await settings();
+  const boxes = walk(s.page).filter(n => n.tag === 'input' && n.type === 'checkbox' && walk(s.page).some(l => l.tag === 'label' && l.children.includes(n)));
+  const auto = boxes.find(b => walk(s.page).some(l => l.tag === 'label' && l.children.includes(b) && JSON.stringify(walk(l).map(n => n.children)).includes('Open new videos from Claude automatically')));
+  assert.ok(auto && auto.checked === true);
+  await auto.onchange({ target: { checked: false } });
+  assert.deepEqual(s.calls.at(-1), { autoOpen: false });
+  assert.ok(s.messages.some(m => /no longer open/.test(m.message) && !m.error));
 });
 
 test('"Ask about render leftovers" is on by default and, like the stale-chunk days, saves at once', async () => {

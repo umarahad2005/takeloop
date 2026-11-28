@@ -1,7 +1,7 @@
 # How long an agent's tool call may block (`tl_wait`)
 
 `tl_wait` holds one MCP tool call open until the user does something in TakeLoop (sends notes, answers a question,
-approves the plan or a scene). Every client stops a tool call after its own limit, so `tl_wait` returns
+approves the plan or a scene, sends a message, or presses one of the quick answers). Every client stops a tool call after its own limit, so `tl_wait` returns
 "Nothing from the user yet; call tl_wait again." safely before that limit, and the agent simply calls it again.
 
 Measured on 2026-11-21 on Windows 11 with a throwaway stdio MCP server whose one tool slept N seconds (and, when the
@@ -20,6 +20,25 @@ Notes from the runs:
   the entry's `env` table.
 - `codex exec` reads extra input from stdin when stdin is not closed; give it `< /dev/null` in scripts.
 
+## What the user can send while the agent waits
+The notes panel footer, the agent drawer and the Review tab's waiting line ("<agent> is waiting for you: leave notes on
+frames, or tell it "Looks good" / "Render this" / send a message.") all go through the film's inbox
+(`POST /api/project/:id/say`, `server/channel.js`), with the same once-only cursor as notes, answers and plan approvals.
+Several items written together (notes plus a message) wake the wait once and come back in one return.
+
+| Inbox item | Sent by | `tl_wait` says | The agent should |
+|---|---|---|---|
+| `{type:'notes', ids, text?}` | **Send to <agent>** (the message box text goes along) | the notes, then `MESSAGE from the user (sent with these notes): "…"` | fix the notes; read the message with them |
+| `{type:'message', text}` | **Send to <agent>** / Enter with zero notes | `MESSAGE from the user: "…"` | act on it |
+| `{type:'approve', file, version}` | **Looks good ✓** | `APPROVED: the user approved v3 (render/xyz.mp4) as it is` | `tl_project({set:{status:"approved"}})`, confirm in one sentence, ask about render/export if not asked |
+| `{type:'render-request', file, version, mode}` | **Render this** | `RENDER REQUESTED: the user asks you to render "<film>" now (full / only the fixed parts)` | `tl_render` (partial when notes on a rendered version were fixed, else full), then `tl_wait` again |
+| `{type:'continue'}` | **Continue** | `CONTINUE: the user says go ahead …` | carry on |
+
+"Looks good" only delivers; the project status is set by the agent (`tl_project`), as "approved" also makes render
+chunks eligible for cleanup. "Render this" never starts a render itself (the Review tab's Render dialog does that).
+When nobody waits, everything stays in the inbox for the next `tl_wait`, and the UI says so ("Kept for <agent>").
+"Copy as message" includes the typed message, also with no notes.
+
 ## What TakeLoop does with this
 - `tl_wait` knows its client from the MCP handshake and waits, by default:
   Claude Code 540 s (or 90 % of `MCP_TOOL_TIMEOUT` when that is set); Codex 90 % of our entry's `tool_timeout_sec`,
@@ -32,3 +51,18 @@ Notes from the runs:
   whose client went away, and does not shut down for idleness while a wait is open.
 - `tl_wait` sends a progress notification every 20 s when the client asked for progress (it shows that the agent is
   waiting); it does not rely on progress to stay alive.
+
+## Stop from TakeLoop (`STOPPED`)
+
+The user can press **Stop** in TakeLoop (agent drawer, the film's top bar, the Now page). TakeLoop cannot interrupt an
+agent; the request waits up to 10 minutes for the agent's next contact and is delivered once (`server/stop.js`):
+- an open `tl_wait` on that film returns at once with
+  `STOPPED by the user in TakeLoop: stop working on this, do not call more tl_* tools, end your turn with one sentence.`;
+- any other `tl_*` call on that film returns the same text instead of acting (`tl_job` still reports a render's state);
+- with the Claude Code hook (setup `--auto-open yes`), the session's next tool call of any kind is blocked: the hook
+  answers PreToolUse with `continue: false` (Claude Code ends the turn, the user sees "Stopped from TakeLoop") and a
+  `permissionDecision: "deny"` whose reason carries the same STOPPED text.
+
+How the agent must react: stop the task immediately — no more tool calls (no `tl_*`, no edits, no renders, no retry
+of the blocked call) — and end the turn with one sentence that it stopped. The user starts the next task from the chat.
+A render already running in the queue is not stopped by this; the drawer shows that render's own Stop.

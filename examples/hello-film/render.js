@@ -11,6 +11,9 @@
 // FPS, TAKELOOP_ENCODER and TAKELOOP_JOB in the environment, then joins the chunks and adds the sound itself (audio/mix.wav,
 // or .takeloop/project.json render.mux): with TAKELOOP_JOB set this script stops after the chunks. Keep those names if you
 // adapt this script.
+// Formats (a film with "formats" in .takeloop/project.json): TakeLoop renders each one with FORMAT (its id), VW, VH and
+// CHUNKS (its chunk folder, render/chunks_<id> for all but the first) set; the page gets window.__format = { id, w, h }
+// before its scripts run and lays out from it (film.js does).
 //
 // Speed (docs/RENDER-SPEED.md in the TakeLoop folder):
 // - Frames: when the page has one canvas of exactly VW x VH that holds the whole picture (this template does), its
@@ -54,10 +57,11 @@ function browserPath() {
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 
 const PREVIEW = process.env.PREVIEW === '1';
-const FPS = +(process.env.FPS || 30), DUR = +(process.env.DUR || 10), CH = 60, VW = 1920, VH = 1080;
+const FPS = +(process.env.FPS || 30), DUR = +(process.env.DUR || 10), CH = 60, VW = +(process.env.VW || 1920), VH = +(process.env.VH || 1080);
 const PAGE = process.env.PAGE || 'index.html';
+const FORMAT = process.env.FORMAT ? { id: String(process.env.FORMAT), w: VW, h: VH } : null;   // window.__format for the page
 const fps = PREVIEW ? Math.min(FPS, 30) : FPS, scale = PREVIEW ? 0.5 : 1, TOTAL = Math.round(DUR * fps);
-const OUT = PREVIEW ? path.resolve('render/preview') : path.resolve('render/chunks');
+const OUT = PREVIEW ? path.resolve('render/preview') : path.resolve(process.env.CHUNKS || 'render/chunks');
 // what happens once the chunks are made: a preview is renamed, a partial render stops, a render run by TakeLoop's queue
 // (TAKELOOP_JOB) stops too (the queue joins the chunks and lays the sound itself: doing it here as well only wrote the
 // same film a second time), and a render run by hand joins the chunks and adds audio/mix.wav
@@ -154,11 +158,33 @@ const u=new Uint32Array(m.buf);for(let i=0;i<u.length;i++)if((u[i]>>>24)!==255){
   return null;
 }
 
+// ---------- the film's brand kit and template fields (docs/PROJECT-CONTRACT.md "Brand kits", "Templates"): TakeLoop's
+// server/filmdata.js reads them (the brand from TAKELOOP_BRANDS_DIR, which the queue sets, or a brands folder above the
+// film); the page opens from file://, so the logo URLs are file URLs. Without TakeLoop: none.
+let DATA = null;
+async function filmData() {
+  if (DATA) return DATA;
+  DATA = { brand: null, vars: null };
+  const tl = [process.env.TAKELOOP_DIR, process.env.TAKELOOP_HOME].find(d => d && fs.existsSync(path.join(d, 'server', 'filmdata.js')));
+  if (!tl) return DATA;
+  try {
+    const fd = await import(pathToFileURL(path.join(tl, 'server', 'filmdata.js')).href), compat = await import(pathToFileURL(path.join(tl, 'server', 'compat.js')).href);
+    let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(compat.filmMetaDir(process.cwd()), 'project.json'), 'utf8')); } catch (e) { }
+    const name = fd.filmBrandName(meta), dir = name ? fd.findBrandDir(process.cwd(), name) : null;
+    const d = fd.filmData(process.cwd(), meta, { logoBase: dir ? pathToFileURL(dir).href + '/' : '/__brand/' });
+    DATA = { brand: d.brand, vars: d.vars };
+  } catch (e) { console.error('brand / template fields not read: ' + e.message); }
+  return DATA;
+}
+
 // ---------- one browser per worker: the page, and how it hands over frames
 async function openPage(br, sockets, id) {
   const p = await br.newPage();
   p.on('pageerror', e => console.error('PAGE ERROR', e.message));
   await p.setViewport({ width: VW, height: VH, deviceScaleFactor: 1 });
+  if (FORMAT) await p.evaluateOnNewDocument(f => { window.__format = f; }, FORMAT);   // before any script of the page
+  const data = await filmData();   // a brand kit and template fields (window.__brand, window.__vars), as in the live preview
+  if (data.brand || data.vars) await p.evaluateOnNewDocument(d => { if (d.brand) window.__brand = d.brand; if (d.vars) window.__vars = d.vars; }, data);
   await p.goto(pathToFileURL(path.resolve(PAGE)).href);
   await p.waitForFunction('window.READY === true', { timeout: 120000 });
   const cdp = await p.target().createCDPSession();
@@ -273,7 +299,21 @@ async function shotChunk(w, a, b, tmp, hold) {
   // 2D canvases are drawn in software: Chromium moves a canvas that is read back often (the raw path) to software
   // drawing anyway, and with both paths on the same rasteriser raw frames and screenshots are pixel-identical (WebGL is
   // not affected)
-  const launch = () => puppeteer.launch({ executablePath: exe, headless: 'new', protocolTimeout: 0, args: ['--allow-file-access-from-files', '--force-device-scale-factor=1', '--hide-scrollbars', '--disable-accelerated-2d-canvas'] });
+  // a busy PC (other renders, a second hub) can make Chrome slow to start: 90 s instead of 30, and one more try
+  const launch = async (n = 1) => { try { return await launchOnce(); } catch (e) { if (n >= 2) throw e; console.log(`the browser did not start (${String(e.message).split(String.fromCharCode(10))[0]}); trying again`); return launch(n + 1); } };
+  // every browser gets its own profile folder in the temp folder, removed once it exits (each try a fresh one). With
+  // puppeteer's default folder, Windows reported any failed start ("Target closed" on a busy PC) as "The browser is
+  // already running for …puppeteer_dev_chrome_profile…" (the new browser's own lockfile) and the folder stayed behind
+  const profiles = new Set(), dropProfile = d => { if (profiles.delete(d)) try { fs.rmSync(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch (e) { } };
+  process.on('exit', () => { for (const d of [...profiles]) dropProfile(d); });
+  const launchOnce = async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `tl-chrome-${process.pid}-`)); profiles.add(dir);
+    try {
+      const br = await puppeteer.launch({ executablePath: exe, headless: 'new', protocolTimeout: 0, timeout: 90000, userDataDir: dir, args: ['--allow-file-access-from-files', '--force-device-scale-factor=1', '--hide-scrollbars', '--disable-accelerated-2d-canvas'] });
+      const proc = br.process(); if (proc) proc.once('exit', () => dropProfile(dir));
+      return br;
+    } catch (e) { dropProfile(dir); throw e; }
+  };
 
   if (process.argv[2] === 'snap') {
     const br = await launch(), w = await openPage(br, null, 0); fs.mkdirSync('snaps', { recursive: true });
@@ -330,11 +370,12 @@ async function shotChunk(w, a, b, tmp, hold) {
   if (next === 'partial') { console.log('partial done'); return; }
   if (next === 'queue') { console.log('chunks done: TakeLoop joins them and adds the sound'); return; }
   // run by hand: the joined picture, and the film with its sound
-  fs.writeFileSync('render/list.txt', Array.from({ length: nCh }, (_, c) => `file '${cf(c).split(path.sep).join('/')}'`).join('\n'));
-  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', 'render/list.txt', '-c', 'copy', 'render/video.mp4']);
+  const sfx = FORMAT && process.env.CHUNKS && !/[\\/]chunks$/.test(process.env.CHUNKS) ? '_' + FORMAT.id : '';   // a non-default format
+  fs.writeFileSync(`render/list${sfx}.txt`, Array.from({ length: nCh }, (_, c) => `file '${cf(c).split(path.sep).join('/')}'`).join('\n'));
+  execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', `render/list${sfx}.txt`, '-c', 'copy', `render/video${sfx}.mp4`]);
   if (fs.existsSync('audio/mix.wav')) {
-    const name = path.basename(process.cwd());
-    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', 'render/video.mp4', '-i', 'audio/mix.wav', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', `render/${name}.mp4`]);
+    const name = path.basename(process.cwd()) + sfx;
+    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', `render/video${sfx}.mp4`, '-i', 'audio/mix.wav', '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', `render/${name}.mp4`]);
     console.log(`done: render/${name}.mp4`);
   }
   console.log('done', sec.toFixed(0) + 's');

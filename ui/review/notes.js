@@ -4,6 +4,8 @@ import { h, api, toast, confirmBox, pill, TC, AGO } from '../app.js';
 import { icon, ic } from '../icons.js';
 import { filmChannel, onFilmChannel, refreshChannel } from '../shell.js';
 import { sentState, unsentNotes, agentWaiting } from '../channel-view.js';
+import { messageBox, quickActions, say } from '../agent-say.js';
+import { sendLabel, canSend, keptHint, sentText } from '../say-view.js';
 
 // Element.append prints null/false as text; this skips them like h() does.
 const put = (el, ...kids) => { for (const c of kids.flat(Infinity)) if (c != null && c !== false) el.append(c); return el; };
@@ -19,12 +21,17 @@ export function createNotesPanel(ctx) {
   const sendBtn = h('button', { class: 'primary', onclick: send });
   // under the button: where sent notes are (straight to a waiting agent, or queued) and the old copy-paste fallback
   const sendHint = h('div', { class: 'rv2-sendhint' });
+  // "Message to <agent>" next to the button (sent alone, or with the notes in one delivery) and, while the agent
+  // waits, "Looks good ✓" / "Render this" / "Continue" (ui/agent-say.js)
+  const msg = messageBox({ onEnter: () => send(), onInput: () => { drawSend(); drawHint(); } });
+  const quick = quickActions({ projectId: ctx.projectId, file: () => ctx.file(), format: () => ctx.format?.() || null, text: () => msg.text(), clear: () => msg.clear(), done: (t, err) => { toast(t, err); if (!err) refreshChannel(); } });
+  quick.hidden = true;
   const tourBtn = h('button', { class: 'tourbtn', hidden: true, title: `Review ${agentName()}\'s fixes one by one: before/after, approve or mark as still there`, onclick: () => ctx.startTour() });
   // notes written before the newest version, cleared in one go (approve all, or take them off the list into the archive)
   const oldBar = h('div', { class: 'rv2-oldbar', hidden: true });
   const el = h('div', { class: 'rv2-notes' },
     h('div', { class: 'rv2-nhead' }, h('b', {}, 'Notes'), tourBtn, h('span', { class: 'spacer' }), filterSel),
-    h('div', { class: 'rv2-nfoot' }, sendBtn, sendHint), oldBar, draftsBox, composerBox, list);
+    h('div', { class: 'rv2-nfoot' }, msg.el, sendBtn, quick, sendHint), oldBar, draftsBox, composerBox, list);
   const offChan = onFilmChannel(() => drawHint());
   // pictures the user opened (a card is rebuilt when its note changes; keep it open)
   const openImg = new Set();
@@ -103,8 +110,8 @@ export function createNotesPanel(ctx) {
     composerBox.append(h('div', { class: 'rv2-composer' }, head,
       h('label', { class: 'row', style: { gap: '6px' } }, rangeChk, 'Range (from frame to frame)'), rangeBox,
       h('div', { class: 'chips' }, chips, layerPick(d)), text,
-      h('div', { class: 'row' }, shapesInfo, h('span', { class: 'spacer' }), h('button', { onclick: () => ctx.cancelDraft() }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save')),
-      h('div', { class: 'dim', style: { fontSize: '11.5px' } }, 'Draw on the frame with the tools on the left · click the box to type · Enter to save · Win+H to dictate')));
+      h('div', { class: 'row' }, shapesInfo, h('span', { class: 'spacer' }), ctx.micButton?.(), h('button', { onclick: () => ctx.cancelDraft() }, 'Cancel'), h('button', { class: 'primary', onclick: save }, 'Save')),
+      h('div', { class: 'dim', style: { fontSize: '11.5px' } }, 'Draw on the frame with the tools on the left · click the box to type, or hold D (or the mic) to dictate · Enter to save')));
     updateComposer();
     if (focus) setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) text.focus(); }, 20);
   }
@@ -121,6 +128,8 @@ export function createNotesPanel(ctx) {
     comp.shapesInfo.textContent = d.shapes.length ? `${d.shapes.length} drawings` : 'no drawings';
   }
   function closeComposer() { comp = null; composerBox.innerHTML = ''; }
+  // dictated text arrived in the draft: show it and put the caret at its end, ready to edit and press Enter
+  function syncText() { const d = ctx.draft(); if (!d || !comp) return; comp.text.value = d.text || ''; comp.text.focus(); comp.text.setSelectionRange(comp.text.value.length, comp.text.value.length); }
   async function save() {
     const d = ctx.draft(); if (!d) return;
     if (!(d.text || '').trim() && !d.shapes.length) { toast('Write something or draw on the frame.', true); comp?.text.focus(); return; }
@@ -203,10 +212,8 @@ export function createNotesPanel(ctx) {
     if (!shown.length) list.replaceChildren(h('div', { class: 'empty', style: { padding: '18px' } }, notes.length ? 'No notes match this filter.' : 'No notes yet. Click a problem area in the video to place a marker, write your note, then press Enter. Use the tools on the left to draw.'));
     else if (els.length !== list.children.length || els.some((e, i) => list.children[i] !== e)) list.replaceChildren(...els);
     if (topChanged) list.scrollTop = 0;
-    const open = notes.filter(n => ['open', 'reopened'].includes(n.status)).length, unsent = unsentNotes(notes).length;
-    const sendText = `Send to ${agentName()} (${unsent})`;
-    if (sendBtn.dataset.label !== sendText) { sendBtn.dataset.label = sendText; sendBtn.replaceChildren(...ic('send', sendText)); }
-    sendBtn.disabled = !unsent; ctx.onCount?.(open);
+    const open = notes.filter(n => ['open', 'reopened'].includes(n.status)).length;
+    drawSend(); ctx.onCount?.(open);
     drawHint();
     const fixed = notes.filter(n => n.status === 'fixed').length;
     tourBtn.hidden = !fixed; tourBtn.replaceChildren(...ic('check', `Check fixes (${fixed})`));
@@ -214,14 +221,31 @@ export function createNotesPanel(ctx) {
   }
   // "Send to agent": the unsent open notes go to the film's inbox; an agent waiting in tl_wait gets them at once,
   // otherwise its next tl_wait / tl_notes picks them up
+  // the button works with notes, with a message, or with both (then they go in one delivery)
+  // "Send to agent" sends the unsent open notes of every format (G1): the count says so too (allNotes: the unfiltered list)
+  const everyNote = () => ctx.allNotes?.() || ctx.notes();
+  function drawSend() {
+    const unsent = unsentNotes(everyNote()).length, label = sendLabel(agentName(), unsent);
+    if (sendBtn.dataset.label !== label) { sendBtn.dataset.label = label; sendBtn.replaceChildren(...ic('send', label)); }
+    sendBtn.disabled = !canSend(unsent, msg.text());
+  }
   async function send() {
     if (sendBtn.disabled) return;
     sendBtn.disabled = true;
+    const text = msg.text().trim();
     try {
+      if (text) {
+        const r = await say(ctx.projectId, { action: 'message', text, notes: true });
+        msg.clear();
+        const now = new Date().toISOString();
+        for (const n of everyNote()) if (r.ids.includes(n.id) && !n.sentAt) n.sentAt = now;
+        toast(sentText(r, 'message', agentName(), true));
+        refreshChannel(); ctx.changed(); return;
+      }
       const r = await api(`/api/project/${ctx.projectId}/notes/send`, { method: 'POST', body: {} });
       if (!r.count) { toast('Nothing new to send.'); return; }
       const now = new Date().toISOString();
-      for (const n of ctx.notes()) if (r.ids.includes(n.id) && !n.sentAt) n.sentAt = now;
+      for (const n of everyNote()) if (r.ids.includes(n.id) && !n.sentAt) n.sentAt = now;
       const who = r.waiting?.agent || agentName();
       toast(r.waiting ? `Sent to ${who}: ${r.count} note${r.count === 1 ? '' : 's'}.` : `${r.count} note${r.count === 1 ? '' : 's'} sent. ${agentName()} gets ${r.count === 1 ? 'it' : 'them'} the next time it checks TakeLoop.`);
       refreshChannel(); ctx.changed();
@@ -229,7 +253,8 @@ export function createNotesPanel(ctx) {
   }
   // the old way, kept as a fallback: a message to paste into the agent's chat
   async function copyMessage(ids) {
-    const { text } = await api(`/api/project/${ctx.projectId}/prompt`, { method: 'POST', body: ids?.length ? { ids } : {} });
+    const message = msg.text().trim() || undefined;   // the typed message goes along (alone when there are no notes)
+    const { text } = await api(`/api/project/${ctx.projectId}/prompt`, { method: 'POST', body: ids?.length ? { ids, message } : message ? { ids: [], message } : {} });
     try { await navigator.clipboard.writeText(text); toast('Message copied to the clipboard. Paste it into the agent’s chat.'); }
     catch { await confirmBox('Paste into chat', h('textarea', { style: { width: '100%', minHeight: '90px' } }, text), 'OK'); }
   }
@@ -238,9 +263,12 @@ export function createNotesPanel(ctx) {
     const queued = notes.filter(n => n.sentAt && ['open', 'reopened'].includes(n.status)), unsent = unsentNotes(notes);
     const copy = ids => h('a', { href: '#', class: 'copylink', title: 'Copy a short message for the agent’s chat (the old way)', onclick: e => { e.preventDefault(); copyMessage(ids); } }, 'Copy as message');
     const who = chan?.waiting?.agent || agentName();
-    const kids = waiting ? [h('span', { class: 'live' }, icon('dot'), `${who} is waiting: notes go straight to it.`)]
+    const typed = !!msg.text().trim();
+    quick.hidden = !waiting; msg.refresh();
+    const kids = waiting ? [h('span', { class: 'live' }, icon('dot'), `${who} is waiting: notes and messages go straight to it.`)]
       : queued.length ? [h('span', {}, `${queued.length} sent, waiting for ${agentName()} to pick ${queued.length === 1 ? 'it' : 'them'} up · `), copy(queued.map(n => n.id))]
       : unsent.length ? [h('span', {}, `${agentName()} gets them the next time it checks TakeLoop · `), copy(unsent.map(n => n.id))]
+      : typed ? [h('span', {}, keptHint(agentName()) + ' · '), copy([])]
       : [];
     sendHint.replaceChildren(...kids); sendHint.hidden = !kids.length;
   }
@@ -254,5 +282,5 @@ export function createNotesPanel(ctx) {
   }
 
   const reload = () => ctx.reloadNotes();
-  return { el, render, renderDrafts, refreshOld, reload, openComposer, updateComposer, closeComposer, scrollTo, focusText: () => comp?.text.focus(), destroy: () => offChan() };
+  return { el, render, renderDrafts, refreshOld, reload, openComposer, updateComposer, closeComposer, syncText, scrollTo, focusText: () => comp?.text.focus(), destroy: () => offChan() };
 }

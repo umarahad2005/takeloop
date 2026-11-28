@@ -16,15 +16,21 @@ import { createAutoScan } from './review/autoscan.js';
 import { createRenderButton } from './review/renderbtn.js';
 import { createSplitter, fitRow, openPop } from './review/dock.js';
 import { createSidePanel } from './review/sidepanel.js';
-import { createTransport, createShuttle } from './review/transport.js';
+import { createTransport, createShuttle, frameAt } from './review/transport.js';
 import { createApplyQueue } from './review/applyqueue.js';
+import { createFsBar } from './review/fsbar.js';
 import { createLibrary } from './review/library.js';
 import { installTips } from './review/tips.js';
 import { createSafeZones } from './review/safezones.js';
 import { createChecklist } from './review/checklist.js';
+import { createFormatSwitcher, notesOfFormat, savedFormat, savedAllNotes, sameFormat } from './review/formats.js';
+import { createDictation } from './review/dictate.js';
+import { appendText } from './review/dictate-core.js';
+import { holdNavigation } from './nav-hold.js';
 import { icon, ic } from './icons.js';
 import { shellFilm, filmChannel, onFilmChannel, openAgentDrawer } from './shell.js';
 import { waitLine } from './channel-view.js';
+import { quickActions } from './agent-say.js';
 import { compareChoices, changedBetween, olderFirst, wipeClip, changedPlan, fitFrames } from './review/compare.js';
 
 const ICON = {
@@ -53,8 +59,9 @@ const HELP = [
   ['Z / Shift+Z', 'timeline: zoom to range / fit'],
   ['M / S (in the row header)', 'mute / solo the channel (playback only; renders are unaffected)'], ['% (in the row header)', 'level: drag ±1% (Shift: fine) · scroll ±5% · double-click: value in the film'],
   ['Alt + ← / →', 'move the selected sound by 1 frame (Shift: 10 frames)'], ['Delete', 'delete the selected sound (click the timeline first)'], ['Alt + drag', 'drag a copy of the added sound'],
+  ['D (hold)', 'dictate a note: talk while holding, release to transcribe into the note box (tap D: start / stop; Esc cancels; or the mic button)'],
   ['V P A R E T M X', 'cursor, pen, arrow, box, circle, text, marker, eraser'], ['Ctrl+Z / Ctrl+Y', 'undo / redo (newest change first: drawing, sound, scene, 2D)'], ['Esc', 'return to cursor · close an empty draft (Cancel discards a note with drawings)'],
-  ['+ / − / 0 / 1', 'zoom in / zoom out / fit / 100%'], ['Space + drag', 'pan while zoomed in'], ['Ctrl + scroll', 'zoom the video or timeline (scrolling the ruler also zooms)'], ['F', 'fullscreen'], ['U', 'mute / unmute'], ['C', 'show narration text below the video'], ['Y / B', 'during a fix check: approve / before ⇄ after'], ['S', 'platform safe zones (Reels, TikTok, Shorts... interface masks)'], ['? or H', 'this list'],
+  ['+ / − / 0 / 1', 'zoom in / zoom out / fit / 100%'], ['Space + drag', 'pan while zoomed in'], ['Ctrl + scroll', 'zoom the video or timeline (scrolling the ruler also zooms)'], ['F', 'fullscreen picture (F or Esc leaves)'], ['U', 'mute / unmute'], ['C', 'show narration text below the video'], ['Y / B', 'during a fix check: approve / before ⇄ after'], ['S', 'platform safe zones (Reels, TikTok, Shorts... interface masks)'], ['? or H', 'this list'],
 ];
 
 export async function reviewPage(page, id, relArg = '') {
@@ -65,9 +72,12 @@ export async function reviewPage(page, id, relArg = '') {
   shellFilm(p, { tab: 'review', live: rel0 === '~live' });   // the top bar knows the film even when it cannot play
   const vids = p.outputs.filter(o => o.ok !== false);
   const liveMode = rel0 === '~live';
+  // formats (G1, ui/review/formats.js): the live page plays one format (?format= in the hash, else the last one chosen)
+  let curFormat = params.get('format') || savedFormat(id) || null, allNotes = savedAllNotes(id);
+  const liveUrl = () => `/api/project/${id}/live` + (curFormat ? '?format=' + encodeURIComponent(curFormat) : '');
   let liveInfo = null;
   if (liveMode) {
-    liveInfo = await api(`/api/project/${id}/live`).catch(e => ({ ok: false, reason: e.message }));
+    liveInfo = await api(liveUrl()).catch(e => ({ ok: false, reason: e.message }));
     if (!liveInfo.ok) { page.append(h('div', { class: 'empty' }, 'Could not open live preview: ' + liveInfo.reason)); return; }
   }
   let cur = liveMode ? { rel: '~live', name: (p.title || p.name) + ' (live)', path: null, fps: liveInfo.fps, dur: liveInfo.dur, w: liveInfo.w, h: liveInfo.h }
@@ -81,10 +91,14 @@ export async function reviewPage(page, id, relArg = '') {
     const li = await api(`/api/project/${id}/live?probe=1`).catch(() => null);
     page.append(h('div', { class: 'empty' }, 'This project has no video to watch' + (li?.reason ? ' (live preview is also unavailable: ' + li.reason + ')' : '') + '.')); return;
   }
+  // the format playing (an unknown id fell back to the default) and the film's formats; a video is in the format it was rendered in
+  curFormat = liveMode ? liveInfo.format || null : cur.format || null;
+  const formats = (liveMode ? liveInfo.formats : null) || p.formats || null;
+  const shownNotes = () => notesOfFormat(notes, formats, curFormat, allNotes);
   // editor mode: the page fills the window and never scrolls; the hub sidebar shrinks to an icon strip
   const appEl = document.querySelector('.app'), mainEl = document.querySelector('#main');
   page.classList.add('page-wide', 'page-editor'); appEl?.classList.add('app-editor'); mainEl?.classList.add('main-editor');
-  const rv2 = h('div', { class: 'rv2' });   // the editor grid; also the host of popovers, the timeline tip and (in fullscreen) toasts
+  const rv2 = h('div', { class: 'rv2' });   // the editor grid; also the host of popovers and the timeline tip (fullscreen is the stage: see fullscreen())
   let side = null;   // the right-hand tab panel (built once the notes panel exists)
   const offTips = installTips(rv2, () => document.fullscreenElement || document.body);   // quick tooltips for every titled control
   // ---------- undo router: one Ctrl+Z for every editor, newest change first. Tags: draw · clips · sound · scene · 2d
@@ -151,7 +165,7 @@ export async function reviewPage(page, id, relArg = '') {
   // the live preview is always one pick away in the file menu (watching a render, the newer code was hard to find)
   if (!liveMode) api(`/api/project/${id}/live?probe=1`).then(li => { if (li?.ok) fileSel.prepend(h('option', { value: '~live' }, '● Live preview (from code, no render)')); }).catch(() => { });   // live in the file menu
   // compare (ui/review/compare.js): any other version, or live vs the latest render; the older picture sits on the left
-  const cmpChoices = compareChoices({ vids, log: p.versionsLog, cur: cur.rel, latest: p.latest });
+  const cmpChoices = compareChoices({ vids, log: p.versionsLog, cur: cur.rel, latest: p.latest, keep: formats?.length > 1 ? o => sameFormat(formats, o.format, curFormat) : null });
   const cmpSel = h('select', { title: 'Compare this picture with another version (time-locked: play, seek and frame steps move both)', onchange: () => setCompare(cmpSel.value) }, h('option', { value: '' }, 'No comparison'), cmpChoices.options.map(o => h('option', { value: o.value }, o.label)));
   const modeBtns = [['side', 'Side by side'], ['wipe', 'Wipe'], ['diff', 'Difference'], ['changed', 'Changed only']].map(([m, t]) => h('button', { class: 'seg', 'data-m': m, onclick: () => { S.cmpMode = m; applyCompare(true); } }, t));
   const modeSeg = h('span', { class: 'segs', hidden: true }, modeBtns);
@@ -160,13 +174,13 @@ export async function reviewPage(page, id, relArg = '') {
   const helpBtn = h('button', { class: 'ghost', title: 'How to use, all keyboard shortcuts (?)', onclick: () => toggleHelp() }, ic('help', 'Help'));
   const folderBtn = h('button', { class: 'ghost', title: 'Open project folder in the file manager: ' + p.path, onclick: () => openFolder(id) }, ic('folder', 'Folder'));
   const liveRefreshBtn = liveMode ? h('button', { class: 'ghost', title: 'Find the current page again and reload the code', onclick: async () => {
-    try { const fresh = await api('/api/project/' + id + '/live'); if (fresh.ok) liveSrc.reload(fresh); else toast(fresh.reason, true); }
+    try { const fresh = await api(liveUrl()); if (fresh.ok) liveSrc.reload(fresh); else toast(fresh.reason, true); }
     catch (e) { toast(e.message, true); }
   } }, ic('refresh', 'Reload')) : null;
   const fileBtn = liveMode ? null : h('button', { class: 'ghost', title: 'Open the current video folder with the file selected', onclick: () => openFolder(id, cur.rel) }, ic('reveal', 'Show file'));
   // live preview: the user starts the render when they are happy with it (full film, or only the parts of fixed notes)
   // also on a video (a film opened on its video used to have no button); projects with no render script get told why on click
-  const renderBtn = createRenderButton(p, { notes: () => notes });
+  const renderBtn = createRenderButton(p, { notes: () => notes, format: () => curFormat, formats });
   const moreBtn = h('button', { class: 'ghost rv2-more', title: 'More buttons', hidden: true }, icon('more'));
   // one row: when it does not fit, the lowest data-pri goes into ⋯ first (9 = always stays)
   const pri = (n, el) => { if (el) el.dataset.pri = n; return el; };
@@ -199,12 +213,14 @@ export async function reviewPage(page, id, relArg = '') {
     h('button', { class: 'tb', title: 'Undo (Ctrl+Z): newest change (drawing, sound, scene, 2D)', onclick: () => routeUndo() }, svg('undo'), h('span', { class: 'tl' }, 'Undo')),
     h('button', { class: 'tb', title: 'Redo (Ctrl+Y)', onclick: () => routeRedo() }, svg('redo'), h('span', { class: 'tl' }, 'Redo')),
   );
-  // picture zoom: a small overlay in the stage's bottom-right corner
+  // picture zoom + fullscreen: a small overlay in the stage's bottom-right corner. Fit shows only while zoomed in: its
+  // corner-bracket icon at zoom 100% looked like fullscreen and did nothing (the "big view" button that never opened)
   const zoomPct = h('span', { class: 'zpct', hidden: true });
+  const fitBtn = h('button', { class: 'ghost', title: 'Fit the picture again (0)', hidden: true, onclick: () => zoomFit() }, svg('fit', 16));
+  const fsBtn = h('button', { class: 'ghost', title: 'Fullscreen: the picture on the whole screen (F)', onclick: () => fullscreen() }, icon('fullscreen', { size: 16 }));
   const zoomCtl = h('div', { class: 'rv2-zoomctl' },
     h('button', { class: 'ghost', title: 'Zoom out (−)', onclick: () => zoomBy(1 / 1.5) }, svg('zout', 16)), zoomPct,
-    h('button', { class: 'ghost', title: 'Zoom in (+)', onclick: () => zoomBy(1.5) }, svg('zin', 16)),
-    h('button', { class: 'ghost', title: 'Fit (0)', onclick: () => zoomFit() }, svg('fit', 16)));
+    h('button', { class: 'ghost', title: 'Zoom in (+)', onclick: () => zoomBy(1.5) }, svg('zin', 16)), fitBtn, fsBtn);
   function refreshTools() {
     for (const [k, b] of Object.entries(toolBtns)) b.classList.toggle('on', S.tool === k);
     for (const box of [tools, stylePop]) {
@@ -212,7 +228,7 @@ export async function reviewPage(page, id, relArg = '') {
       box.querySelectorAll('.wb').forEach(b => b.classList.toggle('on', +b.dataset.w === S.width));
     }
     styleDot.style.background = S.color; styleBar.style.height = (2 + Math.max(0, WIDTHS.indexOf(S.width)) * 2) + 'px';
-    zoomPct.hidden = S.z.k <= 1.001; zoomPct.textContent = Math.round(S.z.k * 100) + '%';
+    zoomPct.hidden = fitBtn.hidden = S.z.k <= 1.001; zoomPct.textContent = Math.round(S.z.k * 100) + '%';
     ov.style.cursor = S.tool === 'cursor' ? (S.z.k > 1 ? 'grab' : 'crosshair') : S.tool === 'text' ? 'text' : S.tool === 'eraser' ? 'not-allowed' : 'crosshair';
   }
 
@@ -247,6 +263,11 @@ export async function reviewPage(page, id, relArg = '') {
   // platform safe zones (C1): masks over the picture; HyperFrames live text under a mask gets a badge
   const safeZones = createSafeZones({ projectId: id, media: () => videoA, live: liveSrc, size: () => ({ w: videoA.videoWidth || cur.w, h: videoA.videoHeight || cur.h }), toast });
   top.insertBefore(pri(6, safeZones.el), edLabel); frameA.insertBefore(safeZones.overlay, ov);
+  // the format switcher (only for a film with 2+ formats): another format opens the live page again at its size
+  const fmtSwitch = liveMode && formats?.length > 1 ? createFormatSwitcher({ projectId: id, formats, current: curFormat,
+    onFormat: f => { location.hash = `#/review/${id}/~live?format=${encodeURIComponent(f)}`; },
+    onAllNotes: a => { allNotes = a; notesPanel.render(); timeline.draw(); redraw(); } }) : null;
+  if (fmtSwitch) top.insertBefore(pri(8, fmtSwitch.el), cmpSel);
   // the agent's self-check (C2): the last tl_check as a chip; out of date in live review once the code changed after it
   let liveRev = liveInfo?.revision ?? null;
   const checklist = createChecklist({ projectId: id, getJson: u => api(u), onHubEvent, revision: () => liveMode ? liveRev : null, seek: t => seek(t) });
@@ -257,8 +278,20 @@ export async function reviewPage(page, id, relArg = '') {
   const view = h('div', { class: 'rv2-view' }, zoomBox, zoomCtl);
   const textInput = h('input', { class: 'textin', hidden: true, placeholder: 'text + Enter' });
   view.append(textInput);
+  // dictation (ui/review/dictate.js): the open draft keeps it (else a new note on this frame, paused); the text goes into whichever note box shows
+  const dictation = createDictation({ host: () => view,
+    begin: () => { if (!S.draft) return ensureDraft(undefined, false); if (!liveSrc && S.frame !== S.draft.frame) seekFrame(S.draft.frame); freezeNoteFrame((S.draft.frame + 0.5) / fps()); return S.draft; },
+    insert: (d, txt) => {
+      const t = S.draft === d || S.parkedDrafts.some(e => e.draft === d) ? d : ensureDraft((d.frame + 0.5) / fps(), false);
+      t.text = appendText(t.text, txt);
+      if (t !== S.draft) { notesPanel.renderDrafts(); toast('The dictated text went into its unsaved draft.'); return; }
+      if (quickOpen && !quick.hidden) { quickText.value = t.text; quickText.focus(); quickText.setSelectionRange(t.text.length, t.text.length); } else notesPanel.syncText();
+      notesPanel.updateComposer();
+    } });
   const quickHead = h('div', { class: 'qh' }), quickText = h('textarea', { rows: 2, placeholder: 'What is wrong here?' });
-  const quick = h('div', { class: 'quick', hidden: true }, quickHead, quickText, h('div', { class: 'qf' }, 'Enter save · Shift+Enter new line · Esc close'));
+  const quick = h('div', { class: 'quick', hidden: true }, quickHead, quickText, h('div', { class: 'qf' }, dictation.button(), 'Enter save · Shift+Enter new line · Esc close'));
+  // an agent's jump to another page (tl_live, auto-open) waits as a toast while a note is drawn or dictated here (ui/nav-hold.js)
+  const offHold = holdNavigation(() => !!S.draft || ['starting', 'recording', 'transcribing'].includes(dictation.state()));
   view.append(quick);
   const tipChip = (k, t) => h('span', { class: 'tchip' }, h('kbd', {}, k), t);
   const tipBar = h('div', { class: 'rv2-tip', hidden: true }, h('b', {}, 'Tip'), tipChip(icon('hand'), 'Click the video → type your note'), tipChip('Space', 'play / pause'), tipChip('← →', 'frame by frame'), tipChip('J K L', 'rewind · stop · fast forward'), tipChip('?', 'all shortcuts'), h('button', { class: 'ghost', onclick: () => { tipBar.hidden = true; try { localStorage.setItem('vh-tip2', '1'); } catch { } } }, ic('check', 'Got it')));
@@ -266,7 +299,7 @@ export async function reviewPage(page, id, relArg = '') {
 
   // timeline (built before the transport: the transport's zoom controls drive the timeline's view)
   let layerLabels = [], soundEd = null;   // sound layer names (set once loaded), added sounds
-  const timeline = createTimeline({ overlayHost: () => rv2, live: !!liveSrc, pause: () => { if (shuttle.speed()) shuttle.stop(); else { videoA.pause(); videoB.pause(); } }, needPeaks: src => loadWave(src, p.path + '/' + src, false), layerOn: lid => mixer ? mixer.audible(lid) : true, dur: () => dur(), time: () => liveSrc?.displayedTime ?? videoA.currentTime, fps, chunkSec, notes: () => notes, selected: () => S.selected, range: () => S.range, loopOn: () => S.loopOn, setRange: (a, b) => setRange(a, b), changed: () => versionInfo()?.changedRanges, seek: t => seek(t), selectNote: nid => selectNote(nid), onDrop: d => soundEd?.dropAdd(d) });
+  const timeline = createTimeline({ overlayHost: () => rv2, live: !!liveSrc, pause: () => { if (shuttle.speed()) shuttle.stop(); else { videoA.pause(); videoB.pause(); } }, needPeaks: src => loadWave(src, p.path + '/' + src, false), layerOn: lid => mixer ? mixer.audible(lid) : true, dur: () => dur(), time: () => liveSrc?.displayedTime ?? videoA.currentTime, fps, chunkSec, notes: () => shownNotes(), selected: () => S.selected, range: () => S.range, loopOn: () => S.loopOn, setRange: (a, b) => setRange(a, b), changed: () => versionInfo()?.changedRanges, seek: t => seek(t), selectNote: nid => selectNote(nid), onDrop: d => soundEd?.dropAdd(d) });
 
   // transport: one row (ui/review/transport.js); nothing in this ctx is called while it is built
   let trData = null, ccOn = false; try { ccOn = localStorage.getItem('vh-cc') === '1'; } catch { }
@@ -289,11 +322,11 @@ export async function reviewPage(page, id, relArg = '') {
   });
   const notesPanel = createNotesPanel({
     layers: () => layerLabels,
-    projectId: id, notes: () => notes, file: () => cur.rel, seek: t => seek(t), selectNote: nid => selectNote(nid), selected: () => S.selected,
+    projectId: id, notes: () => shownNotes(), allNotes: () => notes, format: () => curFormat, file: () => cur.rel, seek: t => seek(t), selectNote: nid => selectNote(nid), selected: () => S.selected,
     fps, chunkSec, dur: () => dur(), time: () => videoA.currentTime, draft: () => S.draft, atDraft: () => S.draft && S.frame === S.draft.frame,
     parkedDrafts: () => S.parkedDrafts, restoreDraft: entry => restoreDraft(entry),
     gotoDraft: () => S.draft && seekFrame(S.draft.frame), cancelDraft: () => cancelDraft(), saveDraft: () => saveDraft(),
-    startTour: () => startTour(),
+    startTour: () => startTour(), micButton: () => dictation.button(),
     liveCapture: liveSrc ? (a, b) => liveSrc.exact ? {} : ({ start: liveSrc.capture((a + 0.5) / fps()), end: liveSrc.capture((b + 0.5) / fps()) }) : null,   // exact (HyperFrames): the hub shoots them
     range: () => S.range, rangeOk: () => rangeOk(), setRange: (a, b) => setRange(a, b), frame: () => S.frame, parseFrame: v => parseFrame(v), playRange: n => playRange(n),
     changed: () => { notesPanel.render(); timeline.draw(); redraw(); }, removeNote: nid => { notes = notes.filter(n => n.id !== nid); notesPanel.render(); timeline.draw(); redraw(); },
@@ -314,6 +347,7 @@ export async function reviewPage(page, id, relArg = '') {
     const w = waitLine(chan, agentName()), was = !waitBar.hidden;
     waitBar.hidden = !w;
     if (w) waitBar.replaceChildren(icon('hand'), h('span', {}, h('b', {}, w.lead), ' ', w.text + '.'), h('span', { class: 'spacer' }),
+      ...(w.quick ? [quickActions({ projectId: id, file: () => cur.rel, format: () => curFormat, done: (t, err) => toast(t, err) })] : []),   // "Looks good ✓" / "Render this" / "Continue"
       h('button', { class: 'sm', onclick: () => openAgentDrawer() }, icon(w.questions ? 'help' : 'spark', { cls: 'il' }), w.button));
     if (was !== !waitBar.hidden) dispatchEvent(new Event('resize'));
   };
@@ -372,9 +406,13 @@ export async function reviewPage(page, id, relArg = '') {
   const ro = new ResizeObserver(() => { layout(); if (!clampRaf) clampRaf = requestAnimationFrame(() => { clampRaf = 0; dockSplit.clamp(); }); }); ro.observe(view);
   // in fullscreen only the fullscreen element is drawn: toasts move into it and back
   const toastEl = document.getElementById('toast');
+  // fullscreen control bar (ui/review/fsbar.js): play, scrub, time, leave; fades while playing
+  const fsBar = createFsBar({ h, icon, fmt: TC, getTime: () => shownT(), getDur: () => dur(), isPlaying: () => !videoA.paused, onToggle: () => togglePlay(), onSeek: t => seek(t), onExit: () => exitFs() });
+  view.append(fsBar.el);
+  view.addEventListener('pointermove', () => { if (stageFs()) fsBar.poke(); });
   const onFs = () => {
-    if (!toastEl) return;
-    if (document.fullscreenElement === rv2) rv2.append(toastEl); else if (toastEl.parentNode !== document.body) document.body.append(toastEl);
+    if (stageFs()) { fsBar.start(); if (toastEl) document.fullscreenElement.append(toastEl); } else { fsBar.stop(); if (toastEl && toastEl.parentNode !== document.body) document.body.append(toastEl); }
+    const on = stageFs(); fsBtn.title = on ? 'Leave fullscreen (F · Esc)' : 'Fullscreen: the picture on the whole screen (F)'; fsBtn.classList.toggle('on', on);
   };
   document.addEventListener('fullscreenchange', onFs);
   document.addEventListener('fullscreenchange', layout);
@@ -407,7 +445,7 @@ export async function reviewPage(page, id, relArg = '') {
   function tick(meta) {
     // while playing the frame callback's time is exact; once paused currentTime is the truth (a late callback can be stale)
     const t = liveSrc?.displayedTime ?? (meta && !videoA.paused ? meta.mediaTime : videoA.currentTime);
-    S.frame = Math.floor(t * fps() + 1e-4);
+    S.frame = frameAt(t, dur(), fps());
     transport.update(t);
     if (S.loopOn && rangeOk() && !videoA.paused) { const [a, b] = rangeSec(); if (t >= b - 0.5 / fps()) seek(a); }
     if (S.cmp && !videoA.paused && Math.abs(videoB.currentTime - t) > 0.12) videoB.currentTime = t;
@@ -419,6 +457,7 @@ export async function reviewPage(page, id, relArg = '') {
     if (quickEmpty(S.draft) && S.frame !== S.draft.frame && !videoA.seeking) cancelDraft();
     if (S.draft) notesPanel.updateComposer();
     liveCover?.update();
+    if (document.fullscreenElement) fsBar.sync();
   }
   // frame callbacks are dropped when the source changes (review copy), so restart them per source
   let rvfcToken = 0;
@@ -499,7 +538,7 @@ export async function reviewPage(page, id, relArg = '') {
     } else {
       videoA.pause(); videoB.pause();
     }
-    S.frame = Math.floor(at * fps() + 1e-4);
+    S.frame = frameAt(at, dur(), fps());
     return at;
   }
   function parkDraft() {
@@ -528,7 +567,7 @@ export async function reviewPage(page, id, relArg = '') {
     const t = tAt ?? noteTime();
     showNotes();
     freezeNoteFrame(t);
-    const frame = Math.floor(t * fps() + 1e-4);
+    const frame = frameAt(t, dur(), fps());   // a note at the very end is on the last frame, not one past it
     if (S.draft?.frame === frame) return S.draft;
     if (S.draft) parkDraft();
     S.draft = { t, frame, shapes: [], kind: 'visual', text: '', useRange: rangeOk() && frame >= S.range.a && frame <= S.range.b ? true : null };
@@ -556,7 +595,7 @@ export async function reviewPage(page, id, relArg = '') {
     // live: the page draws the moments now (before playback goes on); JPEG encoding happens after
     // (a HyperFrames page has no canvases: the hub shoots its pictures, server/hfshot.js)
     const shots = liveSrc && !liveSrc.exact ? { frame: liveSrc.snap(tAt), ...(r ? { start: liveSrc.snap((r.a + 0.5) / fps()), end: liveSrc.snap((r.b + 0.5) / fps()) } : {}) } : null;
-    const body = { file: cur.rel, t: r ? (r.a + 0.5) / fps() : tAt, t2: r ? (r.b + 0.5) / fps() : null, at: r ? tAt : null, kind: d.kind, layer: d.layer || null, text: (d.text || '').trim(), drawing: d.shapes, region: d.shapes.length ? padRegion(bbox(d.shapes), d.shapes.every(x => x.type === 'pin') ? 0.08 : 0) : null, images: { strokes }, fps: fps() };
+    const body = { file: cur.rel, t: r ? (r.a + 0.5) / fps() : tAt, t2: r ? (r.b + 0.5) / fps() : null, at: r ? tAt : null, kind: d.kind, layer: d.layer || null, text: (d.text || '').trim(), drawing: d.shapes, region: d.shapes.length ? padRegion(bbox(d.shapes), d.shapes.every(x => x.type === 'pin') ? 0.08 : 0) : null, images: { strokes }, fps: fps(), ...(curFormat ? { format: curFormat } : {}) };
     // optimistic: the note is in the list right away (pictures follow over SSE when the hub has cut them)
     const tmp = { ...body, id: nextId(), images: {}, pending: true, local: true, status: 'open', createdAt: new Date().toISOString(), history: [] };
     notes.push(tmp); saving++; S.draft = null; quickOpen = false; quick.hidden = true; notesPanel.closeComposer(); setTool('cursor'); S.selected = tmp.id;
@@ -612,7 +651,7 @@ export async function reviewPage(page, id, relArg = '') {
   function redraw() {
     const W = ov.width, H = ov.height; octx.clearRect(0, 0, W, H);
     const t = noteTime(); labelHits = [];
-    for (const n of notes) {
+    for (const n of shownNotes()) {
       if (!liveMode && n.file && n.file !== cur.rel && n.file !== '~live') continue;
       const at = n.at ?? n.t, near = Math.abs(t - at) < 0.35 || (n.t2 != null && t >= n.t && t <= n.t2);
       if (!near && n.id !== S.selected) continue;
@@ -675,7 +714,7 @@ export async function reviewPage(page, id, relArg = '') {
   function noteAt(pt) {
     const l = labelHits.find(b => pt[0] >= b.x0 && pt[0] <= b.x1 && pt[1] >= b.y0 && pt[1] <= b.y1); if (l) return l.n;
     const t = noteTime();
-    for (const n of notes) {
+    for (const n of shownNotes()) {
       if ((!liveMode && n.file && n.file !== cur.rel && n.file !== '~live') || !(n.drawing || []).length) continue;
       if (!(Math.abs(t - (n.at ?? n.t)) < 0.35 || (n.t2 != null && t >= n.t && t <= n.t2))) continue;
       if (hit(n.drawing, pt, 0.03) >= 0) return n;
@@ -921,7 +960,7 @@ export async function reviewPage(page, id, relArg = '') {
     else notes.push(n);
     notesPanel.render(); timeline.draw(); redraw();
   });
-  const offLive = onHubEvent('live-changed', ev => { if (liveSrc && ev?.project === id) { api('/api/project/' + id + '/live').then(fresh => {
+  const offLive = onHubEvent('live-changed', ev => { if (liveSrc && ev?.project === id) { api(liveUrl()).then(fresh => {
         if (fresh.ok) { liveRev = fresh.revision ?? liveRev; checklist.redraw(); liveSrc.reload(fresh); if (fresh.audioPath && !wavePath) { wavePath = fresh.audioPath; loadWave('mix', wavePath); } }   // a sound file that appeared meanwhile (a HyperFrames mix)
       }).catch(e => toast('Could not reload code: ' + e.message, true)); toast('Code changed, preview reloaded' + (ev.files?.length ? ': ' + ev.files.slice(0, 3).join(', ') : '')); } });
   // a HyperFrames film's mix rebuilt after a sound edit in its composition (server/live.js startLiveMix): new sound, same page
@@ -989,7 +1028,7 @@ export async function reviewPage(page, id, relArg = '') {
   // ---------- misc actions
   async function saveFrame() {
     if (liveSrc?.exact) {   // HyperFrames: the hub shoots the frame (the page is DOM + <video>, a canvas copy is black)
-      const r = await fetch(`/api/project/${id}/liveframe?t=${(S.frame + 0.5) / fps()}`);
+      const r = await fetch(`/api/project/${id}/liveframe?t=${(S.frame + 0.5) / fps()}${curFormat ? '&format=' + encodeURIComponent(curFormat) : ''}`);
       if (!r.ok) { const why = await r.json().then(j => j?.error).catch(() => null); toast('Could not capture frame' + (why ? ': ' + why : ''), true); return; }
       const url = URL.createObjectURL(await r.blob()); const a = h('a', { href: url, download: `${(p.title || p.name).replace(/[\\/:*?"<>|]/g, '')}_live_frame${S.frame}.jpg` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000); return;
     }
@@ -997,8 +1036,17 @@ export async function reviewPage(page, id, relArg = '') {
     const r = await fetch(`/api/media/frame?p=${encodeURIComponent(cur.path)}&n=${S.frame}`); if (!r.ok) { toast('Could not capture frame', true); return; }
     const url = URL.createObjectURL(await r.blob()); const a = h('a', { href: url, download: `${cur.name.replace(/\.[^.]+$/, '')}_kare${S.frame}.png` }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
-  function fullscreen() { if (document.fullscreenElement) document.exitFullscreen(); else rv2.requestFullscreen().catch(() => { }); }   // the whole editor: timeline and side panel stay
-  function toggleHelp(on) { helpBox.hidden = on === undefined ? !helpBox.hidden : !on; }
+  // fullscreen = the stage only (view: the picture with the drawing, safe-zone and note-marker layers, the zoom corner and
+  // the quick note box), scaled to fit the screen by layout(). It used to be the whole editor, where a 9:16 frame grew
+  // from 316 to 372 px tall under the timeline: "nothing happens". A refusal says so instead of failing silently.
+  const stageFs = () => !!document.fullscreenElement && rv2.contains(document.fullscreenElement);
+  const exitFs = () => { if (document.fullscreenElement) document.exitFullscreen().catch(e => toast('Could not leave fullscreen: ' + (e?.message || e), true)); };
+  function fullscreen() {
+    if (document.fullscreenElement) return exitFs();
+    if (!view.requestFullscreen || document.fullscreenEnabled === false) return toast('Fullscreen is not available here (the browser or window does not allow it)', true);
+    view.requestFullscreen().catch(e => toast('Fullscreen was refused: ' + (e?.message || e), true));
+  }
+  function toggleHelp(on) { helpBox.hidden = on === undefined ? !helpBox.hidden : !on; if (!helpBox.hidden && stageFs()) exitFs(); }   // the list is outside the stage
   function nextNote(dir) {
     const list = notes.slice().sort((a, b) => a.t - b.t), t = videoA.currentTime;
     const n = dir > 0 ? list.find(x => x.t > t + 0.05) : list.reverse().find(x => x.t < t - 0.05);
@@ -1011,6 +1059,7 @@ export async function reviewPage(page, id, relArg = '') {
     const altArrow = e.altKey && !e.ctrlKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
     if (altArrow) e.preventDefault();
     if (e.target.closest?.('textarea, select, input:not([type=range])')) return;   // a focused volume slider still lets arrows step frames
+    if (e.key === 'Escape' && stageFs()) { exitFs(); return; }   // the browser usually leaves fullscreen on Esc itself; this covers the rest
     // Alt+← / →: the selected added sound 1 frame earlier / later (Shift: 10)
     if (altArrow) { soundEd?.nudge((e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1)); return; }
     // the timeline is the active area: Delete removes the selected sound (one undo step), Esc lets go of it
@@ -1062,8 +1111,8 @@ export async function reviewPage(page, id, relArg = '') {
     if (lk === 'o') { if (e.shiftKey) { if (S.range.b != null) seekFrame(S.range.b); } else setOut(S.frame); return; }
     if (k === ',') { nextNote(-1); return; }
     if (k === '.') { nextNote(1); return; }
-    if (lk === 'n') { e.preventDefault(); if (rangeOk() && !S.draft) noteForRange(); else { ensureDraft(); notesPanel.focusText(); } return; }
-    if (lk === 'g') { e.preventDefault(); transport.focusTime(); return; }
+    if (lk === 'n') { e.preventDefault(); if (stageFs()) exitFs(); if (rangeOk() && !S.draft) noteForRange(); else { ensureDraft(); notesPanel.focusText(); } return; }
+    if (lk === 'g') { e.preventDefault(); if (stageFs()) exitFs(); transport.focusTime(); return; }   // the timecode field is outside the stage
     if (lk === 'f') { fullscreen(); return; }
     if (lk === 'u') { setMaster({ muted: !master().muted }); return; }
     if (k === '+' || k === '=') { zoomBy(1.5); return; }
@@ -1071,6 +1120,7 @@ export async function reviewPage(page, id, relArg = '') {
     if (k === '0') { zoomFit(); return; }
     if (k === '1') { zoom100(); return; }
     if (lk === 's') { safeZones.toggle(); return; }
+    if (lk === 'd') { dictation.keyDown(e); return; }   // hold to dictate a note (ui/review/dictate.js)
     if (TOOL_KEYS[lk]) { setTool(TOOL_KEYS[lk]); return; }
   };
   // [ / ]: the speed select one step down / up
@@ -1101,12 +1151,12 @@ export async function reviewPage(page, id, relArg = '') {
     document.removeEventListener('keydown', onKey); document.removeEventListener('keyup', onKeyUp); document.removeEventListener('fullscreenchange', layout);
     document.removeEventListener('dragover', dropGuard); document.removeEventListener('drop', dropGuard); library.destroy();
     document.removeEventListener('fullscreenchange', onFs); document.removeEventListener('pointerdown', onAreaDown, true); applyQueue.destroy();
-    if (document.fullscreenElement === rv2) document.exitFullscreen().catch(() => { });
+    if (stageFs()) document.exitFullscreen().catch(() => { });
     if (toastEl && toastEl.parentNode !== document.body) document.body.append(toastEl);
     shuttle.stop({ pause: false }); transport.destroy();
     ro2.disconnect(); cancelAnimationFrame(clampRaf); topFit.destroy(); dockSplit.destroy(); sideSplit.destroy(); styleMenu?.close(); side.destroy();
     appEl?.classList.remove('app-editor', 'side-peek'); mainEl?.classList.remove('main-editor');
-    offTips(); offChan(); safeZones.destroy(); checklist.destroy(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
+    fsBar.stop(); offTips(); offChan(); offHold(); dictation.destroy(); safeZones.destroy(); checklist.destroy(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
     videoA.pause(); videoA.removeAttribute('src'); videoA.load(); videoB.pause(); videoB.removeAttribute('src'); videoB.load();
     page.classList.remove('page-wide', 'page-editor');
   };

@@ -1,0 +1,59 @@
+<template>
+  <style>
+    /* sizes in px at a 1080 px short side, times --u; the safe margins come from the brand kit (index.html) */
+    #ts-root { position: absolute; inset: 0; overflow: hidden; color: var(--brand-text); font-family: var(--brand-font-body, "Inter"), "Inter", sans-serif; }
+    .frame { position: absolute; top: var(--safe-t); right: var(--safe-r); bottom: var(--safe-b); left: var(--safe-l); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+    .display { font-family: var(--brand-font-display, "Space Grotesk"), "Space Grotesk", sans-serif; font-weight: 700; letter-spacing: -0.01em; }
+    #ts-mark { font-size: calc(260px * var(--u, 1)); line-height: 0.7; height: calc(150px * var(--u, 1)); color: var(--brand-accent); }
+    #ts-quote { max-width: calc(880px * var(--u, 1)); line-height: 1.22; font-weight: 500; }
+    #ts-quote span { display: inline-block; margin: 0 0.13em; }
+    #ts-line { margin-top: calc(56px * var(--u, 1)); width: calc(160px * var(--u, 1)); height: calc(10px * var(--u, 1)); border-radius: calc(5px * var(--u, 1)); background: var(--brand-secondary); transform-origin: center; }
+    .who { display: flex; flex-direction: column; align-items: center; }
+    .plate { width: calc(300px * var(--u, 1)); height: calc(300px * var(--u, 1)); border-radius: 50%; overflow: hidden; background: var(--brand-primary); border: calc(10px * var(--u, 1)) solid var(--brand-accent); display: flex; align-items: center; justify-content: center; }
+    #ts-photo { width: 100%; height: 100%; object-fit: cover; display: block; }
+    #ts-initials { font-size: calc(120px * var(--u, 1)); color: var(--brand-text); }
+    #ts-name { margin-top: calc(48px * var(--u, 1)); font-size: calc(76px * var(--u, 1)); }
+    #ts-role { margin-top: calc(14px * var(--u, 1)); font-size: calc(42px * var(--u, 1)); color: var(--brand-muted); max-width: calc(900px * var(--u, 1)); }
+  </style>
+  <div id="ts-root" data-composition-id="scenes">
+    <div id="ts-c1" class="clip" data-start="0" data-duration="5.2">
+      <div class="frame"><div id="ts-mark" class="display">&ldquo;</div><div id="ts-quote" class="display"></div><div id="ts-line"></div></div>
+    </div>
+    <div id="ts-c2" class="clip" data-start="5.2" data-duration="2.8">
+      <div class="frame who">
+        <div id="ts-plate" class="plate" data-plate><img id="ts-photo" alt="portrait"><div id="ts-initials" class="display"></div></div>
+        <div id="ts-name" class="display"></div><div id="ts-role"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    // Texts from window.TPL (index.html), then one paused timeline of fromTo tweens at explicit times: any frame is the
+    // same whichever way it was reached (no Date, requestAnimationFrame or Math.random).
+    (function () {
+      var T = window.TPL || { vars: {}, fit: function (t, b) { return b; } }, V = T.vars;
+      var q = document.getElementById('ts-quote');
+      String(V.quote || '').split(/\s+/).filter(Boolean).forEach(function (w) { var s = document.createElement('span'); s.textContent = w; q.appendChild(s); });
+      q.style.fontSize = 'calc(' + T.fit(V.quote, 84, 50) + 'px * var(--u, 1))';
+      document.getElementById('ts-name').textContent = V.name || '';
+      document.getElementById('ts-role').textContent = V.role || '';
+      // the photo when one is given (a file in the film, e.g. assets/photo.jpg), else the name's initials
+      var photo = document.getElementById('ts-photo'), ini = document.getElementById('ts-initials');
+      if (V.photo) { photo.src = V.photo; ini.style.display = 'none'; }
+      else { photo.style.display = 'none'; ini.textContent = String(V.name || '').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join(''); }
+
+      var words = q.querySelectorAll('span').length, step = Math.min(0.12, 2.4 / Math.max(1, words));
+      var tl = gsap.timeline({ paused: true });
+      // clip 1 (0 - 5.2 s): the quote, word by word
+      tl.fromTo('#ts-mark', { scale: 0.6 }, { scale: 1, duration: 0.5, ease: 'back.out(2)' }, 0);   // on screen from the first frame
+      tl.fromTo('#ts-quote span', { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'power2.out', stagger: step }, 0.2);
+      tl.fromTo('#ts-line', { scaleX: 0 }, { scaleX: 1, duration: 0.6, ease: 'power2.inOut' }, 0.6 + step * words);
+      tl.fromTo('#ts-c1 .frame', { opacity: 1 }, { opacity: 0, duration: 0.35, ease: 'power1.in' }, 4.85);
+      // clip 2 (5.2 - 8 s): who said it
+      tl.fromTo('#ts-plate', { scale: 0.5, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.55, ease: 'back.out(1.8)' }, 5.3);
+      tl.fromTo('#ts-name', { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: 'power2.out' }, 5.65);
+      tl.fromTo('#ts-role', { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: 'power2.out' }, 5.9);
+      window.__timelines = window.__timelines || {};
+      window.__timelines['scenes'] = tl;
+    })();
+  </script>
+</template>

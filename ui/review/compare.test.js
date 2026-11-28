@@ -66,3 +66,13 @@ test('changedPlan plays each range with lead-in and stops after the last', () =>
   assert.equal(p.check(6.6), 'end');
   assert.equal(changedPlan([]), null);
 });
+
+test('compareChoices: only videos of the viewed format (a wide v2 is not compared with the square v2)', () => {
+  const F = [{ id: 'wide', w: 1920, h: 1080 }, { id: 'square', w: 1080, h: 1080 }];   // live names the default format by its id
+  // ui/review/formats.js sameFormat (that module needs a page): the default format is null or its id
+  const id = f => !f || f === F[0].id ? null : f, sameFormat = (_, a, b) => id(a) === id(b);
+  const vids = [{ rel: 'f_v1.mp4', mtime: 1 }, { rel: 'f_v2.mp4', mtime: 3 }, { rel: 'f_square_v2.mp4', mtime: 4, format: 'square' }, { rel: 'f_square_v1.mp4', mtime: 2, format: 'square' }];
+  assert.deepEqual(compareChoices({ vids, log: [], cur: 'f_v2.mp4', keep: o => sameFormat(F, o.format, 'wide') }).options.map(o => o.value), ['f_v1.mp4']);
+  assert.deepEqual(compareChoices({ vids, log: [], cur: 'f_square_v2.mp4', keep: o => sameFormat(F, o.format, 'square') }).options.map(o => o.value), ['f_square_v1.mp4']);
+  assert.equal(compareChoices({ vids, log: [], cur: 'f_v2.mp4' }).options.length, 3, 'no keep: every other video, as before');
+});

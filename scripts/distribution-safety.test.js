@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LOCAL = new Set(['.git', '.test-tmp', 'node_modules', 'data']);
+const LOCAL = new Set(['.git', '.test-tmp', 'node_modules', 'data', '.claude']);   // .claude: agent-local worktrees (gitignored, never shipped)
 const EXECUTABLE = /\.(exe|dll|com|scr|msi|msp|ocx|sys|cpl|node)$/i;
 
 test('the source distribution contains no compiled executable helpers or application bundles', () => {

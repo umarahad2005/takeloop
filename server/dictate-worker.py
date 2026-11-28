@@ -1,0 +1,72 @@
+# TakeLoop dictation worker (server/dictate.js starts it with the Python that has faster-whisper).
+# One JSON request per stdin line, one JSON answer per stdout line. The model stays loaded between notes;
+# the hub closes stdin after a few idle minutes and the worker ends. It reads only the WAV paths the hub gives it
+# (16 kHz mono files the hub converted into its own data folder) and never runs anything else.
+import json
+import sys
+import time
+
+proto = sys.stdout          # the protocol channel; library prints go to stderr so they cannot break a JSON line
+sys.stdout = sys.stderr
+
+
+def load_wav(path):
+    # the hub's WAV is already 16 kHz mono 16-bit: read it here instead of through faster-whisper's PyAV decoder
+    # (some PyAV releases break that decoder: "open() got an unexpected keyword argument 'metadata_errors'")
+    import wave
+    import numpy as np
+    with wave.open(path, "rb") as w:
+        if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != 16000:
+            return path
+        data = w.readframes(w.getnframes())
+    return np.frombuffer(data, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def answer(obj):
+    proto.write(json.dumps(obj) + "\n")   # ensure_ascii (default): Urdu and other scripts survive any console code page
+    proto.flush()
+
+
+def main():
+    models = {}
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        rid = req.get("id")
+        t0 = time.time()
+        try:
+            from faster_whisper import WhisperModel
+            key = (str(req.get("model") or "small"), str(req.get("device") or "cpu"), str(req.get("compute_type") or "int8"))
+            model = models.get(key)
+            loaded = False
+            if model is None:
+                models.clear()   # one model in memory at a time
+                model = WhisperModel(key[0], device=key[1], compute_type=key[2])
+                models[key] = model
+                loaded = True
+            if req.get("op") == "load":
+                answer({"id": rid, "ok": True, "loaded": loaded, "ms": int((time.time() - t0) * 1000)})
+                continue
+            segments, info = model.transcribe(
+                load_wav(req["wav"]),
+                language=req.get("language") or None,
+                task="translate" if req.get("task") == "translate" else "transcribe",
+                beam_size=int(req.get("beam") or 5),
+                vad_filter=True,                    # silence gives no text instead of an invented "Thank you."
+                condition_on_previous_text=False,
+            )
+            text = " ".join(s.text.strip() for s in segments).strip()
+            answer({"id": rid, "ok": True, "text": text, "language": info.language,
+                    "probability": round(float(info.language_probability or 0), 3), "duration": round(float(info.duration or 0), 2),
+                    "loaded": loaded, "ms": int((time.time() - t0) * 1000)})
+        except Exception as e:  # noqa: BLE001 - every failure goes back to the hub as text
+            answer({"id": rid, "ok": False, "error": (type(e).__name__ + ": " + str(e))[:600]})
+
+
+if __name__ == "__main__":
+    main()

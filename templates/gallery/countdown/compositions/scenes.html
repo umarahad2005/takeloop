@@ -1,0 +1,82 @@
+<template>
+  <style>
+    /* sizes in px at a 1080 px short side, times --u; the safe margins come from the brand kit (index.html) */
+    #cd-root { position: absolute; inset: 0; overflow: hidden; color: var(--brand-text); font-family: var(--brand-font-body, "Inter"), "Inter", sans-serif; }
+    .frame { position: absolute; top: var(--safe-t); right: var(--safe-r); bottom: var(--safe-b); left: var(--safe-l); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+    .display { font-family: var(--brand-font-display, "Space Grotesk"), "Space Grotesk", sans-serif; font-weight: 700; letter-spacing: -0.02em; line-height: 1.02; }
+    #cd-dial { position: relative; width: calc(560px * var(--u, 1)); height: calc(560px * var(--u, 1)); }
+    #cd-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+    #cd-track { fill: none; stroke: color-mix(in srgb, var(--brand-text) 14%, transparent); stroke-width: 18; }
+    #cd-arc { fill: none; stroke: var(--brand-accent); stroke-width: 18; stroke-linecap: round; stroke-dasharray: 1131; }
+    .num { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-size: calc(300px * var(--u, 1)); }
+    #cd-kicker { font-size: calc(44px * var(--u, 1)); letter-spacing: 0.24em; text-transform: uppercase; color: var(--brand-secondary); font-weight: 600; }
+    #cd-event { margin-top: calc(28px * var(--u, 1)); max-width: calc(960px * var(--u, 1)); }
+    .plate { margin-top: calc(56px * var(--u, 1)); padding: calc(28px * var(--u, 1)) calc(56px * var(--u, 1)); border-radius: calc(36px * var(--u, 1)); background: var(--brand-surface); border: calc(4px * var(--u, 1)) solid var(--brand-primary); }
+    #cd-day { font-size: calc(48px * var(--u, 1)); color: var(--brand-muted); font-weight: 600; letter-spacing: 0.16em; }
+    #cd-date { margin-top: calc(8px * var(--u, 1)); font-size: calc(110px * var(--u, 1)); white-space: nowrap; }
+    #cd-event2 { font-size: calc(88px * var(--u, 1)); max-width: calc(960px * var(--u, 1)); }
+    #cd-small { margin-top: calc(18px * var(--u, 1)); font-size: calc(46px * var(--u, 1)); color: var(--brand-muted); }
+    #cd-cta { margin-top: calc(56px * var(--u, 1)); padding: calc(30px * var(--u, 1)) calc(72px * var(--u, 1)); border-radius: 999px; background: var(--brand-accent); color: var(--brand-background); font-weight: 700; font-size: calc(58px * var(--u, 1)); }
+  </style>
+  <div id="cd-root" data-composition-id="scenes">
+    <div id="cd-c1" class="clip" data-start="0" data-duration="3.2">
+      <div class="frame">
+        <div id="cd-dial">
+          <svg viewBox="0 0 400 400"><circle id="cd-track" cx="200" cy="200" r="180"></circle><circle id="cd-arc" cx="200" cy="200" r="180"></circle></svg>
+          <div id="cd-n3" class="num display">3</div><div id="cd-n2" class="num display">2</div><div id="cd-n1" class="num display">1</div>
+        </div>
+      </div>
+    </div>
+    <div id="cd-c2" class="clip" data-start="3.2" data-duration="2.4">
+      <div class="frame"><div id="cd-kicker">Coming up</div><div id="cd-event" class="display"></div>
+        <div id="cd-plate" class="plate"><div id="cd-day"></div><div id="cd-date" class="display"></div></div></div>
+    </div>
+    <div id="cd-c3" class="clip" data-start="5.6" data-duration="2.4">
+      <div class="frame"><div id="cd-event2" class="display"></div><div id="cd-small"></div><div id="cd-cta"></div></div>
+    </div>
+  </div>
+  <script>
+    // Texts from window.TPL (index.html), then one paused timeline of fromTo tweens at explicit times: any frame is the
+    // same whichever way it was reached. The date is a field (YYYY-MM-DD), formatted here without the clock.
+    (function () {
+      var T = window.TPL || { vars: {}, fit: function (t, b) { return b; } }, V = T.vars;
+      var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+      var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(V.date || '')), day = '', date = String(V.date || ''), short = date;
+      if (m) {
+        var y = +m[1], mo = +m[2], d = +m[3], k = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4][mo - 1], yy = mo < 3 ? y - 1 : y;   // Sakamoto's weekday
+        day = DAYS[(yy + Math.floor(yy / 4) - Math.floor(yy / 100) + Math.floor(yy / 400) + k + d) % 7];
+        date = d + ' ' + (MONTHS[mo - 1] || '') + ' ' + y; short = d + ' ' + (MONTHS[mo - 1] || '').slice(0, 3) + ' ' + y;
+      }
+      var ev = document.getElementById('cd-event');
+      ev.textContent = V.event || ''; ev.style.fontSize = 'calc(' + T.fit(V.event, 140, 10) + 'px * var(--u, 1))';
+      document.getElementById('cd-day').textContent = day.toUpperCase();
+      document.getElementById('cd-date').textContent = short;
+      var ev2 = document.getElementById('cd-event2');
+      ev2.textContent = V.event || ''; ev2.style.fontSize = 'calc(' + T.fit(V.event, 96, 12) + 'px * var(--u, 1))';
+      document.getElementById('cd-small').textContent = (day ? day + ', ' : '') + date;
+      document.getElementById('cd-cta').textContent = V.cta || '';
+
+      var tl = gsap.timeline({ paused: true });
+      // clip 1 (0 - 3.2 s): 3, 2, 1 while the ring closes
+      tl.fromTo('#cd-arc', { strokeDashoffset: 1131 }, { strokeDashoffset: 0, duration: 3, ease: 'none' }, 0.1);
+      ['#cd-n3', '#cd-n2', '#cd-n1'].forEach(function (id, i) {
+        // the 3 is on screen from the first frame (the thumbnail of social players)
+        tl.fromTo(id, { scale: 0.5, opacity: i ? 0 : 1 }, { scale: 1, opacity: 1, duration: 0.35, ease: 'back.out(2)' }, i ? 0.1 + i : 0);
+        tl.fromTo(id, { opacity: 1 }, { opacity: 0, duration: 0.2, ease: 'power1.in', immediateRender: false }, 0.85 + i);
+      });
+      tl.fromTo('#cd-dial', { scale: 1 }, { scale: 1.15, duration: 0.25, ease: 'power1.in' }, 2.95);
+      // clip 2 (3.2 - 6 s): the event and its date on a plate
+      tl.fromTo('#cd-kicker', { opacity: 0, y: 20 }, { opacity: 1, y: 0, duration: 0.4, ease: 'power2.out' }, 3.25);
+      tl.fromTo('#cd-event', { opacity: 0, y: 50 }, { opacity: 1, y: 0, duration: 0.55, ease: 'power3.out' }, 3.4);
+      tl.fromTo('#cd-plate', { opacity: 0, scale: 0.8 }, { opacity: 1, scale: 1, duration: 0.5, ease: 'back.out(1.7)' }, 3.9);
+      tl.fromTo('#cd-c2 .frame', { opacity: 1 }, { opacity: 0, duration: 0.3, ease: 'power1.in' }, 5.3);
+      // clip 3 (5.6 - 8 s): the call to action, held to the end
+      tl.fromTo('#cd-event2', { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.35, ease: 'power2.out' }, 5.6);
+      tl.fromTo('#cd-small', { opacity: 0 }, { opacity: 1, duration: 0.3, ease: 'power1.out' }, 5.65);
+      tl.fromTo('#cd-cta', { scale: 0.7, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.4, ease: 'back.out(2)' }, 5.7);
+      window.__timelines = window.__timelines || {};
+      window.__timelines['scenes'] = tl;
+    })();
+  </script>
+</template>

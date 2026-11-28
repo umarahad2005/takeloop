@@ -11,6 +11,7 @@ import { ENCODERS, LABELS, PROBE_ORDER, encoderEnv } from './encoders.js';
 import { applyLegacyEnv, withLegacyEnv, legacyEnvName } from './compat.js';
 import { HF_ENV, HF_CHUNK_FRAMES } from './hyperframes.js';
 import { hfScenes, tidy } from '../ui/review/scenes.js';
+import * as formatsApi from './formats.js';
 
 // Run the actual queue with in-memory files and fake child processes: never renders a film.
 const code = fs.readFileSync(new URL('./jobs.js', import.meta.url), 'utf8')
@@ -18,7 +19,7 @@ const code = fs.readFileSync(new URL('./jobs.js', import.meta.url), 'utf8')
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 function harness(platform = {}) {
   const base = path.resolve('.test-tmp', 'queue-fixture');
-  const files = new Set(), children = [], timers = [], events = [], log = [];
+  const files = new Set(), children = [], timers = [], events = [], log = [], scripts = new Map();
   let pid = 100, workers = 1, maxParallel = 1, guard = { running: false }, encoder = 'auto';
   const projects = new Map(['p1', 'p2'].map(id => [id, { id, name: id, path: path.join(base, id), studio: base, outDir: path.join(base, 'out', id), outputs: [], render: {} }]));
   // every fixture film has its render script, and TakeLoop its HyperFrames template (tests that need them gone delete them)
@@ -35,7 +36,8 @@ function harness(platform = {}) {
       renameSync: (a, b) => { if (files.has(b)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); for (const x of [...files]) if (x === a || x.startsWith(a + path.sep)) { files.delete(x); files.add(b + x.slice(a.length)); } },   // like Windows: never onto an existing name
       writeFileSync: file => files.add(file), appendFileSync() {}, copyFileSync: (a, b) => files.add(b),
       createWriteStream: () => ({ write: value => log.push(String(value)), end() {} }),
-      promises: { copyFile: async (a, b) => files.add(b) } },
+      // a render script's text (formatScriptProblem): the current template's env names unless a test gives the file its own
+      promises: { copyFile: async (a, b) => files.add(b), readFile: async file => { if (!files.has(file)) throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' }); return scripts.get(file) ?? 'process.env.CHUNKS process.env.VW process.env.VH process.env.FORMAT'; } } },
     path, spawn, randomUUID, DATA_DIR: path.join(base, 'data'), TOOLS: { node: 'node', ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' },
     renderSpawnOptions: { windowsHide: true },
     findBrowser: () => ({ path: '/tools/browser' }),
@@ -44,7 +46,7 @@ function harness(platform = {}) {
     process: { env: {} }, setTimeout: fn => { timers.push(fn); return timers.length; },
     readJson: (file, fallback) => file.endsWith('project.json') ? { render: { workers } }
       : file.endsWith('manifest.json') ? { dur: 2, fps: 60, chunkFrames: 120, chunkSec: 2 } : fallback,
-    writeJson() {}, config: () => ({ maxParallelRenders: maxParallel, render: { encoder } }), ENCODERS, LABELS, PROBE_ORDER, encoderEnv, applyLegacyEnv, withLegacyEnv, legacyEnvName, project: id => projects.get(id),
+    writeJson() {}, config: () => ({ maxParallelRenders: maxParallel, render: { encoder } }), baseDir: () => path.resolve('.test-tmp', 'jobs-base'), ENCODERS, LABELS, PROBE_ORDER, encoderEnv, applyLegacyEnv, withLegacyEnv, legacyEnvName, project: id => projects.get(id),
     guardState: () => guard, guardTrack: () => { }, guardUntrack: () => { }, ramHogsNow: async () => [], ramNote: () => null,
     vhDir: p => path.join(p.path, '.takeloop'), listNotes: () => [], updateNote() {},
     linkOutput: () => null, rescanProject: async () => {}, now: () => new Date().toISOString(),
@@ -56,11 +58,12 @@ function harness(platform = {}) {
     describeMix: r => 'audio/mix.wav ' + r.action, quietFile: () => { }, MIX_REL: 'audio/mix.wav', OTHER_MIXES: ['audio/mix.mp3', 'audio/final.wav', 'audio/master.wav', 'mix.wav', 'audio/mix.m4a'],
     // the clip tree of a HyperFrames film's markup (server/hfaudio.js clipTree): none unless a test gives one
     hfClipTree: async () => null, HF_ENV, HF_CHUNK_FRAMES, hfScenes, tidy,
+    ...formatsApi,   // formats (G1): the real pure helpers
     ...platform,
   };
-  vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes};', ctx);
+  vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes,registerFileVersion};', ctx);
   ctx.queue.onJob(event => events.push(event));
-  return { ...ctx.queue, children, events, files, log, projects, timers, hfCalls: () => ctx.hfCalls,
+  return { ...ctx.queue, children, events, files, log, projects, timers, scripts, hfCalls: () => ctx.hfCalls,
     setWorkers: value => { workers = value; }, setGuard: value => { guard = value; }, setParallel: value => { maxParallel = value; }, setEncoder: value => { encoder = value; },
     async close(child, output = '', status = 0) {
       if (status === 0) {
@@ -427,4 +430,200 @@ test('a HyperFrames mix that could not be made fails the render instead of layin
     assert.equal(h.get(job.id).state, 'failed', action); assert.match(h.get(job.id).error, new RegExp('audio/mix.wav ' + action));
     assert.ok(!h.children.some(c => c.cmd === 'ffmpeg' && c.args.includes(path.join(p.path, 'audio', 'music.wav'))));
   }
+});
+
+test('formats (G1): "all" queues one job per format, run one after another, each with its env, chunk folder and file name', async () => {
+  const F = [{ id: 'reel', w: 1080, h: 1920 }, { id: 'square', w: 1080, h: 1080 }];
+  const h = harness({ readJson: (file, fb) => file.endsWith('project.json') ? { render: { workers: 1, env: { DUR: '2' } }, formats: F } : file.endsWith('manifest.json') ? null : fb });
+  const p = h.projects.get('p1'); p.studio = null; p.family = 'A'; p.render = { chunkFrames: 60, fps: 30 };
+  h.files.add(path.join(p.path, 'audio', 'mix.wav'));
+  const r = await h.create({ project: 'p1', mode: 'partial', formats: 'all', chunks: [0] }); await flush();
+  assert.equal(JSON.stringify(r.jobs.map(j => [j.format, j.mode])), JSON.stringify([['reel', 'full'], ['square', 'full']]));   // no chunks yet: full
+  await assert.rejects(h.create({ project: 'p1', mode: 'full', format: 'square' }), e => e.code === 409);
+  await assert.rejects(h.create({ project: 'p1', mode: 'full', format: 'nope' }), e => e.code === 400);
+  assert.equal(h.children.length, 1);   // one job of the film at a time
+  for (const [i, f] of F.entries()) {
+    const render = h.children.at(-1), env = render.opts.env;
+    assert.deepEqual([env.FORMAT, env.VW, env.VH, env.CHUNKS], [f.id, String(f.w), String(f.h), i ? 'render/chunks_' + f.id : 'render/chunks']);
+    const dir = path.join(p.path, 'render', i ? 'chunks_' + f.id : 'chunks'); h.files.add(dir); h.files.add(path.join(dir, 'c_000.mp4'));
+    await h.close(render); const concat = h.children.at(-1);
+    assert.equal(path.basename(concat.args.at(-1)), i ? `video_${f.id}.mp4` : 'video.mp4');
+    await h.close(concat); const mux = h.children.at(-1);
+    assert.equal(path.basename(mux.args.at(-1)), i ? `p1_${f.id}_v1.mp4` : 'p1_v1.mp4');
+    await h.close(mux); assert.equal(h.get(r.jobs[i].id).state, 'done');
+    for (const t of h.timers.splice(0)) t(); await flush();   // the queue's next turn
+  }
+  // a partial render of one format touches only that format's chunk folder
+  const sq = await h.create({ project: 'p1', mode: 'partial', format: 'square', chunks: [0] }); await flush();
+  assert.equal(sq.format, 'square'); assert.ok(h.files.has(path.join(p.path, 'render', 'chunks', 'c_000.mp4')));
+  assert.ok(!h.files.has(path.join(p.path, 'render', 'chunks_square', 'c_000.mp4')));
+  assert.ok(h.files.has(path.join(p.path, 'render', 'chunks_v0_square', 'c_000.mp4')));
+});
+
+test('formats (G1): a default-format film whose name ends in a format id keeps its name (brand-square_vN.mp4)', async () => {
+  const F = [{ id: 'reel', w: 1080, h: 1920 }, { id: 'square', w: 1080, h: 1080 }];
+  const h = harness({ readJson: (file, fb) => file.endsWith('project.json') ? { render: { workers: 1, env: { DUR: '2' } }, formats: F } : file.endsWith('manifest.json') ? null : fb });
+  const p = h.projects.get('p1'); p.studio = null; p.family = 'A'; p.render = { chunkFrames: 60, fps: 30 }; p.name = 'brand-square';
+  p.outputs = [{ rel: 'brand-square_v1.mp4', name: 'brand-square_v1.mp4', path: path.join(p.path, 'brand-square_v1.mp4'), role: 'final', format: null, mtime: 1 }]; p.latest = 'brand-square_v1.mp4';
+  h.files.add(path.join(p.path, 'audio', 'mix.wav'));
+  const r = await h.create({ project: 'p1', mode: 'full' }); await flush();
+  const render = h.children.at(-1), dir = path.join(p.path, 'render', 'chunks');
+  h.files.add(dir); h.files.add(path.join(dir, 'c_000.mp4'));
+  await h.close(render); await h.close(h.children.at(-1));
+  assert.equal(path.basename(h.children.at(-1).args.at(-1)), 'brand-square_v2.mp4');
+  assert.ok(r);
+});
+
+// formats (G1) fixture: reel (default) and square, 2 s at 30 fps in 60-frame chunks = 1 chunk per format
+function formatsHarness(extra = {}) {
+  const F = [{ id: 'reel', w: 1080, h: 1920 }, { id: 'square', w: 1080, h: 1080 }];
+  const noteCalls = [];
+  const h = harness({ readJson: (file, fb) => file.endsWith('project.json') ? { render: { workers: 1, env: { DUR: '2' } }, formats: F } : file.endsWith('manifest.json') ? null : fb,
+    updateNote: (p, id, patch) => noteCalls.push({ id, ...patch }), ...extra });
+  const p = h.projects.get('p1'); p.studio = null; p.family = 'A'; p.render = { chunkFrames: 60, fps: 30 };
+  h.files.add(path.join(p.path, 'audio', 'mix.wav'));
+  const chunk = id => { const dir = path.join(p.path, 'render', id ? 'chunks_' + id : 'chunks'); h.files.add(dir); h.files.add(path.join(dir, 'c_000.mp4')); };
+  return { h, p, F, noteCalls, chunk };
+}
+
+test('formats (G1): a partial render of notes with no format named renders the notes\' format; notes on two formats are refused', async () => {
+  const notes = [{ id: 1, t: 0.5, format: null, status: 'fixed' }, { id: 2, t: 0.5, format: 'square', status: 'fixed' }, { id: 3, t: 1, format: 'square', status: 'fixed' }];
+  const { h, chunk } = formatsHarness({ listNotes: () => notes });
+  chunk(null); chunk('square');
+  const j = await h.create({ project: 'p1', mode: 'partial', notes: [2, 3] });
+  assert.equal(j.format, 'square'); assert.equal(j.mode, 'partial');
+  await h.cancel(j.id); await flush();
+  await assert.rejects(h.create({ project: 'p1', mode: 'partial', notes: [1, 2] }), e => e.code === 400 && /several formats \(reel, square\)/.test(e.message));
+  // a default-format note keeps the default format (p2 has the same formats)
+  const { h: h2, chunk: chunk2 } = formatsHarness({ listNotes: () => notes }); chunk2(null);
+  assert.equal((await h2.create({ project: 'p1', mode: 'partial', notes: [1] })).format, 'reel');
+  // a note on a format since removed from the film renders the default format, not "Unknown format"
+  const { h: h3, chunk: chunk3 } = formatsHarness({ listNotes: () => [{ id: 9, t: 0.5, format: 'gone', status: 'fixed' }] }); chunk3(null);
+  assert.equal((await h3.create({ project: 'p1', mode: 'partial', notes: [9] })).format, 'reel');
+});
+
+test('formats (G1): an "all" partial stamps fixedIn on each note only from the render of its own format', async () => {
+  const notes = [{ id: 1, t: 0.5, format: null, status: 'fixed' }, { id: 2, t: 0.5, format: 'square', status: 'fixed' }];
+  const { h, p, F, noteCalls, chunk } = formatsHarness({ listNotes: () => notes });
+  chunk(null); chunk('square');
+  const r = await h.create({ project: 'p1', mode: 'partial', formats: 'all', notes: [1, 2] }); await flush();
+  assert.equal(JSON.stringify(r.jobs.map(j => j.mode)), JSON.stringify(['partial', 'partial']));
+  for (const [i, f] of F.entries()) {
+    chunk(i ? f.id : null); await h.close(h.children.at(-1));   // the render remade c_000
+    for (let k = 0; k < 6 && h.get(r.jobs[i].id).state === 'running'; k++) await h.close(h.children.at(-1));   // concat, sound, mux
+    assert.equal(h.get(r.jobs[i].id).state, 'done', String(h.get(r.jobs[i].id).error));
+    for (const t of h.timers.splice(0)) t(); await flush();
+  }
+  const last = id => noteCalls.filter(c => c.id === id && c.fixedIn).at(-1)?.fixedIn;
+  assert.equal(path.basename(last(1)), 'p1_v1.mp4'); assert.equal(path.basename(last(2)), 'p1_square_v1.mp4');
+  assert.equal(noteCalls.filter(c => c.id === 1).length, 1); assert.equal(noteCalls.filter(c => c.id === 2).length, 1);
+  assert.ok(h.files.has(path.join(p.path, 'p1_square_v1.mp4')));
+});
+
+test('formats (G1): a render script that does not read CHUNKS/VW/VH cannot render a non-default format (one format or "all")', async () => {
+  const { h, p, chunk } = formatsHarness();
+  chunk(null); chunk('square');
+  h.scripts.set(path.join(p.path, 'render.js'), 'const DUR = +(process.env.DUR || 10); const OUT = "render/chunks";');
+  await assert.rejects(h.create({ project: 'p1', mode: 'full', format: 'square' }), e => e.code === 400 && /CHUNKS\/VW\/VH/.test(e.message) && /square/.test(e.message));
+  await assert.rejects(h.create({ project: 'p1', mode: 'partial', formats: 'all', chunks: [0] }), e => e.code === 400);
+  assert.equal(h.children.length, 0, 'nothing queued, not even the default format');
+  // the default format still renders with the old script; a destructured read counts
+  const j = await h.create({ project: 'p1', mode: 'full' }); assert.equal(j.format, 'reel');
+  await h.cancel(j.id); await flush();
+  h.scripts.set(path.join(p.path, 'render.js'), 'const { CHUNKS = "render/chunks", VW, VH: vh } = process.env;');
+  for (const c of h.children) c.emit('close', 1); await flush();
+  const sq = await h.create({ project: 'p1', mode: 'full', format: 'square' }); assert.equal(sq.format, 'square');
+});
+
+test('formats (G1): a partial render of a format with no complete chunk set renders it in full', async () => {
+  const { h, chunk } = formatsHarness();
+  chunk(null);   // the default format has its chunks, square has none yet
+  const sq = await h.create({ project: 'p1', mode: 'partial', format: 'square', chunks: [0] });
+  assert.equal(sq.mode, 'full'); assert.match(sq.promoted, /square format has no complete chunk set/);
+  // a film that cannot render partially at all keeps its 400, never a surprise full render
+  const { h: h2, p: p2 } = formatsHarness(); p2.family = 'B';
+  await assert.rejects(h2.create({ project: 'p1', mode: 'partial', format: 'square', chunks: [0] }), e => e.code === 400 && /Partial renders need/.test(e.message));
+});
+
+test('formats (G1): a version registered from outside the queue takes the named format; only auto-open reads it from the name', async () => {
+  const written = [];
+  const { h, p } = formatsHarness({ writeJson: (file, v) => { if (file.endsWith('versions.json')) written.push(v.at(-1)); } });
+  for (const [body, want] of [
+    [{ file: 'p1_square_v1.mp4' }, undefined],                              // tl_register_version without format: the default format
+    [{ file: 'p1_square_v1.mp4', format: 'square' }, 'square'],             // named
+    [{ file: 'p1_square_v2.mp4', formatFromName: true }, 'square'],         // auto-open: from the name
+    [{ file: 'p1_v4.mp4', formatFromName: true }, undefined],               // a default-format name stays default
+  ]) {
+    h.files.add(path.join(p.path, body.file));
+    await h.registerFileVersion(p, body);
+    assert.equal(written.at(-1).format, want, body.file);
+    assert.equal(written.at(-1).file, body.file);
+  }
+  await assert.rejects(h.registerFileVersion(p, { file: 'x.mp4', format: 'nope' }), e => e.code === 400);
+  await assert.rejects(h.registerFileVersion(p, { file: '../outside.mp4' }), e => e.code === 400);
+});
+
+test('the same file registered by auto-open and then by tl_register_version is one version; the real final settles the notes', async () => {
+  let versions = []; const noteCalls = [];
+  const notes = [{ id: 'n1', status: 'open', file: 'p1_v1.mp4', createdAt: new Date(Date.now() - 60e3).toISOString() },
+    { id: 'n2', status: 'claude', file: 'p1_v1.mp4', createdAt: new Date(Date.now() - 50e3).toISOString() }];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v, session: v.session && { ...v.session } })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; }, listNotes: () => notes,
+    updateNote: (p, id, patch) => { noteCalls.push({ id, ...patch }); Object.assign(notes.find(n => n.id === id), patch); } });
+  const p = h.projects.get('p1'); p.studio = null;
+  h.files.add(path.join(p.path, 'edit.mp4'));
+  // the hook's auto-open: a version that keeps the notes open
+  const a = await h.registerFileVersion(p, { file: path.join(p.path, 'edit.mp4'), session: { title: 'Claude', via: 'auto-open' }, note: 'Opened automatically after the agent made it', kind: 'final', keepNotes: true, formatFromName: true });
+  assert.equal(versions.length, 1); assert.equal(noteCalls.length, 0, 'auto-open settles nothing');
+  // the global rule: the agent registers the same file (other slashes and case)
+  const b = await h.registerFileVersion(p, { file: 'EDIT.mp4', session: { title: 'Claude Code' }, notes: ['n1'], note: 'trimmed the intro' });
+  assert.equal(versions.length, 1, 'no second version, no second link in outputs');
+  assert.deepEqual([b.v, b.file, b.duplicate], [a.v, 'edit.mp4', true]);
+  assert.deepEqual([...versions[0].notes], ['n1']); assert.equal(versions[0].note, 'trimmed the intro'); assert.equal(versions[0].session.title, 'Claude Code');
+  assert.ok(noteCalls.some(c => c.id === 'n1' && c.fixedIn === 'edit.mp4'));
+  assert.deepEqual(notes.map(n => n.status), ['fixed', 'fixed'], 'notes written before the file are settled by the real final');
+  // a third call (or a re-sent one) settles nothing more and still makes no version
+  const before = noteCalls.length; notes.push({ id: 'n3', status: 'open', file: 'p1_v1.mp4', createdAt: new Date(Date.now() - 40e3).toISOString() });
+  await h.registerFileVersion(p, { file: 'edit.mp4', session: { title: 'Claude Code' } });
+  assert.equal(versions.length, 1); assert.equal(noteCalls.length, before);
+  // the file written again after its version (the version is older than the file): a new version
+  versions[0].created = new Date(-5000).toISOString();
+  const c = await h.registerFileVersion(p, { file: 'edit.mp4', session: { title: 'Claude Code' } });
+  assert.equal(versions.length, 2); assert.equal(c.duplicate, undefined);
+});
+
+test('auto-open reads a format from the name, tl_register_version names none: still one version', async () => {
+  let versions = [];
+  const F = [{ id: 'reel', w: 1080, h: 1920 }, { id: 'square', w: 1080, h: 1080 }];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 }, formats: F } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  h.files.add(path.join(p.path, 'x_square_v1.mp4'));
+  const a = await h.registerFileVersion(p, { file: 'x_square_v1.mp4', session: { via: 'auto-open' }, keepNotes: true, formatFromName: true });
+  assert.equal(versions[0].format, 'square');
+  const b = await h.registerFileVersion(p, { file: 'x_square_v1.mp4', session: { title: 'Claude Code' } });
+  assert.equal(versions.length, 1); assert.equal(b.v, a.v); assert.equal(b.duplicate, true); assert.equal(versions[0].format, 'square', 'the stored format stays');
+});
+
+test('auto-open guessed the default format, tl_register_version names another: refiled under the named format', async () => {
+  let versions = [];
+  const F = [{ id: 'wide', w: 1920, h: 1080 }, { id: 'square', w: 1080, h: 1080 }];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v, session: v.session && { ...v.session } })) : file.endsWith('project.json') ? { render: { workers: 1 }, formats: F } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  h.files.add(path.join(p.path, 'out', 'promo-sq.mp4'));
+  // "-sq" is not a format id the name reader knows: auto-open files it under the default format
+  const a = await h.registerFileVersion(p, { file: 'out/promo-sq.mp4', session: { via: 'auto-open' }, keepNotes: true, formatFromName: true });
+  assert.equal(versions.length, 1); assert.equal(versions[0].format, undefined);
+  const b = await h.registerFileVersion(p, { file: 'out/promo-sq.mp4', format: 'square', session: { title: 'Claude Code' } });
+  assert.equal(b.duplicate, undefined, 'not answered as "Already registered"');
+  assert.equal(versions.length, 1, 'the auto-open guess is replaced, not kept beside it');
+  assert.equal(versions[0].format, 'square'); assert.equal(versions[0].v, 1); assert.equal(versions[0].session.title, 'Claude Code');
+  assert.equal(a.v, 1);
+  // the same format again: one version (duplicate)
+  const c = await h.registerFileVersion(p, { file: 'out/promo-sq.mp4', format: 'square' });
+  assert.equal(c.duplicate, true); assert.equal(versions.length, 1);
+  // an entry the agent registered itself is never silently refiled
+  await assert.rejects(h.registerFileVersion(p, { file: 'out/promo-sq.mp4', format: 'wide' }), e => e.code === 409 && /square/.test(e.message) && /wide/.test(e.message));
+  assert.equal(versions.length, 1); assert.equal(versions[0].format, 'square');
 });

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { DATA_DIR, DESKTOP, DOCUMENTS, norm, readJson, writeJson } from './util.js';
 import { BRAND } from './brand.js';
 import { ENCODERS } from './encoders.js';
+import { dictationSettings, DEFAULTS as DICTATION } from './dictate.js';
 
 const FILE = path.join(DATA_DIR, 'config.json');
 
@@ -79,6 +80,13 @@ export const DEFAULTS = (base = baseDir()) => ({
   render: { encoder: 'auto' },
   // the Now page reads the agents' own session files on this PC (server/activity.js); off = never touched
   agentActivity: true,
+  // voice dictation of review notes (server/dictate.js): engine auto | local | browser | off, model, language, translate
+  dictation: { ...DICTATION },
+  // where TakeLoop is shown (tl_live, open.cmd / open.sh, the shortcut): auto = its own desktop window when desktop/ has
+  // Electron installed, else a browser app window; 'desktop' | 'browser' choose one (server/window.js)
+  window: 'auto',
+  // a video an agent made or changed opens in TakeLoop by itself (the Claude Code hook → POST /api/auto-open, server/autoopen.js)
+  autoOpen: true,
   // render leftovers (server/leftovers.js): ask about them by itself (a banner, nothing moves without a click), not below
   // autoCleanMinMB; render chunks of a film not rendered for chunkDays count as leftovers (janitor rule staleChunks)
   autoCleanPrompt: true,
@@ -113,9 +121,14 @@ function normalise(c, port) {
   const r = c.render && typeof c.render === 'object' && !Array.isArray(c.render) ? c.render : {};
   c.render = { ...r, encoder: ENCODERS.includes(r.encoder) ? r.encoder : 'auto' };
   c.agentActivity = c.agentActivity !== false;
+  c.window = ['auto', 'desktop', 'browser'].includes(c.window) ? c.window : 'auto';
+  c.autoOpen = c.autoOpen !== false;
   const hf = c.hyperframes && typeof c.hyperframes === 'object' && !Array.isArray(c.hyperframes) ? c.hyperframes : {};
   c.hyperframes = { ...hf, runtimeDir: typeof hf.runtimeDir === 'string' && hf.runtimeDir.trim() ? hf.runtimeDir.trim() : null };
+  c.dictation = dictationSettings(c.dictation);
   c.autoCleanPrompt = c.autoCleanPrompt !== false;
+  const u = c.updates && typeof c.updates === 'object' && !Array.isArray(c.updates) ? c.updates : {};
+  c.updates = { check: u.check !== false, auto: u.auto === true };   // server/updates.js
   c.chunkDays = Number.isFinite(+c.chunkDays) && +c.chunkDays >= 1 ? Math.min(365, Math.round(+c.chunkDays)) : 7;
   c.autoCleanMinMB = Number.isFinite(+c.autoCleanMinMB) && +c.autoCleanMinMB >= 0 ? Math.min(1e6, Math.round(+c.autoCleanMinMB)) : 500;
   return c;
@@ -125,5 +138,7 @@ export function saveConfig(patch) {
   if ('roots' in patch && !Array.isArray(patch.roots)) { const { roots, ...rest } = patch; patch = rest; }   // not a list: keep the folders there are
   if ('baseDir' in patch) { const { baseDir: b, ...rest } = patch; patch = rest; }   // the workspace is chosen in setup only (it never moves folders)
   if (patch.render && typeof patch.render === 'object') patch = { ...patch, render: { ...prev.render, ...patch.render } };
+  if (patch.dictation && typeof patch.dictation === 'object') patch = { ...patch, dictation: { ...prev.dictation, ...patch.dictation } };
+  if (patch.updates && typeof patch.updates === 'object') patch = { ...patch, updates: { ...prev.updates, ...patch.updates } };
   cfg = normalise({ ...prev, ...patch }, prev.port); writeJson(FILE, cfg); return cfg;
 }

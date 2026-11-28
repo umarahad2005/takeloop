@@ -5,3 +5,4 @@ examples/*/render/
 *.tmp.png
 .env
 .env.*
+.claude/

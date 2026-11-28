@@ -1,6 +1,7 @@
 // OS integration lives here so queue, cleanup and UI retain the same contracts.
 import { RETIRED_HELPER } from './compat.js';   // first: legacy environment names are copied to TAKELOOP_* before anything reads them
 import { BRAND } from './brand.js';
+import { desktopShell } from './desktop-shell.js';
 import fsDefault from 'node:fs';
 import osDefault from 'node:os';
 import pathDefault from 'node:path';
@@ -200,6 +201,9 @@ function launcherInstall(target, args) {
   if(args.length===1&&same(path.basename(args[0]),'hub.js')&&same(path.basename(path.dirname(args[0])),'server')) {script=args[0];kind='node';}
   else if((args.length===2||(args.length===3&&same(args[2],'--server')))&&same(args[1],'open')&&same(path.basename(args[0]),'install.mjs')&&same(path.basename(path.dirname(args[0])),'scripts')) {script=args[0];kind='node';}
   if(script&&path.isAbsolute(script))return {install:path.dirname(path.dirname(script)),kind};
+ } else if(base==='electron.exe') {
+  // the desktop window: <install>\desktop\node_modules\electron\dist\electron.exe "<install>\desktop"
+  if(args.length===1&&same(path.basename(args[0]),'desktop')&&path.isAbsolute(args[0])&&target.toLowerCase()===path.join(args[0],'node_modules','electron','dist','electron.exe').toLowerCase())return {install:path.dirname(args[0]),kind:'desktop'};
  } else if(['wscript.exe','cscript.exe'].includes(base)) {
   if((args.length===1||(args.length===2&&same(args[1],'--server')))&&same(path.basename(args[0]),'open.vbs')) {script=args[0];kind='legacy';}
  } else if(['powershell.exe','pwsh.exe'].includes(base)) {
@@ -244,17 +248,18 @@ async function getAutostartState() {
   return {...empty,exists:value.exists,command:value.command,install:recognized?.install||null,...installOwnership(recognized?.install)};
  }catch(e){return {...empty,exists:null,error:e.message};}
 }
-const shortcutFallback=path.join(desktopDir||DESKTOP,'TakeLoop.lnk');
+// the owned Desktop shortcut and (with the desktop window installed) the Start-menu entry, both named TakeLoop.lnk
+const shortcutFallback=where=>where==='start'?path.join(env.APPDATA||path.join(home,'AppData','Roaming'),'Microsoft','Windows','Start Menu','Programs','TakeLoop.lnk'):path.join(desktopDir||DESKTOP,'TakeLoop.lnk');
 async function shortcutCommand(data) {
  const file=path.join(DATA_DIR,`shortcut-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.json`);
  writeJson(file,{...data,desktop:desktopDir});
  const ps=["$ErrorActionPreference = 'Stop'",'[Console]::OutputEncoding = [Text.Encoding]::UTF8',`$request = Get-Content -LiteralPath ${q(file)} -Raw -Encoding UTF8 | ConvertFrom-Json`,
-  '$shell = New-Object -ComObject WScript.Shell',"$desktop = if ($request.desktop) { [string]$request.desktop } else { [string]$shell.SpecialFolders.Item('Desktop') }", "if (-not [IO.Path]::IsPathRooted($desktop)) { throw 'Desktop location is unavailable.' }", "$path = [IO.Path]::Combine($desktop, 'TakeLoop.lnk')",'$exists = [IO.File]::Exists($path)',
+  '$shell = New-Object -ComObject WScript.Shell',"$desktop = if ($request.where -eq 'start') { [string]$shell.SpecialFolders.Item('Programs') } elseif ($request.desktop) { [string]$request.desktop } else { [string]$shell.SpecialFolders.Item('Desktop') }", "if (-not [IO.Path]::IsPathRooted($desktop)) { throw 'Desktop location is unavailable.' }", "$path = [IO.Path]::Combine($desktop, 'TakeLoop.lnk')",'$exists = [IO.File]::Exists($path)',
   "if ([IO.Directory]::Exists($path) -or ($exists -and ([IO.File]::GetAttributes($path) -band [IO.FileAttributes]::ReparsePoint))) { throw 'Desktop shortcut is not a regular file; left unchanged.' }",'$link = $shell.CreateShortcut($path)',
   "if ($request.action -eq 'write') {",
   " if ($path -ine [string]$request.expected.path -or $exists -ne [bool]$request.expected.exists) { throw 'Desktop shortcut changed; left unchanged.' }",
   " if ($exists) { $old = Get-Item -LiteralPath $path -Force; if ($old.LastWriteTimeUtc.Ticks.ToString() -ne [string]$request.expected.stamp -or $old.Length -ne $request.expected.size -or $link.TargetPath -ine [string]$request.expected.target -or $link.Arguments -cne [string]$request.expected.arguments -or $link.WorkingDirectory -ine [string]$request.expected.workingDirectory) { throw 'Desktop shortcut changed; left unchanged.' } }",
-  ' $link.TargetPath = [string]$request.target; $link.Arguments = [string]$request.arguments; $link.WorkingDirectory = [string]$request.workingDirectory; $link.Description = [string]$request.description; $link.IconLocation = [string]$request.icon; $link.WindowStyle = 7; $link.Save()',
+  ' $link.TargetPath = [string]$request.target; $link.Arguments = [string]$request.arguments; $link.WorkingDirectory = [string]$request.workingDirectory; $link.Description = [string]$request.description; $link.IconLocation = [string]$request.icon; $link.WindowStyle = 7; if ($request.windowStyle) { $link.WindowStyle = [int]$request.windowStyle }; $link.Save()',
   ' [pscustomobject]@{ saved = $true } | ConvertTo-Json -Compress',
   '} else {',
   ' $info = if ($exists) { Get-Item -LiteralPath $path -Force } else { $null }',
@@ -262,22 +267,26 @@ async function shortcutCommand(data) {
   '}'].join('\n');
  try{return await jsonCommand(ps,'Could not '+(data.action==='write'?'save':'read')+' Desktop shortcut');}finally{try{fs.unlinkSync(file);}catch{}}
 }
-async function getShortcut() {
- const empty={path:shortcutFallback,exists:false,owned:false,install:null,target:null,arguments:null};
+async function getShortcut(where='desktop') {
+ const empty={path:shortcutFallback(where),exists:false,owned:false,install:null,target:null,arguments:null};
  try {
-  const value=await shortcutCommand({action:'read'});
+  const value=await shortcutCommand({action:'read',where});
   if(!value||typeof value.exists!=='boolean'||!path.isAbsolute(value.path)||path.basename(value.path).toLowerCase()!=='takeloop.lnk')throw new Error('Windows returned an invalid Desktop shortcut location.');
   if(value.exists&&(typeof value.target!=='string'||typeof value.arguments!=='string'||typeof value.stamp!=='string'||!Number.isFinite(value.size)))throw new Error('Desktop shortcut metadata is unreadable; left unchanged.');
   const recognized=value.exists?launcherInstall(value.target,windowsArgs(value.arguments)):null;
   return {...empty,...value,install:recognized?.install||null,kind:recognized?.kind||null,...installOwnership(recognized?.install)};
  }catch(e){return {...empty,exists:null,error:e.message};}
 }
-async function setShortcut(on) {
- const current=await getShortcut(); if(current.error)throw new Error(current.error);
+async function setShortcut(on,where='desktop') {
+ const current=await getShortcut(where); if(current.error)throw new Error(current.error);
  if(current.exists&&!current.owned)throw new Error('Desktop shortcut belongs to another install; left unchanged.');
  if(on) {
   const icon=path.join(HUB_DIR,'data','app.ico');
-  const saved=await shortcutCommand({action:'write',expected:current,target:TOOLS.node,arguments:'"'+path.join(HUB_DIR,'scripts','install.mjs')+'" open',workingDirectory:HUB_DIR,description:'TakeLoop local review studio',icon:fs.existsSync(icon)?icon:TOOLS.node});
+  // always Node running `install.mjs open`: it opens the window config.window chooses (Settings → Window: the desktop window
+  // or the browser), so a user who picks "Browser window" never gets Electron from the shortcut. One place decides.
+  // (An older shortcut that starts Electron directly is still recognized as this install's: launcherInstall.)
+  const launch={target:TOOLS.node,arguments:'"'+path.join(HUB_DIR,'scripts','install.mjs')+'" open',workingDirectory:HUB_DIR,icon:fs.existsSync(icon)?icon:TOOLS.node};
+  const saved=await shortcutCommand({action:'write',where,expected:current,description:'TakeLoop local review studio',...launch});
   if(saved?.saved!==true)throw new Error('Windows did not confirm the Desktop shortcut was saved.');
   return {path:current.path,changed:true,owned:true,exists:true};
  }
@@ -503,7 +512,10 @@ function createUnixPlatform({ osName: OS, env, home, temp, fs, os, path, spawn, 
   }
   const startupFile = IS_MAC ? path.join(home, 'Library', 'LaunchAgents', 'com.takeloop.hub.plist') : path.join(env.XDG_CONFIG_HOME || path.join(home, '.config'), 'autostart', 'takeloop.desktop');
   const desktopQuote = s => '"' + String(s).replace(/[%]/g, '%%').replace(/[\\"$`]/g, '\\$&') + '"';
-  const desktopEntry = (server = false) => `[Desktop Entry]\nType=Application\nName=TakeLoop\nComment=Local video review studio\nExec=${desktopQuote(process.execPath)} ${desktopQuote(path.join(hubDir,'scripts','install.mjs'))} open${server ? ' --server' : ''}\nIcon=${path.join(hubDir,'ui','icon.svg')}\nTerminal=false\nCategories=AudioVideo;Video;\nX-TakeLoop-Install=${hubDir}\n`;
+  const shellFor = () => desktopShell({ hubDir, path, exists: f => { try { return fs.statSync(f).isFile(); } catch { return false; } }, read: f => { try { return fs.readFileSync(f, 'utf8'); } catch { return null; } } });
+  // the menu entry runs `install.mjs open` like the Windows shortcut (it opens the window config.window chooses: Settings →
+  // Window); with the desktop window installed StartupWMClass groups its window with the entry
+  const desktopEntry = (server = false, shell = server ? null : shellFor()) => `[Desktop Entry]\nType=Application\nName=TakeLoop\nComment=Local video review studio\nExec=${desktopQuote(process.execPath)} ${desktopQuote(path.join(hubDir,'scripts','install.mjs'))} open${server ? ' --server' : ''}\n${shell?.available ? 'StartupWMClass=TakeLoop\n' : ''}Icon=${path.join(hubDir,'ui','icon.svg')}\nTerminal=false\nCategories=AudioVideo;Video;\nX-TakeLoop-Install=${hubDir}\n`;
   const xml = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
   const launchAgent = () => `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict>\n<key>Label</key><string>com.takeloop.hub</string>\n<key>ProgramArguments</key><array><string>${xml(TOOLS.node)}</string><string>${xml(path.join(hubDir,'server','hub.js'))}</string></array>\n<key>WorkingDirectory</key><string>${xml(hubDir)}</string>\n<key>EnvironmentVariables</key><dict><key>PATH</key><string>${xml(toolDirs.join(':'))}</string></dict>\n<key>RunAtLoad</key><true/>\n<key>TakeLoopInstall</key><string>${xml(hubDir)}</string>\n</dict></plist>\n`;
   const ownsStartup = () => { try { const data = String(fs.readFileSync(startupFile, 'utf8')); return IS_MAC ? data.includes('<key>TakeLoopInstall</key><string>' + xml(hubDir) + '</string>') : data.includes('X-TakeLoop-Install=' + hubDir + '\n'); } catch { return false; } };

@@ -1,0 +1,18 @@
+{
+  "name": "Testimonial",
+  "description": "A customer quote, word by word, then the name, role and an optional photo (initials when there is none). 8 seconds.",
+  "kind": "hyperframes",
+  "fields": [
+    { "id": "quote", "type": "text", "label": "Quote", "default": "We shipped our launch video in an afternoon, and every change was one note away.", "maxChars": 160 },
+    { "id": "name", "type": "text", "label": "Name", "default": "Alex Morgan", "maxChars": 40 },
+    { "id": "role", "type": "text", "label": "Role", "default": "Head of Marketing, Example Co.", "maxChars": 60 },
+    { "id": "photo", "type": "image", "label": "Photo (optional)", "default": "" }
+  ],
+  "formats": [
+    { "id": "reel", "w": 1080, "h": 1920, "label": "9:16" },
+    { "id": "square", "w": 1080, "h": 1080, "label": "1:1" },
+    { "id": "wide", "w": 1920, "h": 1080, "label": "16:9" }
+  ],
+  "brandSlot": true,
+  "preview": { "t": 3.4 }
+}

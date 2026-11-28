@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 96" width="360" height="96">
+  <!-- Demo Brand logo for dark backgrounds, drawn for TakeLoop's demo brand kit (MIT, like the rest of the repo). -->
+  <rect x="4" y="4" width="88" height="88" rx="24" fill="#3d5afe"/>
+  <path d="M28 28h40a6 6 0 0 1 6 6v8H42v32H28z" fill="#ffffff"/>
+  <circle cx="62" cy="62" r="11" fill="#ffc23d"/>
+  <path d="M112 26h18c16 0 26 9 26 22s-10 22-26 22h-18zm12 10v24h6c9 0 14-5 14-12s-5-12-14-12z" fill="#ffffff"/>
+  <path d="M164 26h32v10h-20v7h18v10h-18v7h20v10h-32z" fill="#ffffff"/>
+  <path d="M204 70V26h12l12 20 12-20h12v44h-12V46l-12 19-12-19v24z" fill="#ffffff"/>
+  <path d="M282 25c13 0 23 10 23 23s-10 23-23 23-23-10-23-23 10-23 23-23zm0 11c-7 0-11 5-11 12s4 12 11 12 11-5 11-12-4-12-11-12z" fill="#7d93ff"/>
+</svg>

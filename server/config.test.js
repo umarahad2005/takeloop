@@ -5,13 +5,14 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { ENCODERS } from './encoders.js';
 import { BRAND } from './brand.js';
+import { dictationSettings, DEFAULTS as DICTATION } from './dictate.js';
 const fixture = (...parts) => path.resolve('.test-tmp', 'config-fixture', ...parts);
 
 // config.js with in-memory files: never writes data/config.json
 function load(saved = { port: 7810, roots: [{ path: fixture('films'), type: 'container', enabled: true }] }, env = { TAKELOOP_BASE_DIR: fixture('base') }) {
   const code = fs.readFileSync(new URL('./config.js', import.meta.url), 'utf8').replace(/^import .+;\r?$/gm, '').replace(/\bexport /g, '');
   const written = [];
-  const ctx = { fs: { existsSync: () => false, readdirSync: () => [], mkdirSync() { } }, path, norm: p => path.resolve(p), DATA_DIR: fixture('data'), DESKTOP: fixture('desk'), DOCUMENTS: fixture('docs'), ENCODERS, BRAND, BRAND,
+  const ctx = { fs: { existsSync: () => false, readdirSync: () => [], mkdirSync() { } }, path, norm: p => path.resolve(p), DATA_DIR: fixture('data'), DESKTOP: fixture('desk'), DOCUMENTS: fixture('docs'), ENCODERS, BRAND, BRAND, dictationSettings, DICTATION,
     process: { env }, readJson: () => saved && JSON.parse(JSON.stringify(saved)), writeJson: (f, d) => written.push(JSON.parse(JSON.stringify(d))) };
   vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.api = { config, saveConfig, baseDir, defaultFilmsDir };', ctx);
   return { ...ctx.api, written };
@@ -61,10 +62,35 @@ test('agentActivity: on unless explicitly switched off', () => {
   assert.equal(load({ port: 7810, roots: [], agentActivity: false }, {}).config().agentActivity, false);
 });
 
+test('window: auto by default, desktop or browser when chosen, an existing choice is kept', () => {
+  const c = load({ port: 7810, roots: [] }, {});
+  assert.equal(c.config().window, 'auto');
+  assert.equal(c.saveConfig({ window: 'desktop' }).window, 'desktop');
+  assert.equal(c.saveConfig({ agentName: 'X' }).window, 'desktop', 'other saves keep it');
+  assert.equal(c.saveConfig({ window: 'tab' }).window, 'auto');
+  assert.equal(load({ port: 7810, roots: [], window: 'browser' }, {}).config().window, 'browser');
+});
+
+test('autoOpen: on unless explicitly switched off', () => {
+  const c = load({ port: 7810, roots: [] }, {});
+  assert.equal(c.config().autoOpen, true);
+  assert.equal(c.saveConfig({ autoOpen: false }).autoOpen, false);
+  assert.equal(c.saveConfig({ agentName: 'X' }).autoOpen, false, 'other saves keep it');
+  assert.equal(load({ port: 7810, roots: [], autoOpen: false }, {}).config().autoOpen, false);
+});
+
 test('an old thumbstudio key (Thumbnail Studio was removed) is kept on disk and ignored, whatever its shape', () => {
   for (const old of [{ globalDir: fixture('Th'), templatesDir: 5 }, 5, null, 'x', []]) {
     const c = load({ port: 7810, thumbstudio: old, roots: [{ path: fixture('films'), type: 'container', enabled: true }] }, {});
     const r = c.config(); assert.equal(r.roots.length, 1); assert.equal(r.port, 7810);
     const s = c.saveConfig({ port: 7799, thumbstudio: { globalDir: 3 } }); assert.equal(s.port, 7799); assert.equal(s.roots.length, 1);
   }
+});
+
+test('updates settings: check on and auto off by default; saving one keeps the other', () => {
+  const c = load();
+  assert.deepEqual({ ...c.config().updates }, { check: true, auto: false });
+  assert.deepEqual({ ...c.saveConfig({ updates: { auto: true } }).updates }, { check: true, auto: true });
+  assert.deepEqual({ ...c.saveConfig({ updates: { check: false } }).updates }, { check: false, auto: true });
+  assert.deepEqual({ ...c.saveConfig({ updates: { auto: 'yes' } }).updates }, { check: false, auto: false });
 });

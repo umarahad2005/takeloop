@@ -188,4 +188,15 @@ test('Linux launcher, shell and autostart entries keep arguments separate and id
   const entry = h.files.get('/home/me/.config/autostart/takeloop.desktop').text;
   const node = '"' + process.execPath.replace(/[%]/g, '%%').replace(/[\\"$`]/g, '\\$&') + '"';
   assert.ok(entry.includes('Exec=' + node + ' "/opt/takeloop/scripts/install.mjs" open --server\n')); assert.match(entry, /X-TakeLoop-Install=\/opt\/takeloop\n/);
+  assert.ok(h.desktopEntry(false).includes('Exec=' + node + ' "/opt/takeloop/scripts/install.mjs" open\n'), 'no desktop window: Node runs open');
+});
+
+test('Linux menu entry runs install.mjs open also with the desktop window installed (config.window picks); login startup stays server only', () => {
+  const pkg = '/opt/takeloop/desktop/node_modules/electron';
+  const h = harness({ files: { '/opt/takeloop/desktop/main.js': '//', [pkg + '/package.json']: '{}', [pkg + '/path.txt']: 'electron', [pkg + '/dist/electron']: 'bin' } });
+  const entry = h.desktopEntry(false), node = '"' + process.execPath.replace(/[%]/g, '%%').replace(/[\\"$`]/g, '\\$&') + '"';
+  // never Electron directly: a user who chose "Browser window" in Settings gets the browser from the menu entry too
+  assert.ok(entry.includes('Exec=' + node + ' "/opt/takeloop/scripts/install.mjs" open\n')); assert.ok(!entry.includes('dist/electron'));
+  assert.match(entry, /StartupWMClass=TakeLoop\n/, 'the desktop window groups with the entry'); assert.match(entry, /Icon=\/opt\/takeloop\/ui\/icon\.svg/);
+  assert.match(h.desktopEntry(true), /install\.mjs" open --server\n/);
 });

@@ -14,6 +14,9 @@ Claude copies for a new film. `examples/hello-hyperframes` is the same for a Hyp
 | Render queue, full renders | a `render.js` / `render.mjs` / `render.py` TakeLoop can run (§4), or `mode:"command"` |
 | Partial re-render of only the fixed chunks | a *chunked* render script ("family A", §4.2) |
 | Sound in renders | `audio/mix.wav` (or `render.mux`, §4.4) |
+| One film in several frame shapes (9:16, 1:1, 16:9 …), "render all formats" | `formats` in `project.json` + a page that lays out from `window.__format` (§2.2) |
+| A brand's colours, fonts and logo in the film (`window.__brand`) | `"brand"` in `project.json` + a brand kit in `<workspace>/brands` (§8) |
+| A film made from a template, fields edited without code | `vars.json` + `"template"` in `project.json`; the page reads `window.__vars` (§9) |
 | Scene lane on the timeline | `window.VH_SCENES` or `shots.json` (§5.1) |
 | Narration row, captions, "narration at that moment" in notes | `words.json` / `.srt` (§5.2) |
 | Sound layers, mute/solo, per-layer levels | stem WAVs (§5.3) |
@@ -55,9 +58,15 @@ Optional; Claude writes it with `tl_project({set:{…}})`. Keys:
   "status": "in-progress",
   "render": { "script": "render.js", "workers": 2, "env": { "DUR": "42.5" }, "mux": ["-y", "-i", "{video}", "-i", "audio/mix.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "{out}"] },
   "live": { "page": "index.html", "audio": "audio/mix.wav", "dur": 42.5, "fps": 60 },
-  "transcript": { "file": "voice/words.json", "offset": 0.5 }
+  "transcript": { "file": "voice/words.json", "offset": 0.5 },
+  "formats": [{ "id": "reel", "w": 1080, "h": 1920, "label": "9:16" }, { "id": "square", "w": 1080, "h": 1080 }],
+  "brand": "demo",
+  "template": "promo-offer"
 }
 ```
+
+`brand` names a brand kit (§8; `tl_project({set:{brand:"<name>"}})` checks that it exists, `null` removes it);
+`template` is the template the film was made from (§9, written by TakeLoop).
 
 `status` is one of `in-progress`, `review`, `revision`, `approved`, `published`, `archived`, `done` (without one,
 TakeLoop guesses: no final → in-progress; a final older than a week → done; else review). Only an explicit
@@ -190,6 +199,56 @@ over http, never file://). A HyperFrames `live.page` in a film whose `index.html
   min(1 s, length/3)) the first time a card asks for it and again after the code changed; saving a live cover from the
   player answers 409 for a HyperFrames film.
 
+### 2.2 Formats
+
+One film can be made in several frame shapes (`server/formats.js`, `ui/review/formats.js`). `.takeloop/project.json`
+lists them: `"formats": [{ "id": "reel", "w": 1080, "h": 1920, "label": "9:16" }, { "id": "square", "w": 1080, "h": 1080 }, …]`
+(`tl_project({set:{formats:[…]}})`, which refuses bad entries; `formats: null` removes them). Without `formats` the
+film has one format, its own size. Ids are lower-case letters, digits and `-` (no `_`, which separates the id in file
+names; not `web…`, `final`, `all`, `v1` …, nor containing `preview`, `draft`, `taslak` or a `test` / `clip` / `qa` /
+`probe` / `bench` / `debug` word, which names already mean); `w` / `h` are whole pixels (16-8192).
+**The first format is the default one.**
+
+**The page opts in.** TakeLoop sets `window.__format = { id, w, h }` before any of the page's scripts run: in the live
+preview (an inline script at the start of `<head>` of the page opened with `?format=<id>`), in the template render
+scripts (`evaluateOnNewDocument` for a canvas film, the same inline script for a HyperFrames film) and in note pictures
+and `tl_check` frames (the default format, or `tl_check({format})`). A HyperFrames root composition also gets the format's `data-width` /
+`data-height`. A canvas film sizes its canvas from it and lays out in proportions of `w` / `h`
+(`examples/hello-film/film.js`: `U = min(w/1920, h/1080)` scales its pixel sizes); a HyperFrames film sizes `html`,
+`body` and its root from it (`--w`, `--h`, `--u` CSS variables in `examples/hello-hyperframes`). A full-frame
+sub-composition has no `data-width` / `data-height` of its own, so the runtime fills the root with it at any size
+(only the root needs them). A page that ignores
+`window.__format` keeps its own layout, shown at the format's size.
+
+**Review.** With two or more formats the live preview's toolbar has a format switcher: another format opens the page
+again at that size (safe-zone masks follow its aspect). A note is stored with `"format": "<id>"` (no field = the
+default format); the notes list shows the notes of the current format, or of all formats ("Notes: all formats").
+`tl_notes` / `tl_wait` name each note's format. A rendered video is in the format its version entry or name says.
+
+**Renders.** `tl_render({format:"<id>"})` renders one format (default: the format of the given notes, else the
+default format; notes on several formats are refused until a format or `formats:"all"` is named);
+`tl_render({formats:"all"})` or the render dialog's "All formats" queues one job per format. The queue runs them one
+after another, never two jobs of one film at once. A partial "all" render re-renders the same chunks in every format,
+and a format with no complete chunk set yet renders in full (a partial render of one such format too). A note gets
+`fixedIn` only from a render of its own format. A format's render script gets `FORMAT` (the id), `VW`,
+`VH` and `CHUNKS` (its chunk folder) in its environment; the template scripts read them
+(`VW = +(process.env.VW || 1920)`, which the scan still reads as the size). A render script that does not read all
+three is refused for every format but the default one (it would write into `render/chunks`).
+
+| | default format | any other format `<id>` |
+|---|---|---|
+| chunks | `render/chunks/` | `render/chunks_<id>/` |
+| chunks replaced by a later render | `render/chunks_v<N>/` | `render/chunks_v<N>_<id>/` |
+| joined picture | `render/video.mp4` | `render/video_<id>.mp4` |
+| version file | `<base>_vN.mp4` (`_preview_vN`) | `<base>_<id>_vN.mp4` (`_<id>_preview_vN`) |
+| `versions.json` entry | no `format` field | `"format": "<id>"` |
+
+Versions are numbered per format (`film_v3.mp4` and `film_square_v3.mp4` can both exist). A partial render of one
+format moves and re-renders only that format's chunks. A new version marks as fixed only the older open notes of its
+own format. The film's "latest video" is a default-format film when there is one. After adding formats to a film that was
+rendered before, or changing a format's size, render that format in full once: its old chunks have the old size. A
+render script copied before formats existed does not read `CHUNKS`, `VW` or `VH`: copy the template's again.
+
 ## 3. Outputs: how videos are classified
 
 Every video in the project is probed with ffprobe and gets a role:
@@ -310,7 +369,7 @@ Pages with `window.qaFrame` get engine-specific frame checks; every live page ge
 canvases.
 
 ### 5.6 Self-check before review (`tl_check`)
-`tl_check({project, platform?})` (`server/check.js`; `POST /api/project/<id>/check`, `GET` gives the last result) runs
+`tl_check({project, platform?, format?})` (`server/check.js`; `POST /api/project/<id>/check`, `GET` gives the last result) runs
 before `tl_live` and never renders. It needs the film to play live (§2) and runs one step after another, one browser
 at a time; the browser steps are skipped (with the reason) while a render runs:
 - **HyperFrames films:** `hyperframes lint --json` and `hyperframes check --json` with the CLI of the runtime TakeLoop
@@ -325,6 +384,8 @@ at a time; the browser steps are skipped (with the reason) while a render runs:
 - **sound** (the live sound, §2 / §2.1; a HyperFrames film's `audio/mix.wav` is built or brought up to date first, as
   opening it live would; no sound clips → skip): ffmpeg `ebur128` + `astats`: integrated loudness outside
   −14 LUFS ±2 → warn, true peak above −1 dBTP → fail, clipping → fail;
+- **brand rules** (a film with a brand kit only, §8): forbidden tags in asset names and alt text, pictures that must sit
+  in a plate (heuristic) → warn;
 - **length** against the platform limit: `maxSec` per platform in zones.json (approximate, late 2026: Reels 180 s,
   Shorts 180 s, Facebook Reels 90 s, TikTok 600 s, Stories 60 s; the same numbers are the fallback without the file)
   → warn.
@@ -359,3 +420,168 @@ kept in the film's `.takeloop/check.json`.
 Never touched: anything outside the film folder, symbolic links and junctions (a folder holding one goes file by
 file), scan roots, skills folders, studio engines (`make.mjs` + `scenes/` + `engine/`), a film whose render is
 running or queued. A film without a finished video keeps its render folder.
+
+## 7. Export pack
+
+`tl_export({project, presets?, version?, cover?: {t}})` or **Export…** on Film details (`server/export.js`;
+`POST /api/project/<id>/export` starts one, or joins this film's running export when it asks for the same (a different request while one
+runs gets 409), and answers at once;
+`GET /api/project/<id>/export?wait=N` waits for its state; `GET /api/export/presets` lists the presets) turns a
+rendered film into a folder ready to post. It never renders. The folder is `<outputs>\YYYY-MM-DD\<film title>\`,
+using the local date. An existing folder is never overwritten: the next one is `<title>_2`. It holds:
+
+- **one MP4 per preset**, `<title>_<preset>.mp4`. The presets are `ig-reels`, `tiktok`, `yt-shorts` (1080×1920),
+  `yt-16x9` (1920×1080), `ig-feed-1x1` (1080×1080), `ig-feed-4x5` (1080×1350), `wa-status` (720×1280) and `master`
+  (the film's own size). They live in
+  `server/export-presets.json` with a frame size, an fps cap, a peak bitrate and an optional `maxSec`; without
+  `maxSec` the platform's `maxSec` from `ui/safezones/zones.json` applies. The numbers are approximate. Default:
+  `ig-reels`, `yt-16x9`, `master`, plus, for a film with `formats`, the first preset of each format's aspect ratio (a
+  1:1 format adds `ig-feed-1x1`, a 4:5 one `ig-feed-4x5`), so one click exports every format. Every MP4 is H.264 High yuv420p (x264 CRF 18 capped at the preset's bitrate) with
+  AAC 48 kHz stereo and `+faststart` (checked after writing: a file whose moov atom is not first is warned). `master` copies the picture when it is already H.264 yuv420p, and copies the
+  sound too when it is AAC 48 kHz. A film longer than a preset's limit is still exported whole, with a "TOO LONG"
+  warning.
+- **Formats.** When `.takeloop/project.json` lists `formats`, a preset uses the render of the format with the same
+  aspect ratio: the newest, or `version`, from `versions.json` entries with `"format": "<id>"`, else files named
+  `<base>_<formatId>_vN.mp4`. The first format is the default one: its renders are the plain versions. Version numbers count per format (§2.2), so `version` picks vN of each preset's own format; a format without that vN falls back to the default version with a warning. If no format has that aspect, or the format has no render yet, the default version is
+  scaled and **letterboxed** (black bars, never cropped), with a warning.
+- `cover.jpg`: the frame at `cover.t`, by default a third of the way in. A HyperFrames film's cover is shot from its
+  live page (`hfshot`, at the film's size). Other films' covers, and a HyperFrames cover that fails, are cut by
+  ffmpeg from the chosen version (the default-format video).
+- `captions.srt` and `captions.<lang>.srt`: one per `words.json` / `words_<lang>.json` up to 3 folders deep (the
+  shallowest file per language; `project.json` `lang` names the language of a plain `words.json`). They are parsed
+  as §5.2 describes and shifted by `transcript.offset`. Cues hold at most 7 words or 42 characters and break at
+  sentence ends and pauses over 0.5 s.
+- `caption.md`: a template with the title, TODOs for the post text, hashtags and alt text, the platform files and
+  the narration text. The agent fills it in after `tl_export`.
+- `CREDITS.md`, built from the film's `sources.json` (or `assets/sources.json`): an array or `{sources: [...]}` of
+  `{title, creator, url, licence|license}`. Without one it is a stub that asks for credits.
+- `export.json`, the manifest: for each preset its file, the video it came from (`from`, `v`, `format`), the fit
+  (`exact`, `scale` or `letterbox`), the size, fps, `copy` and warnings. It also records the cover, captions,
+  credits and every warning.
+
+One export runs at a time per hub, at below-normal priority. Its ffmpeg steps never run beside a render. Before each
+step the export waits while a queue render is running, or queued and not waiting for approval, or while render
+protection reports one. During a step the queue holds a new render back until the step ends (`jobs.setHold`). A
+finished export that its caller never received (the tool call ended first) answers the same request once within
+10 minutes, so a retry does not write a second folder.
+
+## 8. Brand kits
+
+A brand kit is a folder `<workspace>/brands/<name>/` (`server/brands.js`; names are lower case, digits and `-`) with a
+`brand.json` and its logo files. TakeLoop ships one neutral **demo brand** (`brands/demo` in the TakeLoop folder: made-up
+colours, two open-licence Google Fonts named by family, a drawn SVG logo) and copies it into the workspace the first
+time the brands folder is needed; it never copies over an existing folder and does not bring back a demo brand you
+deleted. The Brands page (rail) lists the kits with their colours, fonts and logo, edits `brand.json` in a form checked
+as you type, makes a new kit as a copy of the demo ("New brand") and opens the folder (logo files are put there).
+`tl_brand()` lists the kits; `tl_brand({name})` gives one in full, with absolute logo paths.
+
+```json
+{
+  "name": "Demo Brand",
+  "colors": { "primary": "#3d5afe", "secondary": "#00bfa6", "accent": "#ffc23d", "background": "#0f1222", "text": "#ffffff", "muted": "#a9b1d6" },
+  "fonts": { "display": { "family": "Space Grotesk", "weights": [500, 700] }, "body": "Inter" },
+  "logo": { "file": "logo.svg", "darkFile": "logo-dark.svg" },
+  "captionStyle": { "font": "Inter", "size": 54, "color": "#ffffff", "highlight": "#ffc23d", "background": "rgba(15,18,34,0.72)", "position": "bottom" },
+  "safeMargins": { "top": 0.08, "right": 0.06, "bottom": 0.14, "left": 0.06 },
+  "pronounce": { "TakeLoop": "take loop" },
+  "music": true,
+  "sound": { "preset": "calm" },
+  "forbiddenTags": ["watermark"],
+  "requiresPlate": ["product-shot"]
+}
+```
+
+The validator (`validateBrand`; the form, `PUT /api/brands/<name>` and the list use it) requires `name` and the colours
+`primary`, `background` and `text`. Colours are `#rgb` / `#rrggbb` / `#rrggbbaa`, `rgb()` / `rgba()`, `hsl()` /
+`hsla()`; a font is a Google Fonts family name or `{family, weights}` (100-900 in steps of 100); `logo.file` (for light
+backgrounds) and the optional `logo.darkFile` (for dark backgrounds) are `.svg` / `.png` / `.webp` / `.jpg` files inside
+the brand folder; `captionStyle.size` is pixels at a 1080 px wide frame and `position` is `top`, `center` or `bottom`;
+`safeMargins` are fractions of the frame (0-0.4); `pronounce` maps a word to how it is said; `music: false` means voice
+only; `sound.preset` is a name for later sound tools. Other keys are kept and only warned about. A brand.json with
+problems is listed with them and is not saved.
+
+**What the film's page gets** (only the page the player opens, never a document it fetches; `server/filmdata.js`, the
+same code in the live preview, note pictures, `tl_check` frames, template thumbnails and both render templates):
+- `window.__brand`: the brand.json with `logo.url` and `logo.darkUrl` added (served from the brand folder under
+  `/live/<id>/__brand/<file>` in the live preview, `/__brand/<file>` in the HyperFrames render, a `file://` URL in the
+  canvas render), set in an inline script at the start of `<head>`, after `window.__format` and before every script of
+  the page;
+- CSS variables on `:root` in a `<style>` just before `</head>` (after the page's own styles, so a page can declare its
+  defaults under the same names): `--brand-<colour>` for every colour (`lightText` becomes `--brand-light-text`),
+  `--brand-font-display` and `--brand-font-body`;
+- a Google Fonts `<link>` for the display, body and caption fonts (`fonts.googleapis.com`, `display=block`). The page
+  still declares fallback fonts of its own (§2.1 point 5); `font-family: var(--brand-font-display, "Inter"), "Inter"`
+  counts as declared.
+
+The renders find the brand through `TAKELOOP_BRANDS_DIR` (the queue sets it to `<workspace>/brands`), else in a
+`brands` folder up to three levels above the film. Saving a brand reloads the open previews of its films (their preview
+URL carries the brand.json time, `?tlb=`).
+
+**`tl_check` brand rules** are a heuristic over the film's files (no browser), for a film with a brand only:
+- a `forbiddenTags` tag found as a run of words in an asset file name (`assets/`, `images/`, `img/`, `media/`,
+  `footage/`, `photos/`, the film's top folder, media paths in `vars.json`) or in the `alt` / `title` / `aria-label` /
+  `data-tags` text of the film's HTML → warn;
+- an `<img>` / `<video>` whose `src`, `alt` or `data-tags` carries a `requiresPlate` tag and that does not sit inside an
+  element with `data-plate` or class `plate` (by nesting, in the same file) → warn;
+- a brand that is named but not found → warn;
+- a film with a brand or template fields whose own `render.js` / `render.mjs` was copied before brand kits existed
+  (it does not load `server/filmdata.js`) → warn: its render would show neither; copy the template's render script again.
+It does not see pictures a script adds, nor what a picture shows.
+
+## 9. Templates
+
+A template is a film folder plus `template.json` (`server/templates.js`). Built-in starters ship in
+`templates/gallery/` of the TakeLoop folder (`promo-offer`, `testimonial`, `countdown`: HyperFrames, 8 s, 9:16 / 1:1 /
+16:9, GSAP from its CDN, no third-party media, lint-clean). Your own live in `<workspace>/templates/<name>/`; one with
+the name of a built-in replaces it in the list.
+
+```json
+{
+  "name": "Promo offer",
+  "description": "A title, a price on a plate, one line of details and a call to action.",
+  "kind": "hyperframes",
+  "fields": [
+    { "id": "title", "type": "text", "label": "Title", "default": "Summer Sale", "maxChars": 32 },
+    { "id": "price", "type": "text", "label": "Price", "default": "$29", "maxChars": 12 }
+  ],
+  "formats": [{ "id": "reel", "w": 1080, "h": 1920, "label": "9:16" }, { "id": "square", "w": 1080, "h": 1080 }],
+  "brandSlot": true,
+  "preview": { "t": 3.6 }
+}
+```
+
+`kind` is `hyperframes` or `canvas`. Field ids are letters, digits and `_`; `type` is `text` (optional `maxChars`),
+`number`, `date` (`YYYY-MM-DD`), `color` (`#rrggbb`), `image`, `video` or `audio` (a path inside the film; given as an
+absolute path when the film is made, the file is copied into the film's `assets/`). `formats` are as in §2.2;
+`brandSlot` says the template uses a brand kit; `preview.t` is the second its thumbnail shows.
+
+**A new film from a template** (the Templates page's form, built from the fields with a brand picker and the formats,
+or `tl_template({action:"create", name, vars?, brand?, formats?, title?})`):
+- the template folder is copied to `<films>/<slug of the title>`, never over a folder (`-2`, `-3` …); renders,
+  `.takeloop/`, `template.json` and caches are not copied;
+- `vars.json` gets every field's value, the given ones over the defaults, checked against the field types and
+  `maxChars` (a refused value leaves no folder behind);
+- `.takeloop/project.json` gets `{title, status, template, brand, formats}` (brand by default: `demo` when the template
+  has a brand slot);
+- the film opens in the live preview.
+Editing a field later (Templates page → "Films made from templates" → Edit fields, `PUT /api/project/<id>/vars`, or
+an edit of `vars.json`) reloads the open preview like any code change.
+
+**How the page reads its fields.** TakeLoop sets `window.__vars` (the film's `vars.json`) before the page's scripts
+run, in the same inline script as `window.__brand`, and also `window.__hfVariables` (the same object). The HyperFrames
+runtime reads that as its top-level variable overrides, so `window.__hyperframes.getVariables()` returns the declared
+defaults with the film's values over them (checked with runtime 0.9.72). The built-in templates declare their fields
+and defaults in `data-composition-variables` on `<html>` (HyperFrames' own schema, so the page also plays standalone)
+and merge `window.__vars` over them in their first script (`window.TPL`), so the text is in place before the runtime
+mounts the sub-composition. Keep the `template.json` defaults equal to the declared ones (a test checks the built-ins).
+A canvas template reads `window.__vars` the same way; its render script sets it with `evaluateOnNewDocument`.
+
+**Gallery thumbnails.** One frame at `preview.t` of the template's own page, served at `/tpl/<name>/` with the runtime,
+the default field values and the demo brand, shot by the note-picture browser (`server/hfshot.js`) and kept in
+`<data>/template-thumbs` until the template or the brand changes. Canvas templates show a card instead.
+
+**Save a film as a template** (`tl_template({action:"save_as", film, name})` or the Templates page): the film's code
+and inputs go to `<workspace>/templates/<name>/` (never over an existing one), without `render/`, `.takeloop/`, chunk
+folders, `node_modules`, check folders, `vars.json` or videos outside `assets/`. `template.json` gets the fields of the
+template the film was made from (else one text field per `vars.json` key) with the film's values as defaults, its
+formats, `kind` from the film type and `preview.t` a third of its length. Check the labels and types afterwards.

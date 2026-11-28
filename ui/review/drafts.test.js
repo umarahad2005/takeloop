@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { frameAt } from './transport.js';
 
 // Exercise the real draft/click/save functions without starting the router, SSE,
 // a film, a render or a real note request. Playback and DOM effects are observed.
@@ -37,10 +38,10 @@ function harness({ active = null, frame = 420, time = 14, paused = false, range 
   };
   const notesPanel = new Proxy({}, { get: (_, method) => (...args) => calls.push([method, ...args]) });
   const ctx = {
-    S, videoA, videoB: { pause() {} }, liveSrc: live ? videoA : null, notesPanel, cur: { rel: '~live', w: 1920, h: 1080 }, id: 'test-project',
+    S, videoA, videoB: { pause() {} }, liveSrc: live ? videoA : null, notesPanel, cur: { rel: '~live', w: 1920, h: 1080 }, id: 'test-project', curFormat: null,
     pendingSeek: 8, target: 9,
     notes: [], saving: 0, earlyNotes: new Map(), quickOpen: false, quick: node(), textInput: node(),
-    fps: () => 30, rangeOk: () => S.range.a != null && S.range.b != null,
+    fps: () => 30, dur: () => 600, frameAt, rangeOk: () => S.range.a != null && S.range.b != null,
     setRange: (a, b) => { S.range = { a, b }; }, updRange() {},
     clearRange: () => { S.range = { a: null, b: null }; },
     seekFrame: frame => { seeks.push(frame); videoA.currentTime = (frame + 0.5) / 30; S.frame = frame; },
@@ -208,6 +209,9 @@ test('the real notes composer writes to the switched draft and its shelf exposes
     icon: name => node('svg', { name }), ic: (name, text) => text ? [node('svg', { name }), text] : node('svg', { name }),
     api: () => { throw new Error('This test must not send a note'); },
     filmChannel: () => null, onFilmChannel: () => () => { }, refreshChannel: () => { }, sentState: () => null, unsentNotes: () => [], agentWaiting: () => false,
+    // the "Message to <agent>" box and quick answers (ui/agent-say.js, ui/say-view.js)
+    messageBox: () => ({ el: node('msgbox'), text: () => '', clear() { }, focus() { }, refresh() { } }), quickActions: () => node('div', { class: 'say-quick' }), say: () => { throw new Error('This test must not send a message'); },
+    sendLabel: (name, n) => `Send to ${name}${n ? ` (${n})` : ''}`, canSend: (n, t) => n > 0 || !!t, keptHint: () => '', sentText: () => '',
   };
   vm.createContext(context); vm.runInContext(panelSource, context);
   const panel = context.createNotesPanel({

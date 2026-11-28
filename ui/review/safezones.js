@@ -6,7 +6,8 @@
 // HyperFrames films in live preview also get warning badges where visible text crosses a mask. The text boxes come
 // from the film page's own document (same origin) and are read only when paused / stepping / seeking, or at most
 // once a second while playing, never per frame.
-// The choice (on/off, platform) is kept per film in localStorage, like the review's other UI choices (dock.js ls).
+// The choice (on/off, platform) is kept per film in localStorage, like the review's other UI choices (dock.js ls); the
+// platform per frame shape (a film with formats: the 9:16 reel and the 16:9 wide each keep their own).
 // Only node-safe imports: the pure parts are tested in node (safezones.test.js).
 import { ls } from './dock.js';
 import { icon } from '../icons.js';
@@ -71,6 +72,17 @@ export function defaultPick(data, w, h, saved) {
   if (saved === 'all' && match.length) return 'all';
   if (saved && [...match, ...other].some(p => p.id === saved)) return saved;
   return match[0]?.id || null;
+}
+
+// the pick for a frame shape from the saved choice { picks: { "<w>x<h>": pick }, pick? (before shapes were kept) }:
+// the one saved for this shape, else the old single pick (a plain film has one shape), else the first platform of
+// this shape. A pick saved for another shape never carries over (a 16:9 mask stretched over a 9:16 reel).
+export const shapeKey = (w, h) => `${w}x${h}`;
+export function pickForShape(data, w, h, saved = {}) {
+  const picks = saved?.picks && typeof saved.picks === 'object' ? saved.picks : {}, k = shapeKey(w, h);
+  if (Object.prototype.hasOwnProperty.call(picks, k)) return defaultPick(data, w, h, picks[k]);
+  const legacy = !Object.keys(picks).length ? saved?.pick || null : null;
+  return defaultPick(data, w, h, legacy);
 }
 
 export function overlapArea(a, b) {
@@ -142,22 +154,27 @@ const place = (e, r) => { Object.assign(e.style, { left: pct(r.x), top: pct(r.y)
 export function createSafeZones({ projectId, media, live = null, size, toast = () => { } }) {
   const key = prefKey(projectId);
   const saved = ls.get(key, null) || {};
-  let data = null, on = !!saved.on, pick = saved.pick || null, hits = [], timer = 0, lastPlayRead = 0, tries = 0, destroyed = false, shapeKey = '';
+  const picks = saved.picks && typeof saved.picks === 'object' ? { ...saved.picks } : {};
+  let legacyPick = saved.pick || null;   // a choice saved before picks were kept per shape: the first shape takes it
+  let data = null, on = !!saved.on, pick = null, hits = [], timer = 0, lastPlayRead = 0, tries = 0, destroyed = false, drawnKey = '';
   const overlay = el('div', 'sz-ov', { hidden: true, ariaHidden: 'true' });
   const masks = el('div', 'sz-masks'), badges = el('div', 'sz-badges');
   overlay.append(masks, badges);
-  const sel = el('select', 'sz-sel', { title: 'Which platform\'s interface to show', hidden: true, onchange: () => { pick = sel.value || null; save(); draw(); } });
+  const sel = el('select', 'sz-sel', { title: 'Which platform\'s interface to show', hidden: true, onchange: () => { pick = sel.value || null; remember(); save(); draw(); } });
   const warn = el('span', 'sz-warn', { hidden: true });
   const btn = el('button', 'ghost sz-btn', { title: 'Safe zones: show where Reels / TikTok / Shorts / Stories buttons and captions cover the picture (S)', onclick: () => toggle() }, icon('grid', { cls: 'il' }), 'Safe zones', warn);
   const wrap = el('span', 'sz', {}, btn, sel);
 
   const dims = () => { const s = size() || {}; return { w: +s.w || 0, h: +s.h || 0 }; };
-  const save = () => ls.set(key, { on, pick });
+  // the pick is remembered for the frame shape on screen (a format switch shows that shape's own pick)
+  const remember = () => { const { w, h } = dims(); if (w && h && data) picks[shapeKey(w, h)] = pick; };
+  const save = () => ls.set(key, { on, picks });
   function fillSelect() {
-    const { w, h } = dims(), k = `${w}x${h}|${!!data}`; if (k === shapeKey) return; shapeKey = k;
+    const { w, h } = dims(), k = `${w}x${h}|${!!data}`; if (k === drawnKey) return; drawnKey = k;
     if (!data) return;
     const { match, other } = platformsFor(data, w, h);
-    pick = defaultPick(data, w, h, pick);
+    pick = pickForShape(data, w, h, { picks, pick: legacyPick });
+    if (w && h) { if (legacyPick && !Object.keys(picks).length) picks[shapeKey(w, h)] = pick; legacyPick = null; }
     const opt = (v, t) => el('option', '', { value: v, textContent: t, selected: v === pick });
     sel.replaceChildren(
       match.length ? el('optgroup', '', { label: `This film's shape (${w}×${h})` }, match.map(p => opt(p.id, p.label)), match.length > 1 ? opt('all', `All ${match.length} of them`) : null) : null,
@@ -203,21 +220,21 @@ export function createSafeZones({ projectId, media, live = null, size, toast = (
     setHits(texts ? textHits(texts, zonesFor(data, pick, w, h), zoneThresholds(data).warnAt) : []);
   }
   const EVENTS = ['pause', 'seeked', 'timeupdate', 'loadedmetadata', 'play'];
-  const onMedia = e => { if (e.type === 'loadedmetadata') { shapeKey = ''; draw(); return; } if (on) schedule(); };
+  const onMedia = e => { if (e.type === 'loadedmetadata') { drawnKey = ''; draw(); return; } if (on) schedule(); };
   const m0 = media(); for (const t of EVENTS) m0?.addEventListener?.(t, onMedia);
 
   function toggle(force) {
-    on = force == null ? !on : !!force; save(); draw();
+    on = force == null ? !on : !!force; draw(); remember(); save();
     if (on && !pick) toast('No safe-zone data for this film');
     else toast(on ? `Safe zones: ${pick === 'all' ? 'all platforms of this shape' : (data?.platforms.find(p => p.id === pick)?.label || pick)}` : 'Safe zones off');
     return on;
   }
-  fetch(ZONES_URL).then(r => r.ok ? r.json() : null).then(d => { if (destroyed) return; if (validateZones(d).length && !d?.platforms) return; data = d; shapeKey = ''; draw(); }).catch(() => { });
+  fetch(ZONES_URL).then(r => r.ok ? r.json() : null).then(d => { if (destroyed) return; if (validateZones(d).length && !d?.platforms) return; data = d; drawnKey = ''; draw(); }).catch(() => { });
   draw();
   return {
     el: wrap, overlay, toggle,
     hits: () => hits.slice(), isOn: () => on, pick: () => pick,
-    refresh() { shapeKey = ''; draw(); },
+    refresh() { drawnKey = ''; draw(); },
     destroy() { destroyed = true; clearTimeout(timer); for (const t of EVENTS) m0?.removeEventListener?.(t, onMedia); wrap.remove(); overlay.remove(); },
   };
 }

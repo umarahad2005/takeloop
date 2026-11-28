@@ -4,7 +4,11 @@ import { h, api, openProject, activityData, onActivity, onRenders } from './app.
 import { icon, agentIcon } from './icons.js';
 import { STATE, actionIcon, groupSessions, durText, agoText, stepText, stepLabel, elapsedOf, estimateText, doingText, filesText } from './activity-view.js';
 import { nowRenders, remainingText, timeText, elapsedSeconds } from './render-status.js';
+import { stopControl, stopVisible } from './stop-button.js';
 
+// a working or waiting session's Stop (ui/stop-button.js); a Claude Code session by its id, others by their film
+const nowStop = s => { const session = s.agent === 'claude' ? s.id : null, project = s.film?.id || null;
+  return stopVisible({ session, project, active: s.state === 'working' || s.state === 'waiting' }) ? stopControl({ session, project, agentName: s.agentName, place: 'now' }) : null; };
 const PHASE = { prepare: 'Preparing', render: 'Drawing frames', validate: 'Checking chunks', concat: 'Joining video', audio: 'Adding audio', register: 'Saving output' };
 
 export async function nowPage(page, filmId = null) {
@@ -70,6 +74,7 @@ function card(s, now) {
       h('span', { class: 'nc-agent' }, agentIcon(s.agent, 15), s.agentName),
       h('span', { class: 'nc-state ' + s.state }, icon(st.icon, { cls: s.state === 'working' ? 'spin' : '' }), st.label),
       h('span', { class: 'spacer' }),
+      nowStop(s),
       s.lastActivityAt ? h('time', { title: new Date(s.lastActivityAt).toLocaleString('en-US') }, agoText(s.lastActivityAt, now)) : null),
     h('h3', { class: 'nc-title', title: s.title }, s.title),
     h('div', { class: 'nc-film' }, filmLink, folder ? h('span', { class: 'mono dim', title: s.cwd }, folder) : null),

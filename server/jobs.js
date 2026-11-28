@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { linkOutput } from './ciktilar.js';
 import { pickFolder as pickFolderWin } from './pickfolder.js';
-import { config } from './config.js';
+import { config, baseDir } from './config.js';
 import { project, rescanProject } from './scan.js';
 import { guardState, guardTrack, guardUntrack } from './guard.js';
 import { ramHogsNow, ramNote } from './ramhogs.js';
@@ -20,6 +20,7 @@ import { hfScenes, tidy } from '../ui/review/scenes.js';
 import { ENCODERS, LABELS, PROBE_ORDER, encoderEnv } from './encoders.js';
 import { killTree, shellCommand, renderSpawnOptions, findBrowser } from './platform.js';
 import { applyLegacyEnv, withLegacyEnv, legacyEnvName } from './compat.js';
+import { parseFormats, pickFormat, storedFormat, sameFormat, isDefaultFormat, chunkDirName, formatSuffix, formatEnv, stripFormat, formatOfName } from './formats.js';
 
 const FILE = path.join(DATA_DIR, 'jobs.json');
 let jobs = readJson(FILE, []);
@@ -34,15 +35,19 @@ const pub = j => j && ({ ...j });
 export const list = () => { const q = jobs.filter(j => j.state === 'queued'); return jobs.slice().reverse().map(j => ({ ...j, position: j.state === 'queued' ? q.indexOf(j) + 1 : null })); };
 export const get = id => jobs.find(j => j.id === id) || null;
 export const busy = () => jobs.some(j => j.state === 'running' || j.state === 'queued');
+let hold = null;   // () => reason | null: other hub work a render must not run beside (export.js sets it)
+export const setHold = fn => { hold = typeof fn === 'function' ? fn : null; };
 
 // ---------- render recipe of a project
 // A 3D studio scene (a studio folder with make.mjs: scenes/<name>) renders through the studio's make.mjs into out/<name>; its chunks,
 // manifest, logs and new versions live there. Everything else renders in its own folder.
 const rdir = p => p.studio ? p.outDir : p.path;
-function chunkDir(p) { return path.join(rdir(p), 'render', 'chunks'); }
+// formats (G1, server/formats.js): the default format renders into render/chunks, every other one into render/chunks_<id>
+const formatsOf = p => p.studio ? [] : parseFormats(readJson(path.join(vhDir(p), 'project.json'), {}));
+function chunkDir(p, fmt = null) { return path.join(rdir(p), 'render', p.studio ? 'chunks' : chunkDirName(formatsOf(p), fmt)); }
 // a file's name in the project's outputs/versions (studio outputs are listed as out\<file>)
 const relOf = (p, file) => p.studio && isInside(file, p.outDir) ? path.join('out', path.relative(p.outDir, file)) : path.relative(p.path, file);
-function chunkFiles(p) { try { return fs.readdirSync(chunkDir(p)).filter(f => /^c_\d{3,}\.mp4$/.test(f)).sort(); } catch { return []; } }
+function chunkFiles(p, fmt = null) { try { return fs.readdirSync(chunkDir(p, fmt)).filter(f => /^c_\d{3,}\.mp4$/.test(f)).sort(); } catch { return []; } }
 async function framesOf(file, job) {
   const args = ['-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', file];
   const r = job ? await spawnLogged(job, TOOLS.ffprobe, args) : await run(TOOLS.ffprobe, args);
@@ -55,8 +60,11 @@ const HF_TEMPLATE_SCRIPT = () => path.join(HUB_DIR, 'templates', 'hyperframes-fi
 const scriptFile = (p, script) => path.resolve(p.path, script);
 
 // DUR is not stored anywhere in older projects: work it out from the chunks on disk
-export async function recipe(p) {
+// fmt: a format id (G1); the default format when not given. An unknown id throws (400). A film with formats gets the
+// format's FORMAT / VW / VH / CHUNKS in its env (formats.js formatEnv).
+export async function recipe(p, fmt = null) {
   const meta = readJson(path.join(vhDir(p), 'project.json'), {});
+  const formats = p.studio ? [] : parseFormats(meta), format = p.studio ? null : pickFormat(formats, fmt);
   // a 2D studio scene (film2d, Canvas2D) waits on the GPU, not on its work: 3 Chrome copies render it 19 % faster than 2
   // (measured on a 7-minute 2D film: 30.5 -> 36.3 fps; 4 copies 37.7). 3D scenes stay at 2.
   const is2d = () => { try { return /film2d/.test(fs.readFileSync(path.join(p.path, 'scene.js'), 'utf8')); } catch { return false; } };
@@ -70,16 +78,17 @@ export async function recipe(p) {
     if (meta.live?.page && !r.env.PAGE) r.env = { ...r.env, PAGE: meta.live.page };   // the template renders the page the live preview plays
   }
   r.chunkSec = r.chunkFrames ? r.chunkFrames / r.fps : null;
+  if (format) { r.format = format; r.formats = formats; r.env = { ...r.env, ...formatEnv(formats, format) }; }
   if (p.studio) r.script = null;
   const man = readJson(path.join(rdir(p), 'render', 'manifest.json'));
   if (p.studio && man) { r.fps = man.fps; r.chunkFrames = man.chunkFrames; r.chunkSec = man.chunkSec || man.chunkFrames / man.fps; r.studio = true; }
   if (!r.env.DUR && man?.dur) r.env.DUR = String(man.dur);
   if (!r.env.DUR && p.hyperframes?.duration > 0) r.env.DUR = String(p.hyperframes.duration);   // a HyperFrames root's data-duration (scan.js)
   if (!r.env.DUR && r.chunkFrames) {
-    const files = chunkFiles(p);
+    const files = chunkFiles(p, format?.id);
     const last = files[files.length - 1];
     if (last) {
-      const n = +last.match(/\d+/)[0] + 1, lastFrames = await framesOf(path.join(chunkDir(p), last));
+      const n = +last.match(/\d+/)[0] + 1, lastFrames = await framesOf(path.join(chunkDir(p, format?.id), last));
       r.env.DUR = String(+(((n - 1) * r.chunkFrames + lastFrames) / r.fps).toFixed(3)); r.durInferred = true;
     }
   }
@@ -101,11 +110,69 @@ async function hfClipSpans(p, dur) {
 const merge = rs => { const s = rs.slice().sort((a, b) => a[0] - b[0]), o = []; for (const [a, b] of s) { const l = o[o.length - 1]; if (l && a <= l[1] + 1e-6) l[1] = Math.max(l[1], b); else o.push([a, b]); } return o; };
 
 // ---------- create
+// format: a format id (G1, default format when absent); formats: "all" queues one job per format of the film, which the
+// queue runs one after another (never two jobs of one film at once). A partial "all" render re-renders the same chunks in
+// every format; a format with no complete chunk set yet renders in full.
 export async function create(body) {
   const p = project(body.project); if (!p) throw Object.assign(new Error('Project not found: ' + body.project), { code: 404 });
-  const rc = await recipe(p);
-  const mode = body.mode || 'partial';
+  const formats = formatsOf(p);
+  if (body.formats === 'all' || body.format === 'all') {
+    if (formats.length < 2) return createOne(p, { ...body, formats: undefined, format: undefined });
+    if (body.mode === 'command') throw Object.assign(new Error('mode "command" renders one output: give one format, not formats:"all".'), { code: 400 });
+    const busyF = formats.filter(f => activeJob(p, formats, f.id));
+    if (busyF.length) throw Object.assign(new Error(`This film already has a render queued or running (${busyF.map(f => f.id).join(', ')}).`), { code: 409 });
+    const plan = [];
+    for (const f of formats) {
+      let mode = body.mode || 'partial';
+      const rc = await recipe(p, f.id);
+      // every format's render script is checked before any job is queued (no half-queued "all")
+      const bad = await formatScriptProblem(p, rc, mode); if (bad) throw Object.assign(new Error(bad), { code: 400 });
+      if (mode === 'partial' && (!rc.chunks || chunkFiles(p, f.id).length < rc.chunks)) mode = 'full';
+      plan.push({ ...body, formats: undefined, format: f.id, mode });
+    }
+    const out = [];
+    for (const b of plan) out.push(await createOne(p, b));
+    return { ...out[0], jobs: out };
+  }
+  // notes and no format named (tl_render({mode:"partial", notes:[n]})): render the format the notes were written on, not
+  // the default one; notes on several formats need the caller to choose
+  if (formats.length > 1 && !body.format && !body.formats && Array.isArray(body.notes) && body.notes.length) {
+    const ns = listNotes(p).filter(n => body.notes.includes(n.id));
+    const known = id => formats.some(f => f.id === id) ? id : null;   // a note on a format since removed counts as the default's
+    const fs0 = [...new Set(ns.map(n => storedFormat(formats, known(n.format))))];
+    if (fs0.length > 1) {
+      const names = fs0.map(f => f || formats[0].id);
+      throw Object.assign(new Error(`These notes are on several formats (${names.join(', ')}): pass format:"<id>" (one of ${names.join(', ')}) or formats:"all".`), { code: 400 });
+    }
+    if (fs0.length === 1 && fs0[0]) body = { ...body, format: fs0[0] };
+  }
+  return createOne(p, body);
+}
+// A non-default format renders into render/chunks_<id> at its own size only when the film's render script reads CHUNKS,
+// VW and VH (the current templates do). An older copied script would write into render/chunks, the default format's
+// chunks, and overwrite them: refuse before queuing. null when the render is fine.
+async function formatScriptProblem(p, rc, mode) {
+  if (p.studio || mode === 'command' || !rc.format || !rc.script || rc.hfTemplate || isDefaultFormat(rc.formats || [], rc.format.id)) return null;
+  let src; try { src = await fs.promises.readFile(scriptFile(p, rc.script), 'utf8'); } catch { return null; }   // a missing script has its own message
+  const read = new Set([...src.matchAll(/process\.env(?:\.([A-Z_][A-Z0-9_]*)|\[\s*['"]([A-Z_][A-Z0-9_]*)['"]\s*\])/g)].map(m => m[1] || m[2]));
+  for (const m of src.matchAll(/\{([^{}]*)\}\s*=\s*process\.env\b/g)) for (const k of m[1].split(',')) { const n = k.split(':')[0].split('=')[0].trim(); if (n) read.add(n); }
+  const missing = ['CHUNKS', 'VW', 'VH'].filter(n => !read.has(n));
+  if (!missing.length) return null;
+  return `This film's render script ${rc.script} does not read ${missing.join('/')} (process.env), so it cannot render the ${rc.format.id} format: it would write into the default format's render/chunks. Copy the current pattern from templates/${isHfProject(p) ? 'hyperframes-film' : 'new-film'}/render.js in the TakeLoop folder (CHUNKS, VW, VH, FORMAT), then render again.`;
+}
+const isActive = j => ['queued', 'running'].includes(j.state) || executing.has(j.id);
+const activeJob = (p, formats, fmt) => jobs.find(j => j.project === p.id && isActive(j) && sameFormat(formats, j.format, fmt)) || null;
+async function createOne(p, body) {
+  const rc = await recipe(p, body.format || null);
+  const formats = rc.formats || [], fmt = rc.format?.id || null;
+  let mode = body.mode || 'partial', promoted = null;
   if (!['partial', 'full', 'preview', 'command'].includes(mode)) throw Object.assign(new Error('mode: partial | full | preview | command'), { code: 400 });
+  const scriptBad = await formatScriptProblem(p, rc, mode); if (scriptBad) throw Object.assign(new Error(scriptBad), { code: 400 });
+  // a format with no complete chunk set yet (just added, or its size changed) cannot be patched: render it in full, as
+  // formats:"all" does, instead of failing after rendering the touched chunks into an empty chunk folder
+  if (mode === 'partial' && !p.studio && formats.length > 1 && (p.family === 'A' || rc.hfTemplate) && rc.chunkSec && (!rc.chunks || chunkFiles(p, fmt).length < rc.chunks)) {
+    mode = 'full'; promoted = `The ${fmt} format has no complete chunk set yet, so it renders in full (a partial render needs every chunk).`;
+  }
   // a render script that is not there: refuse now with a useful message, not after the queue moved the chunks away
   // and node failed with MODULE_NOT_FOUND
   if (!p.studio && mode !== 'command' && rc.script && !fs.existsSync(scriptFile(p, rc.script))) {
@@ -116,6 +183,8 @@ export async function create(body) {
   const workers = +(body.workers ?? rc.workers ?? 1);
   if (!Number.isInteger(workers) || workers < 1 || workers > (p.studio ? 4 : 8)) throw Object.assign(new Error('Invalid number of render workers.'), { code: 400 });
   const job = { id: 'j' + Date.now().toString(36) + '-' + randomUUID().slice(0, 8), project: p.id, projectName: p.title || p.name, path: p.path, mode, state: 'queued', createdAt: now(), session: body.session || null, notes: body.notes || [], env: { ...rc.env, ...(body.env || {}) }, workers, progress: 0 };
+  if (fmt) { job.format = fmt; job.formatLabel = `${fmt} ${rc.format.w}x${rc.format.h}`; }
+  if (promoted) job.promoted = promoted;
   if (mode === 'partial') {
     if (p.studio && !rc.chunkSec) throw Object.assign(new Error(`This 3D scene has no chunked render yet (out\\${p.name}\\render\\manifest.json). Render it in full once first: tl_render({mode:"full"}) or node make.mjs ${p.name}.`), { code: 400 });
     if (!p.studio && ((p.family !== 'A' && !rc.hfTemplate) || !rc.chunkSec)) throw Object.assign(new Error(`Partial renders need a chunked render script (family A, see docs/PROJECT-CONTRACT.md) or a 3D studio scene; this project is "${p.family}". Use mode:"full", or mode:"command" with your own command.`), { code: 400 });
@@ -149,8 +218,8 @@ export async function create(body) {
   // big programs holding RAM (an Android emulator can take 8 GB of 16): tl_render tells Claude, Claude tells the user
   job.ramNote = ramNote(await ramHogsNow().catch(() => []), guardState().ramAvailMB);
   // Check after the awaits too: simultaneous clicks from two windows must not queue the same film twice.
-  if (jobs.some(j => j.project === p.id && (['queued', 'running'].includes(j.state) || executing.has(j.id)))) {
-    throw Object.assign(new Error('This project already has a render queued or running.'), { code: 409 });
+  if (activeJob(p, formats, fmt)) {
+    throw Object.assign(new Error(`This project already has a render${fmt && formats.length > 1 ? ` of the ${fmt} format` : ''} queued or running.`), { code: 409 });
   }
   jobs.push(job); emit('queued', job); if (job.needsApproval) emit('approval', job); pump();
   return { ...job, position: jobs.filter(j => j.state === 'queued').length };
@@ -175,9 +244,10 @@ async function pump() {
   try {
     while (true) {
       const running = executing.size;
-      const next = jobs.find(j => j.state === 'queued' && !j.needsApproval);
+      const filmBusy = j => [...executing].some(x => get(x)?.project === j.project);   // never two jobs of one film at once (formats share render/preview and the mix)
+      const next = jobs.find(j => j.state === 'queued' && !j.needsApproval && !filmBusy(j));
       if (!next || running >= (config().maxParallelRenders || 1)) break;
-      const other = busyElsewhere();
+      const other = busyElsewhere() || hold?.() || null;   // hold: an export pack's ffmpeg step (export.js) finishes first
       if (other) { if (next.waiting !== other) { next.waiting = other; emit('waiting', next); } if (!waitTimer) waitTimer = setTimeout(() => { waitTimer = null; pump(); }, 5000); break; }
       next.waiting = null;
       executing.add(next.id);
@@ -192,8 +262,8 @@ function restoreChunks(job) {
   if (job.mode !== 'partial' || !job.chunkBackup) return;
   const p = project(job.project); if (!p) return;
   for (const c of job.chunks || []) {
-    const n = `c_${String(c).padStart(3, '0')}.mp4`, f = path.join(chunkDir(p), n), b = path.join(job.chunkBackup, n);
-    try { if (!fs.existsSync(f) && fs.existsSync(b)) { fs.mkdirSync(chunkDir(p), { recursive: true }); fs.renameSync(b, f); } } catch { }
+    const n = `c_${String(c).padStart(3, '0')}.mp4`, f = path.join(chunkDir(p, job.format), n), b = path.join(job.chunkBackup, n);
+    try { if (!fs.existsSync(f) && fs.existsSync(b)) { fs.mkdirSync(chunkDir(p, job.format), { recursive: true }); fs.renameSync(b, f); } } catch { }
   }
 }
 // a free name for `f` (x, x_2, x_3 ...): renames never overwrite, and renaming a folder onto an existing one fails on Windows
@@ -256,8 +326,10 @@ async function runJob(job) {
   if (job.ramNote) fs.appendFileSync(job.log, `\n# ${now()}  ${job.ramNote}\n`);
   emit('running', job);
   setPhase(job, 'prepare');
-  const rc = await recipe(p);
+  const rc = await recipe(p, job.format || null);
   assertActive(job);
+  // a format (G1): its own chunk folder, joined film and names (<base>_<id>_vN.mp4); the default format keeps the plain ones
+  const fid = job.format || null, formats = rc.formats || [], sfx = formatSuffix(formats, fid), cdir = chunkDir(p, fid);
   // TAKELOOP_DIR: render scripts may load puppeteer-core from TakeLoop's node_modules; TAKELOOP_ENCODER: the encoder chosen in
   // setup/Settings (render.encoder) unless the job sets its own (scripts that do not read it are not affected)
   const browser = findBrowser().path;
@@ -268,11 +340,10 @@ async function runJob(job) {
   const hfRuntime = config().hyperframes?.runtimeDir ? { TAKELOOP_HF_RUNTIME: String(config().hyperframes.runtimeDir) } : {};
   // HF_ENV (HyperFrames telemetry off) goes into every job, render and command alike, after the job's own env so no job
   // turns telemetry back on: a HyperFrames film's render script or a command may start the hyperframes CLI
-  const env = { FFMPEG: TOOLS.ffmpeg, FFPROBE: TOOLS.ffprobe, TAKELOOP_ENCODER_ORDER: PROBE_ORDER.join(','), ...process.env, ...(browser ? { TAKELOOP_BROWSER: browser } : {}), ...(job.workers ? { WK: String(job.workers) } : {}), ...encoderEnv(jobEnv, config().render?.encoder), ...hfRuntime, ...jobEnv, ...HF_ENV, TAKELOOP_JOB: job.id, TAKELOOP_DIR: HUB_DIR };
+  const env = { FFMPEG: TOOLS.ffmpeg, FFPROBE: TOOLS.ffprobe, TAKELOOP_ENCODER_ORDER: PROBE_ORDER.join(','), ...process.env, ...(browser ? { TAKELOOP_BROWSER: browser } : {}), ...(job.workers ? { WK: String(job.workers) } : {}), ...encoderEnv(jobEnv, config().render?.encoder), ...hfRuntime, ...jobEnv, ...HF_ENV, TAKELOOP_JOB: job.id, TAKELOOP_DIR: HUB_DIR, TAKELOOP_BRANDS_DIR: path.join(baseDir(), 'brands') };   // brand kits: server/filmdata.js
   if (!browser && !Object.hasOwn(jobEnv, 'TAKELOOP_BROWSER')) { delete env.TAKELOOP_BROWSER; delete env[legacyEnvName('TAKELOOP_BROWSER')]; }
   withLegacyEnv(env);
-  const versions = readJson(path.join(vhDir(p), 'versions.json'), []);
-  const vN = Math.max(versions.reduce((m, v) => Math.max(m, v.v || 0), 0), maxNameVersion(p)) + 1;
+  const vN = nextVersion(p, fid);
 
   if (job.mode === 'command') {
     setPhase(job, 'render');
@@ -287,14 +358,15 @@ async function runJob(job) {
   if (job.mode === 'partial') {
     // keep the chunks being replaced, so the old version can still be compared or restored
     // a retry after a failed render finds the good backup already there: never overwrite it (the chunk in the way goes to c_NNN_2.mp4)
-    const bak = job.chunkBackup = path.join(rdir(p), 'render', `chunks_v${vN - 1}`);
+    // (a format's old chunks: chunks_v<N>_<id>, a name the scan, janitor and Finish film already read as old chunks)
+    const bak = job.chunkBackup = path.join(rdir(p), 'render', `chunks_v${vN - 1}${sfx}`);
     fs.mkdirSync(bak, { recursive: true });
-    for (const c of job.chunks) { const f = path.join(chunkDir(p), `c_${String(c).padStart(3, '0')}.mp4`); if (fs.existsSync(f)) fs.renameSync(f, freeName(path.join(bak, path.basename(f)))); }
+    for (const c of job.chunks) { const f = path.join(cdir, `c_${String(c).padStart(3, '0')}.mp4`); if (fs.existsSync(f)) fs.renameSync(f, freeName(path.join(bak, path.basename(f)))); }
     if (p.render?.supportsOnly || rc.supportsOnly) env.ONLY = job.chunks.join(',');
   }
   if (job.mode === 'full') {
     // vN does not advance after a failed or cancelled render: the retry takes chunks_vN_2, _3 ... (names the janitor and scan know)
-    if (fs.existsSync(chunkDir(p))) fs.renameSync(chunkDir(p), freeName(path.join(rdir(p), 'render', `chunks_v${vN - 1}`)));
+    if (fs.existsSync(cdir)) fs.renameSync(cdir, freeName(path.join(rdir(p), 'render', `chunks_v${vN - 1}${sfx}`)));
   }
   // a studio scene: the studio's make.mjs makes only the chunks (all of them, or --only the touched ones)
   setPhase(job, 'render');
@@ -308,27 +380,27 @@ async function runJob(job) {
     const pv = ['render/preview/video.mp4', 'render/preview.mp4'].map(f => path.join(p.path, f)).find(f => fs.existsSync(f));
     if (!pv) throw new Error('No preview output found (render/preview/video.mp4). This project may not support PREVIEW=1.');
     setPhase(job, 'audio');
-    await register(p, job, await withAudio(p, pv, path.join(p.path, `${baseOf(p)}_preview_v${vN}.mp4`), rc, job), vN, null, 'preview');
+    await register(p, job, await withAudio(p, pv, path.join(p.path, `${baseOf(p)}${sfx}_preview_v${vN}.mp4`), rc, job), vN, null, 'preview');
     return finish(p, job);
   }
   // check every chunk, then build the film again from all of them
   setPhase(job, 'validate');
-  const files = chunkFiles(p);
+  const files = chunkFiles(p, fid);
   if (rc.chunks && files.length < rc.chunks) throw new Error(`Only ${files.length} of ${rc.chunks} chunks exist; some chunks are missing.`);
   if (job.chunks) {
-    const bad = (await pLimit(job.chunks, 3, async c => ({ c, n: await framesOf(path.join(chunkDir(p), `c_${String(c).padStart(3, '0')}.mp4`), job) })))
+    const bad = (await pLimit(job.chunks, 3, async c => ({ c, n: await framesOf(path.join(cdir, `c_${String(c).padStart(3, '0')}.mp4`), job) })))
       .filter(x => x.c < (rc.chunks || Infinity) - 1 && x.n !== rc.chunkFrames);
     if (bad.length) throw new Error('Chunks with the wrong frame count: ' + bad.map(x => `${x.c} (${x.n})`).join(', '));
   }
-  const listFile = path.join(rdir(p), 'render', 'list.txt');
+  const listFile = path.join(rdir(p), 'render', `list${sfx}.txt`);
   setPhase(job, 'concat');
-  fs.writeFileSync(listFile, files.map(f => `file '${path.join(chunkDir(p), f).split(path.sep).join('/')}'`).join('\n'));
-  const video = path.join(rdir(p), 'render', 'video.mp4');
+  fs.writeFileSync(listFile, files.map(f => `file '${path.join(cdir, f).split(path.sep).join('/')}'`).join('\n'));
+  const video = path.join(rdir(p), 'render', `video${sfx}.mp4`);
   const r = await spawnLogged(job, TOOLS.ffmpeg, ['-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', listFile, '-c', 'copy', video]);
   assertActive(job);
   if (r.code !== 0) throw new Error('Joining the chunks failed: ' + r.stderr.slice(0, 300));
   setPhase(job, 'audio');
-  const out = await withAudio(p, video, path.join(rdir(p), `${baseOf(p)}_v${vN}.mp4`), rc, job);
+  const out = await withAudio(p, video, path.join(rdir(p), `${baseOf(p)}${sfx}_v${vN}.mp4`), rc, job);
   setPhase(job, 'register');
   await register(p, job, out, vN, job.changedRanges || null);
   return finish(p, job);
@@ -336,15 +408,22 @@ async function runJob(job) {
 
 // the highest _vN in the film's video names; a film without numbers counts as v1, so its first queue render is v2 — a project
 // with no film yet starts at v1
-function maxNameVersion(p) { const films = p.outputs.filter(o => ['final', 'web', 'preview'].includes(o.role)); return films.reduce((m, o) => { const x = o.name.match(/_v(\d+)/i); return x ? Math.max(m, +x[1]) : m; }, films.length ? 1 : 0); }
+// fmt (G1): only the films of that format (scan.js gives every output its format; null = the default format)
+function maxNameVersion(p, fmt = null) { const fs0 = formatsOf(p), films = p.outputs.filter(o => ['final', 'web', 'preview'].includes(o.role) && sameFormat(fs0, o.format, fmt)); return films.reduce((m, o) => { const x = o.name.match(/_v(\d+)/i); return x ? Math.max(m, +x[1]) : m; }, films.length ? 1 : 0); }
 // the project's last film (scan.js: test clips never count), else the newest final / web copy
-const lastFilm = p => p.outputs.find(o => o.rel === p.latest && (o.role === 'final' || o.role === 'web'))
-  || p.outputs.filter(o => o.role === 'final').sort((a, b) => b.mtime - a.mtime)[0] || null;
+// fmt (G1): the last film of that format (versions are numbered per format: film_v3.mp4, film_square_v3.mp4)
+const lastFilm = (p, fmt = null) => { const fs0 = formatsOf(p), mine = o => sameFormat(fs0, o.format, fmt);
+  return p.outputs.find(o => o.rel === p.latest && (o.role === 'final' || o.role === 'web') && mine(o))
+    || p.outputs.filter(o => o.role === 'final' && mine(o)).sort((a, b) => b.mtime - a.mtime)[0] || null; };
+const nextVersion = (p, fmt = null) => { const fs0 = formatsOf(p), versions = readJson(path.join(vhDir(p), 'versions.json'), []);
+  return Math.max(versions.filter(v => sameFormat(fs0, v.format, fmt)).reduce((m, v) => Math.max(m, v.v || 0), 0), maxNameVersion(p, fmt)) + 1; };
 function baseOf(p) {
-  const f = lastFilm(p) || p.outputs.find(o => o.role === 'web');
+  const f = lastFilm(p) || p.outputs.find(o => o.role === 'web' && !o.format) || p.outputs.find(o => o.role === 'final');
   let b = f ? f.name.replace(/\.[^.]+$/, '') : p.name;
   for (let i = 0; i < 4; i++) b = b.replace(/[_\- ](v\d+|web|1080p|2160p|preview)$/i, '');
-  return b;
+  // a format's file names carry its id (film_square → film); a default-format name or the folder name is never cut
+  // (a film named brand-square keeps brand-square_vN.mp4)
+  return f && f.format ? stripFormat(formatsOf(p).filter(x => x.id === f.format), b) : b;
 }
 // audio: the project's own mux recipe if it has one, otherwise the previous final's audio track as is
 async function withAudio(p, video, out, rc = {}, job) {
@@ -428,21 +507,34 @@ async function register(p, job, file, vN, changedRanges, kind = 'final') {
   assertActive(job);
   if (!fs.existsSync(file)) throw new Error('Output missing: ' + file);
   const vf = path.join(vhDir(p), 'versions.json'), versions = readJson(vf, []);
-  const prevFinal = lastFilm(p);
-  const entry = { v: vN, file: relOf(p, file), kind, created: now(), job: job.id, mode: job.mode, session: job.session, parent: prevFinal?.rel || null, changedRanges, chunks: job.chunks || null, notes: job.notes || [], note: job.note || null };
+  const formats = formatsOf(p), fmt = storedFormat(formats, job.format);   // absent = the default format
+  const prevFinal = lastFilm(p, job.format || null);
+  const entry = { v: vN, file: relOf(p, file), kind, created: now(), job: job.id, mode: job.mode, session: job.session, parent: prevFinal?.rel || null, changedRanges, chunks: job.chunks || null, notes: job.notes || [], note: job.note || null, ...(fmt ? { format: fmt } : {}) };
   versions.push(entry); writeJson(vf, versions);
-  job.linkedTo = linkOutput(file, { title: p.title || p.name, v: vN, kind });   // the global outputs folder: a hard link, no extra space
+  job.linkedTo = linkOutput(file, { title: (p.title || p.name) + (fmt ? ` ${fmt}` : ''), v: vN, kind });   // the global outputs folder: a hard link, no extra space (a format's version: "<title> square vN.mp4")
   job.output = entry.file; job.outputPath = file; job.version = vN;
-  for (const id of job.notes || []) try { updateNote(p, id, { fixedIn: entry.file }, 'takeloop'); } catch { }
-  // A real bug: v2's notes were fixed in v3 but nobody marked them, stayed "open", and the next request handed them
-  // to Claude again together with v3's new notes. A new film version settles every note written before its render
-  // started that is still open or with Claude: "fixed" (the user checks it in the tour, "Still there" reopens it).
-  if (kind === 'final') {
-    const startedAt = Date.parse(job.createdAt || '') || Date.now();
-    for (const n of listNotes(p)) {
-      if (!['open', 'claude'].includes(n.status) || n.file === entry.file || (Date.parse(n.createdAt) || 0) >= startedAt) continue;
-      try { updateNote(p, n.id, { status: 'fixed', fixedIn: entry.file, reply: n.reply || `counted as fixed in ${entry.file} (the note was written before this render)` }, 'takeloop'); } catch { }
-    }
+  markFixed(p, job.notes, entry.file, job.format, formats);
+  // keepNotes: a version auto-open registered (server/autoopen.js) settles nothing
+  if (kind === 'final' && !job.keepNotes) settleNotes(p, entry.file, job.format, Date.parse(job.createdAt || '') || Date.now(), formats);
+}
+// the notes a render was asked to fix get fixedIn; a note gets it only from a render of its own format (formats:"all"
+// hands every format's job the same notes)
+function markFixed(p, ids, file, fmt, formats = formatsOf(p)) {
+  const jobNotes = formats.length > 1 && ids?.length ? listNotes(p) : null;
+  for (const id of ids || []) {
+    const n = jobNotes ? jobNotes.find(x => x.id === id) : null;
+    if (n && !sameFormat(formats, n.format, fmt)) continue;
+    try { updateNote(p, id, { fixedIn: file }, 'takeloop'); } catch { }
+  }
+}
+// A real bug: v2's notes were fixed in v3 but nobody marked them, stayed "open", and the next request handed them
+// to Claude again together with v3's new notes. A new film version settles every note written before its render
+// started that is still open or with Claude: "fixed" (the user checks it in the tour, "Still there" reopens it).
+function settleNotes(p, file, fmt, startedAt, formats = formatsOf(p)) {
+  for (const n of listNotes(p)) {
+    if (!['open', 'claude'].includes(n.status) || n.file === file || (Date.parse(n.createdAt) || 0) >= startedAt) continue;
+    if (formats.length > 1 && !sameFormat(formats, n.format, fmt)) continue;   // a note on another format is not fixed by this render
+    try { updateNote(p, n.id, { status: 'fixed', fixedIn: file, reply: n.reply || `counted as fixed in ${file} (the note was written before this render)` }, 'takeloop'); } catch { }
   }
 }
 
@@ -498,19 +590,22 @@ export async function wait(id, maxSec = 540) {
 // render settings a project supports, read from what its render script reads (process.env.X): PREVIEW (half size,
 // 30 fps), FPS, workers (WK or the script's first argument), the encoder (TAKELOOP_ENCODER); a 3D studio scene: Chrome
 // copies + encoder (make.mjs)
-export async function renderOptions(p) { const o = await renderOptions0(p); o.info = await renderInfo(p).catch(() => ({})); return o; }
+export async function renderOptions(p, fmt = null) {
+  const o = await renderOptions0(p); o.info = await renderInfo(p, fmt).catch(() => ({}));
+  const formats = formatsOf(p); if (formats.length > 1) { o.formats = formats; o.format = pickFormat(formats, fmt).id; }
+  return o;
+}
 // what the next render will be: size, fps, length, file name and folder, and time/size from earlier renders
-async function renderInfo(p) {
-  const rc = await recipe(p);
-  const out = (p.outputs || []).find(o => o.rel === p.latest) || (p.outputs || []).find(o => o.role === 'final');
-  let w = out?.w || null, h = out?.h || null, dur = +rc.env.DUR || out?.dur || null;
+async function renderInfo(p, fmt = null) {
+  const rc = await recipe(p, fmt), fid = rc.format?.id || null, sfx = formatSuffix(rc.formats || [], fid);
+  const out = rc.format ? lastFilm(p, fid) : (p.outputs || []).find(o => o.rel === p.latest) || (p.outputs || []).find(o => o.role === 'final');
+  let w = rc.format?.w || out?.w || null, h = rc.format?.h || out?.h || null, dur = +rc.env.DUR || out?.dur || null;
   if (!w || !dur) { try { const li = await (await import('./live.js')).liveInfo(p); if (li.ok) { w = w || li.w; h = h || li.h; dur = dur || li.dur; } } catch { } }
-  const versions = readJson(path.join(vhDir(p), 'versions.json'), []);
-  const vN = Math.max(versions.reduce((m, v) => Math.max(m, v.v || 0), 0), maxNameVersion(p)) + 1;
+  const vN = nextVersion(p, fid);
   const done = jobs.filter(j => j.project === p.id && j.state === 'done' && j.durationSec).reverse();
   const lastFull = done.find(j => j.mode === 'full'), lastPart = done.find(j => j.mode === 'partial' && j.chunks?.length);
   return { w, h, fps: out?.fps || rc.fps, dur, chunkSec: rc.chunkSec || null, dir: rdir(p),
-    next: { v: vN, file: `${baseOf(p)}_v${vN}.mp4`, preview: `${baseOf(p)}_preview_v${vN}.mp4`, previewDir: p.path },
+    next: { v: vN, file: `${baseOf(p)}${sfx}_v${vN}.mp4`, preview: `${baseOf(p)}${sfx}_preview_v${vN}.mp4`, previewDir: p.path, ...(fid ? { format: fid } : {}) },
     bytesPerSec: out?.size && out?.dur ? out.size / out.dur : null, fullSec: lastFull?.durationSec || null, fullFps: lastFull ? +(lastFull.env?.FPS || rc.fps) : null,
     partSecPerChunk: lastPart ? lastPart.durationSec / lastPart.chunks.length : null };
 }
@@ -529,23 +624,65 @@ async function renderOptions0(p) {
 
 export function routes(route, readBody) {
   route('POST', '/api/pick-folder', async req => { const b = await readBody(req), picked = await pickFolderWin(b.start, b.title || 'Choose a folder'); return picked?.unsupported ? picked : { path: picked }; });
-  route('GET', '/api/project/:id/render-options', async (req, url, { id }) => { const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 }); return renderOptions(p); });
+  route('GET', '/api/project/:id/render-options', async (req, url, { id }) => { const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 }); return renderOptions(p, url.searchParams.get('format') || null); });
   route('POST', '/api/jobs', async req => create(await readBody(req)));
   route('GET', '/api/jobs', () => list());
   route('GET', '/api/jobs/:id', async (req, url, { id }) => { const w = +(url.searchParams.get('wait') || 0); const j = w ? await wait(id, Math.min(w, 900)) : get(id); if (!j) throw Object.assign(new Error('Job not found'), { code: 404 }); return j; });
   route('POST', '/api/jobs/:id/cancel', (req, url, { id }) => ({ ok: cancel(id) }));
   route('POST', '/api/jobs/:id/approve', (req, url, { id }) => ({ ok: approve(id) }));
-  route('GET', '/api/project/:id/recipe', async (req, url, { id }) => { const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 }); return recipe(p); });
+  route('GET', '/api/project/:id/recipe', async (req, url, { id }) => { const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 }); return recipe(p, url.searchParams.get('format') || null); });
   route('POST', '/api/project/:id/version', async (req, url, { id }) => {
     const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
-    const b = await readBody(req), versions = readJson(path.join(vhDir(p), 'versions.json'), []);
-    if (typeof b.file !== 'string' || !b.file) throw Object.assign(new Error('file is required'), { code: 400 });
-    const file = path.resolve(p.path, b.file);
-    if (!isInside(file, p.path) && !(p.studio && p.outDir && isInside(file, p.outDir))) throw Object.assign(new Error('The file must be inside the project folder'), { code: 400 });
-    const vN = Math.max(versions.reduce((m, v) => Math.max(m, v.v || 0), 0), maxNameVersion(p)) + 1;
-    const job = { id: 'manual', mode: 'manual', session: b.session || null, notes: b.notes || [], note: b.note || null };
-    await register(p, job, file, vN, b.changedRanges || null, b.kind || 'final');
-    await rescanProject(id).catch(() => { });
-    return { v: vN, file: job.output };
+    return registerFileVersion(p, await readBody(req));
   });
 }
+// a video made outside the queue becomes the project's next version (tl_register_version, and server/autoopen.js)
+export async function registerFileVersion(p, b) {
+  if (typeof b.file !== 'string' || !b.file) throw Object.assign(new Error('file is required'), { code: 400 });
+  const file = path.resolve(p.path, b.file);
+  if (!isInside(file, p.path) && !(p.studio && p.outDir && isInside(file, p.outDir))) throw Object.assign(new Error('The file must be inside the project folder'), { code: 400 });
+  // a format's video (G1): the format named (tl_register_version; none = the default format); auto-open names none and
+  // asks for the one the file name says (…_<id>_v3.mp4, formatFromName)
+  const formats = formatsOf(p), named = b.format || (b.formatFromName === true && formats.length > 1 ? formatOfName(formats, path.basename(file)) : null);
+  const fmt = named ? pickFormat(formats, named).id : null;
+  const dup = sameFileVersion(p, file, b, fmt);
+  if (dup) { await rescanProject(p.id).catch(() => { }); return dup; }   // the merged note / session show in versionsLog
+  const vN = nextVersion(p, fmt);
+  const job = { id: 'manual', mode: 'manual', session: b.session || null, notes: b.notes || [], note: b.note || null, format: fmt, keepNotes: b.keepNotes === true };
+  await register(p, job, file, vN, b.changedRanges || null, b.kind || 'final');
+  await rescanProject(p.id).catch(() => { });
+  return { v: vN, file: job.output };
+}
+// The same file registered twice is one version: after an ffmpeg edit the Claude Code hook registers it (auto-open,
+// keepNotes), then the global rule has the agent call tl_register_version for it. The newest entry for this file (same
+// path, case and slashes aside) made after the file was last written (1 s slack) is the version; its format is the one
+// stored (auto-open reads it from the name, the agent may name none). The second call's notes, note and changed ranges
+// join it, and a real final over an auto-open entry settles the notes as register() would, with the entry's own time as
+// the cut-off (a note written after the file was made is not fixed by it). Synchronous on purpose: nothing may register
+// between this check and register() (auto-open runs after its HTTP answer, so the two calls can overlap).
+// A format named by the second call (b.format, resolved to want) that differs from the entry's: an auto-open entry only
+// guessed it from the name (out/promo-sq.mp4 reads as the default format), so it is dropped and the file is numbered
+// afresh in the named format; an entry the agent registered itself is a conflict (409), never silently refiled.
+function sameFileVersion(p, file, b, want = null) {
+  let mtime = 0; try { mtime = fs.statSync(file).mtimeMs; } catch { return null; }
+  const vf = path.join(vhDir(p), 'versions.json'), versions = readJson(vf, []), rel = slashCase(relOf(p, file));
+  const entry = [...versions].reverse().find(v => v?.file && slashCase(v.file) === rel && (Date.parse(v.created) || 0) >= mtime - 1000);
+  if (!entry) return null;
+  const formats = formatsOf(p), fmt = entry.format || null;
+  if (b.format && storedFormat(formats, want) !== storedFormat(formats, fmt)) {
+    if (entry.session?.via === 'auto-open') { versions.splice(versions.indexOf(entry), 1); writeJson(vf, versions); return null; }
+    const name = id => id || formats[0]?.id || 'default';
+    throw Object.assign(new Error(`${entry.file} is already v${entry.v} of the ${name(fmt)} format; it cannot also be registered as the ${name(storedFormat(formats, want))} format.`), { code: 409 });
+  }
+  if (Array.isArray(b.notes) && b.notes.length) { entry.notes = [...new Set([...(entry.notes || []), ...b.notes])]; markFixed(p, b.notes, entry.file, fmt, formats); }
+  if (b.note && b.note !== entry.note) entry.note = entry.note && entry.session?.via !== 'auto-open' ? `${entry.note}\n${b.note}` : b.note;
+  if (b.changedRanges && !entry.changedRanges) entry.changedRanges = b.changedRanges;
+  const kind = b.kind || 'final';
+  if (kind === 'final' && b.keepNotes !== true && entry.session?.via === 'auto-open') {
+    settleNotes(p, entry.file, fmt, Date.parse(entry.created) || Date.now(), formats);
+    entry.session = b.session || { ...entry.session, via: 'registered' };   // settled once: a third call settles nothing more
+  }
+  writeJson(vf, versions);
+  return { v: entry.v, file: entry.file, duplicate: true };
+}
+const slashCase = s => String(s || '').replace(/\\/g, '/').toLowerCase();

@@ -36,7 +36,7 @@ function findFileNow(dir) {
   return found[0]?.f || null;
 }
 
-function parse(file) {
+export function parse(file) {   // also the export pack's captions (export.js)
   const txt = fs.readFileSync(file, 'utf8').replace(/^﻿/, '');
   if (/\.srt$/i.test(file)) {
     const out = [], ts = s => { const m = s.match(/(\d+):(\d+):(\d+)[,.](\d+)/); return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] + +m[4] / 1000 : null; };

@@ -1,6 +1,6 @@
 ---
 name: takeloop
-description: 'The TakeLoop workflow (local review studio and render queue for films written as code; MCP server `takeloop`, tools tl_live, tl_wait, tl_plan, tl_ask, tl_notes, tl_render …). Use only when the user mentions TakeLoop or a TakeLoop project, film, notes or render queue; when a tl_* tool is available and the user asks to preview, review, render, re-render or clean up a film in TakeLoop; when the user pastes a "TakeLoop: N notes on …" message or says "Send to agent" notes arrived; or when the working folder is a film with a .takeloop folder, a takeloop-project.json, or a VideoHub film with a .videohub folder. Do not use for other video requests (HyperFrames, Remotion, editing footage, captions, other video skills) unless the user asks for TakeLoop.'
+description: 'TakeLoop: local review studio and render queue for videos (MCP server `takeloop`: tl_live, tl_register_version, tl_wait, tl_render …). Use as the REVIEW STEP after any request that creates, renders or changes a video — HyperFrames, Remotion, canvas code films, ffmpeg edits, slideshows, reels, any video skill — even if TakeLoop is not mentioned: the building skill builds, then show the result in TakeLoop (tl_live, or tl_register_version + tl_live for a video file) and tl_wait for notes. Never use it instead of the building skill. Also use when the user mentions TakeLoop, its notes or render queue, pastes a "TakeLoop: N notes on …" message, says "Send to agent" / "Send to Claude" notes arrived, asks to "open TakeLoop" (tl_open), or works in a film folder with .takeloop, takeloop-project.json or a VideoHub .videohub folder.'
 ---
 
 # TakeLoop workflow
@@ -8,8 +8,9 @@ description: 'The TakeLoop workflow (local review studio and render queue for fi
 TakeLoop (installed at `{{TAKELOOP_DIR}}`, UI http://127.0.0.1:7810) is where the user watches a film, steps through
 frames, draws on them and leaves notes, and where renders are queued one at a time with CPU/RAM protection.
 **The user's rule: a film is reviewed in TakeLoop's live preview first and rendered only when the user asks.**
-The user talks to you through TakeLoop, not by copying text into the chat: notes sent with **Send to agent**,
-questions answered by click. You receive all of it with `tl_wait`. The loop:
+The user talks to you through TakeLoop, not by copying text into the chat: notes sent with **Send to <agent>**
+(the button carries your name from Settings, e.g. "Send to Claude"), short messages, the quick answers **Looks good ✓**,
+**Render this** and **Continue**, and questions answered by click. You receive all of it with `tl_wait`. The loop:
 **build → `tl_check` → `tl_live` → wait → fix → wait …** until the user asks for the render. Do not stop for a plan approval
 unless the user asks for one (then use `tl_plan`, section 1).
 
@@ -19,23 +20,46 @@ unless the user asks for one (then use `tl_plan`, section 1).
 |---|---|
 | `tl_plan({project?, summary?, scenes?, built?})` | Only when the user asks to see or approve a plan first: the plan as scene cards (`{title, seconds, narration, note?}`) on the film's Plan tab. A call with `scenes` saves a new version and resets approvals; `built:[2,3]` marks scenes as built. Never call it on your own. |
 | `tl_ask({project?, question, options?, recommended?})` | A question the user answers by clicking in TakeLoop (options `{label, detail?, image?}`; `image` = a picture inside the film folder). Use it for visual choices instead of asking in the chat. Returns at once; the answer comes through `tl_wait`. |
-| `tl_wait({project?, seconds?})` | Wait for the user instead of ending your turn. Returns as soon as they send notes, answer a question, approve the plan or a scene, or comment on a scene; each thing comes once. "Nothing from the user yet" = call it again. |
-| `tl_check({project?, platform?})` | Self-check before `tl_live`, no render: HyperFrames lint + check, blank/frozen frames, text in the platform's safe zones, loudness (−14 LUFS ±2), true peak (≤ −1 dBTP), clipping, length vs the platform limit. Checklist of pass / warn / fail / skip. Fix every fail, or tell the user why it stays. `platform`: ig-reels, ig-stories, ig-feed-4x5, tiktok, yt-shorts, fb-reels, yt-16x9 (default from the frame size). |
+| `tl_wait({project?, seconds?})` | Wait for the user instead of ending your turn. Returns as soon as they send notes or a message, press Looks good / Render this / Continue, answer a question, approve the plan or a scene, or comment on a scene; each thing comes once (section 4 says how to react). "Nothing from the user yet" = call it again. |
+| `tl_check({project?, platform?, format?})` | Self-check before `tl_live`, no render: HyperFrames lint + check, blank/frozen frames, text in the platform's safe zones, loudness (−14 LUFS ±2), true peak (≤ −1 dBTP), clipping, length vs the platform limit. Checklist of pass / warn / fail / skip. Fix every fail, or tell the user why it stays. `platform`: ig-reels, ig-stories, ig-feed-4x5, ig-feed-1x1, tiktok, yt-shorts, fb-reels, yt-16x9 (default from the frame size). `format`: a film with formats checks its default format unless you name one; check each. |
 | `tl_live({project?, open?})` | Open the film in the live preview — it plays from its code, no render. Call it as soon as a new film plays, then `tl_wait`. |
+| `tl_open({page?})` | Open TakeLoop (its own desktop window when installed, else a browser window) or bring the open window to the front. When the user says "open TakeLoop", call this. `page`: a `#/…` page or a film (opens its review). |
 | `tl_workspace()` | Where this PC keeps its video work: the workspace, the films folder for new films, the outputs folder. Call it before creating a new film. |
-| `tl_project({project?, set?})` | Find the project (folder / name / id; default: the working folder): status, versions, open notes, render recipe. `set` saves `title`, `status`, `render` (`env.DUR`, `workers`, `mux`). |
+| `tl_project({project?, set?})` | Find the project (folder / name / id; default: the working folder): status, versions, open notes, render recipe. `set` saves `title`, `status`, `render` (`env.DUR`, `workers`, `mux`), `formats` (see Formats). |
 | `tl_notes({project?})` | The user's open notes: time, frame, chunks, text, picture paths. Marks them "claude". `tl_wait` already gives you the notes the user sends; use this for a pasted message or to see all open notes. |
 | `tl_note_update({id, status:"fixed", reply})` | After fixing a note; reply = one sentence of what changed. |
-| `tl_render({mode, notes?, seconds?, chunks?, wait:true})` | Queue a render — only when the user asked for one. `partial` re-renders only the chunks the notes touch. |
+| `tl_render({mode, notes?, seconds?, chunks?, format?, formats?, wait:true})` | Queue a render — only when the user asked for one. `partial` re-renders only the chunks the notes touch. A film with formats: `format:"<id>"` renders one format, `formats:"all"` queues one job per format. |
 | `tl_job({id, wait:true})` | Wait for / check a render. |
-| `tl_register_version({file, changedRanges?, note?})` | Register a video made outside the queue. |
+| `tl_register_version({file, format?, changedRanges?, note?})` | Register a video made outside the queue. |
 | `tl_cleanup()` | What can be cleaned up (the user approves it in TakeLoop; never delete yourself). |
+| `tl_export({project?, presets?, version?, cover?})` | Only when the user asks for posting files or an export: writes `<outputs>/<date>/<film>/` with one MP4 per platform (`ig-reels`, `tiktok`, `yt-shorts`, `yt-16x9`, `ig-feed-1x1`, `ig-feed-4x5`, `wa-status`, `master`; default ig-reels + yt-16x9 + master + the preset of each format's shape), `cover.jpg` (`cover:{t}` = second), `.srt` captions per `words*.json` language, `caption.md`, `CREDITS.md` and `export.json`. It never renders. Afterwards fill in `caption.md` (see "Export pack" below). |
+| `tl_brand({name?})` | Brand kits in `<workspace>/brands`: the list, or one in full (colours, Google Fonts, absolute logo paths, caption style, safe margins, pronunciation, music on/off, forbidden tags, plate rules). Read it before a branded film; never invent brand colours or fonts. |
+| `tl_template({action, name?, vars?, brand?, formats?, title?, film?})` | `list`: the templates and their fields. `create`: a new film folder from template `name` with field `vars`, a `brand` and `formats`; it opens the live preview. `save_as`: turn the film folder `film` into the template `name`. See "Brands and templates". |
 | `tl_finish({project?, dryRun?})` | When the film is finished: what "Finish film" would tidy (as text). `dryRun:false` opens the Finish film dialog in TakeLoop; the user reviews and confirms there. It never removes anything itself. |
 
 **Without the MCP tools** (the server is not loaded in this session) the same tools run from the command line:
 `node "{{TAKELOOP_DIR}}/server/cli.js" <tool> "<json>"`, e.g.
 `node "{{TAKELOOP_DIR}}/server/cli.js" tl_live "{\"project\":\"/home/me/film\"}"`. The tools start the hub
 themselves when it is not running.
+
+## 0. Any video, made by any skill → show it in TakeLoop
+
+When another skill or tool built the video (HyperFrames, Remotion, an ffmpeg edit, a slideshow or reel builder …),
+let it do the building exactly as it says; TakeLoop is only the review step at the end. Do not move the work into
+TakeLoop's template and do not render just to show it.
+- It plays live from code (a HyperFrames composition, a canvas film) → `tl_live({project: "<film folder>"})`.
+- It is a video file (an ffmpeg edit, a rendered reel) → keep it in its film's own folder,
+  `tl_register_version({project: "<film folder>", file: "<video>"})`, then `tl_live({project: "<film folder>"})`, which
+  opens the newest version when the film has no live code.
+- A folder outside TakeLoop's watched folders is added as a project folder by these two tools (the reply says so);
+  a drive, the home folder or a system folder is refused — then move the film into the films folder (`tl_workspace`).
+- Then one sentence to the user (watch it in TakeLoop, notes, **Send to agent**) and `tl_wait` (section 3 on).
+With the Claude Code hook from setup (`--auto-open yes`), a new video often opens in TakeLoop by itself already;
+calling `tl_live` anyway is harmless.
+
+**STOPPED.** If any `tl_*` tool returns `STOPPED by the user in TakeLoop`, the user pressed Stop: stop working on the
+task at once, call no more tools (no `tl_*`, no edits, no renders), and end your turn with one sentence saying you
+stopped. A tool call blocked by TakeLoop's hook with the same words means the same.
 
 ## 1. The user asks for a video → build it (a plan only on request)
 
@@ -114,7 +138,8 @@ running). Never render to check a film.
 
 Call `tl_live({project: "<film folder>"})` (if the film has a plan because the user asked for one, also mark the
 scenes you built: `tl_plan({project, built:[…]})`). Do **not** render. Tell the user, **in the user's own language**, in one sentence: the film is open in TakeLoop's live preview;
-watch it, leave notes on the frames, and press **Send to agent**. Then call `tl_wait` instead of ending your turn.
+watch it, leave notes on the frames and press **Send to <agent>** (or answer with **Looks good** / **Render this** / a
+message). Then call `tl_wait` instead of ending your turn.
 If `tl_live` says the page cannot play live, fix the page (the reason says what is missing). Only if the user asked
 for a finished video outright, or the film cannot have a live page, go straight to a render — and say so.
 Do the same after any big change to an already rendered film.
@@ -137,6 +162,18 @@ the notes with `tl_notes`. If this chat does not know the project yet, read its 
 A note with status `reopened` ("STILL THERE") means your last fix did not work: read the user's new text and your
 previous reply before trying again.
 
+`tl_wait` also returns what the user says without notes (one line each, in the same return as any notes):
+- `MESSAGE from the user: "…"` → act on it like a chat message (a question gets a one-sentence answer in the chat; a
+  change request is fixed in the code). A message sent with notes belongs to those notes.
+- `APPROVED: the user approved v3 (render/…mp4) as it is` (or "the live preview") → set the status with
+  `tl_project({project, set:{status:"approved"}})`, confirm in one sentence, and ask whether to render or export it if
+  they did not ask for that. Do not change the film any more.
+- `RENDER REQUESTED: … (full | only the fixed parts)` → that is the user's go for one render (section 5):
+  `tl_render({mode:"partial", notes:[ids], wait:true})` with the ids it names when notes on a rendered version were fixed, else
+  `tl_render({mode:"full", wait:true})`. Tell the user the new version is ready, then call `tl_wait` again.
+- `CONTINUE` → go ahead with what you proposed or were doing.
+After acting, call `tl_wait` again.
+
 ## 5. The user says to render → one render, through the queue
 
 Only now: `tl_render({project, mode:"full", wait:true})` for the first render; later, after fixing notes on a rendered
@@ -151,6 +188,48 @@ render protection keeps the PC usable). `mode:"preview"` gives a quick half-size
 - When it is done, give the user the version and the path, and point them to **Watch only the changes** in TakeLoop,
   which plays just the re-rendered ranges; the **Check fixes** tour walks the fixed notes (before/after) and the user
   either approves them or marks them "Still there" — those come back to you as `reopened`.
+
+## Formats (one film, several frame shapes)
+Only when the user asks for several shapes (e.g. a 9:16 reel and a 1:1 square of one film):
+- Set them once: `tl_project({set:{formats:[{id:"reel",w:1080,h:1920},{id:"square",w:1080,h:1080}]}})`. The first is
+  the default. Ids are lower case, digits and `-` (no `_`, not `web`, `final`, `v1` …, nothing with `preview`, `draft`, `test`, `clip`).
+- Lay the film out from `window.__format = {id, w, h}` (TakeLoop sets it before your scripts run; a HyperFrames root
+  also gets that `data-width` / `data-height`). The templates show the pattern: size from `__format`, a scale factor,
+  no fixed 1920x1080 numbers. Check each format with the format switcher in the review player.
+- A render script copied before formats existed must read `VW`, `VH` and `CHUNKS` from the environment; compare it
+  with the current template (TakeLoop refuses to render a non-default format with one that does not). A format with
+  no complete chunk set yet renders in full even when asked for partial.
+- Renders: the default format keeps `<base>_vN.mp4`; the others are `<base>_<id>_vN.mp4`, numbered per format. Each
+  note says its format; fix it so every format still looks right, then re-render with `format:"<id>"` (partial) or
+  `formats:"all"`. Partial with `notes` and no format renders the notes' format; notes on several formats need one.
+
+## Export pack (posting files)
+Only when the user asks for files to post, call `tl_export({project, presets:[…]})` after the film is rendered. It
+never renders, and it waits while a render runs. If the call ends early, call it again with the same arguments: the
+retry joins the running export.
+- Each platform gets an MP4 at its size. A film of another shape is **letterboxed, never cropped**. If the film
+  declares `formats` in `.takeloop/project.json` and has a render in the matching aspect
+  (the default format's plain `<base>_vN.mp4`, else `<base>_<formatId>_vN.mp4`), that render is used instead. Mention any letterbox or "TOO LONG" warning to the user
+  in one sentence.
+- Captions come from the film's `words.json` / `words_<lang>.json` files. Credits come from `sources.json`
+  (`[{title, creator, url, licence}]`). Keep a `sources.json` for every asset someone else made.
+- **Then fill in `caption.md`** in the export folder. Replace each TODO with a post text of one or two sentences,
+  3 to 8 hashtags, and alt text that says what the video shows. Write them in the film's language, from its script
+  and narration, then delete the template comment. Never edit the MP4s yourself. Give the user the folder path.
+
+## Brands and templates
+- **Brand kit.** When the user names a brand (or the film is for one), read it with `tl_brand({name})` and set it on the
+  film: `tl_project({set:{brand:"<name>"}})`. The page then gets `window.__brand` (with `logo.url` / `logo.darkUrl`) and
+  the CSS variables `--brand-<colour>`, `--brand-font-display`, `--brand-font-body`, plus the brand's Google Fonts. Use
+  them instead of hard-coded colours and fonts, keep text inside `safeMargins`, keep `music:false` brands voice-only,
+  and never put a `forbiddenTags` tag in an asset name or alt text; pictures tagged with a `requiresPlate` tag go inside
+  an element with `data-plate` (or class `plate`). `tl_check` warns about both (a heuristic).
+- **Templates.** For a quick standard video (an offer, a quote, a countdown) look at `tl_template({action:"list"})`
+  first, then `tl_template({action:"create", name, vars, brand, formats, title})`: it makes the film folder (never
+  over an existing one) and opens its live preview. Change a field by editing the film's `vars.json`; change the look
+  in its `index.html` / `compositions/`. The page reads `window.__vars` (merge it over its defaults). When the user
+  asks to reuse a finished film, `tl_template({action:"save_as", film, name})`, then check its `template.json`.
+- Details: docs/PROJECT-CONTRACT.md "Brand kits" and "Templates" in the TakeLoop folder.
 
 ## What the user changes in TakeLoop without you
 A film's `tweaks.json` holds edits the user makes in TakeLoop: `sound` (levels, "Remove music", ducking),

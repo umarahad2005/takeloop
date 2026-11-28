@@ -6,6 +6,9 @@ import { icon, agentIcon } from './icons.js';
 import { agentName } from './agent.js';
 import { STATE, doingText, stepLabel, agoText, durText, elapsedOf } from './activity-view.js';
 import { openQuestions, planTitle, planWaiting, itemText, planCounts } from './channel-view.js';
+import { messageBox, quickActions, say } from './agent-say.js';
+import { sendLabel, keptHint, sentText, viewedFile } from './say-view.js';
+import { agentStopFor, renderStops } from './stop-button.js';
 
 const el = (tag, cls, attrs = {}, ...kids) => {
   const e = document.createElement(tag); if (cls) e.className = cls;
@@ -31,13 +34,16 @@ export function createDrawer({ onClose = () => { } } = {}) {
   const sub = el('span', 'sh-sub');
   const closeBtn = el('button', 'icon-btn ghost', { type: 'button', title: 'Close (Esc)', 'aria-label': 'Close' }, icon('x'));
   const body = el('div', 'dr-body');
+  const stopSlot = el('span', 'dr-stop');   // the Stop button (ui/stop-button.js) while the agent works or waits
   const drawer = el('aside', 'drawer', { role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Agent', tabindex: '-1', hidden: true },
-    el('header', 'dr-head', {}, icon('spark'), el('h3', '', {}, 'Agent'), sub, el('div', 'spacer'), closeBtn), body);
+    el('header', 'dr-head', {}, icon('spark'), el('h3', '', {}, 'Agent'), sub, el('div', 'spacer'), stopSlot, closeBtn), body);
   document.body.append(scrim, drawer);
 
   let open = false, back = null, last = null, hideTimer = 0;
   const picks = new Map();   // question id → { option, text } while the user is choosing (survives redraws)
   const busy = new Set();
+  const drafts = new Map();   // film id → the message being typed (survives redraws)
+  let lastSay = null;         // { film, text, err, at }: what the last message / quick answer did
 
   function show(returnTo) {
     if (open) return;
@@ -45,7 +51,7 @@ export function createDrawer({ onClose = () => { } } = {}) {
     clearTimeout(hideTimer); scrim.hidden = false; drawer.hidden = false;
     requestAnimationFrame(() => { scrim.classList.add('on'); drawer.classList.add('open'); });
     draw(last);
-    setTimeout(() => { if (open) (drawer.querySelector('.q-opt, .qcard textarea, .dr-body a, .dr-body button') || drawer).focus(); }, 40);
+    setTimeout(() => { if (open) (drawer.querySelector('.q-opt, .qcard textarea, .say-msg, .dr-body a, .dr-body button') || drawer).focus(); }, 40);
   }
   function hide() {
     if (!open) return;
@@ -68,8 +74,10 @@ export function createDrawer({ onClose = () => { } } = {}) {
       else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus(); }
       else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus(); }
       e.stopPropagation();
-    } else if (drawer.contains(document.activeElement)) e.stopPropagation();   // typing in a card is not a review shortcut
+    }
   }, true);
+  // typing in a card is not a review shortcut (stopped here, after the card's own field had the key: Enter sends)
+  drawer.addEventListener('keydown', e => { if (e.key !== 'Escape' && e.key !== 'Tab') e.stopPropagation(); });
 
   // ---------- content
   function draw(state) {
@@ -84,6 +92,8 @@ export function createDrawer({ onClose = () => { } } = {}) {
     const stateText = waiting ? 'Waiting for you in TakeLoop' : s ? (st === 'idle' ? 'Finished' : meta.label) : 'Not seen in the last hours';
     const since = waiting ? waiting.since : s?.lastActivityAt;
     const kids = [];
+    stopSlot.replaceChildren(...[agentStopFor({ filmId: film?.id, s, active: st === 'working' || st === 'waiting', agent: waiting?.agent })].filter(Boolean));
+    if (film?.id) kids.push(renderStops(film.id));   // the film's running render: the Renders page's Stop
     kids.push(el('div', 'ag-top', {}, el('div', 'ag-who', {},
       el('div', 'ag-avatar ' + st, {}, agentIcon(s?.agent || 'claude', 22)),
       el('div', '', {}, el('div', 'ag-name', {}, name), el('div', 'ag-state ' + st, {}, icon(meta.icon), stateText, since ? el('span', 'since', {}, ' · ' + sinceText(since)) : null)))));
@@ -93,7 +103,7 @@ export function createDrawer({ onClose = () => { } } = {}) {
     // doing now / needs you
     const qs = openQuestions(chan);
     const doing = waiting
-      ? (qs.length ? `${name} is waiting for your answer${qs.length > 1 ? 's' : ''} below.` : planWaiting(chan) ? `${name} is waiting for your OK on the plan, or for your notes.` : `${name} is waiting for your notes: leave them on the frames and press “Send to ${agentName()}”.`)
+      ? (qs.length ? `${name} is waiting for your answer${qs.length > 1 ? 's' : ''} below.` : planWaiting(chan) ? `${name} is waiting for your OK on the plan, or for your notes.` : `${name} is waiting for you: leave notes on the frames and press “${sendLabel(agentName())}”, or tell it “Looks good” / “Render this” / send a message below.`)
       : s ? (s.hubWait ? 'Waiting for you in TakeLoop' : doingText(s))
       : qs.length || planWaiting(chan) ? `${name} left ${[qs.length ? (qs.length === 1 ? 'a question' : qs.length + ' questions') : '', planWaiting(chan) ? 'a plan to approve' : ''].filter(Boolean).join(' and ')} for you. It reads your answers the next time it checks TakeLoop.`
       : `No session of ${name} touched this film in the last hours.`;
@@ -102,6 +112,7 @@ export function createDrawer({ onClose = () => { } } = {}) {
       el('div', 'k', {}, waiting ? 'Needs you' : st === 'working' ? 'Doing now' : 'Status', s?.step?.total ? el('em', '', {}, stepLabel(s.step)) : elapsed != null && st === 'working' ? el('em', '', {}, durText(elapsed)) : null),
       el('p', '', {}, doing),
       s?.step?.total && st !== 'idle' ? el('div', 'bar', {}, Object.assign(el('i'), { style: `width:${Math.round(100 * s.step.done / s.step.total)}%` })) : null));
+    if (film) kids.push(sayBlock(film, !!waiting));
     // questions
     const answered = (chan?.questions || []).filter(q => q.state === 'answered').slice(0, 3);
     if (qs.length || answered.length) kids.push(el('div', 'ag-question', {}, ...qs.map(q => questionCard(film, q)), ...answered.map(q => answeredCard(q))));
@@ -128,6 +139,29 @@ export function createDrawer({ onClose = () => { } } = {}) {
       ...acts.slice(0, 8).map(a => el('li', a.who, {}, el('span', 'a-ic', {}, icon(a.icon)), el('span', '', {}, a.text), el('time', '', {}, agoText(a.at, now)))))));
     kids.push(el('div', 'ag-foot', {}, el('span', 'ag-foot-note', {}, `You answer ${name} here with cards, notes and buttons. Its first request is still typed in its own window.`)));
     body.replaceChildren(...kids);
+  }
+
+  // "Message to <agent>" (Enter sends; unsent notes go along in the same delivery) and, while it waits, the quick answers
+  function sayBlock(film, waiting) {
+    const sendB = el('button', 'primary sm', { type: 'button' }, icon('send'), sendLabel(agentName()));
+    const box = messageBox({ value: drafts.get(film.id) || '', rows: 2, onEnter: () => go(), onInput: v => { if (v) drafts.set(film.id, v); else drafts.delete(film.id); refresh(); } });
+    box.el.addEventListener('blur', () => setTimeout(() => { if (open && !drawer.contains(document.activeElement)) draw(last); }, 0));
+    const status = el('div', 'say-status', { role: 'status' });
+    const show = (t, err) => { status.textContent = t || ''; status.classList.toggle('err', !!err); status.hidden = !t; };
+    const report = (t, err) => { lastSay = { film: film.id, text: t, err, at: Date.now(), waiting }; show(t, err); };
+    show(lastSay?.film === film.id && !(waiting && !lastSay.waiting) && Date.now() - lastSay.at < 20e3 ? lastSay.text : '', lastSay?.err);   // "Kept for …" is stale once the agent waits
+    const refresh = () => { sendB.disabled = !box.text().trim(); };
+    async function go() {
+      const t = box.text().trim(); if (!t || sendB.disabled) return;
+      sendB.disabled = true;
+      try { const r = await say(film.id, { action: 'message', text: t, notes: true }); drafts.delete(film.id); box.clear(); report(sentText(r, 'message', agentName(), true)); }
+      catch (e) { report('Could not send: ' + e.message, true); }
+      finally { refresh(); }
+    }
+    sendB.addEventListener('click', go);
+    refresh();
+    const quick = waiting ? quickActions({ projectId: film.id, file: () => viewedFile(location.hash, film.id), text: () => box.text(), clear: () => { drafts.delete(film.id); box.clear(); }, done: report }) : null;
+    return el('div', 'ag-say', {}, box.el, el('div', 'say-row', {}, waiting ? el('span', 'say-hint', {}, 'Enter sends · Shift+Enter new line') : el('span', 'say-hint', {}, keptHint(agentName())), sendB), quick, status);
   }
 
   function questionCard(film, q) {

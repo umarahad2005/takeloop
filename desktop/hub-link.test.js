@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { dataDir, hubPort, hubOrigin, isHubUrl, externalUrl, findNode, hubLaunch, ping, restoreBounds, backgroundColor } from './hub-link.js';
+import { dataDir, hubPort, hubOrigin, isHubUrl, externalUrl, findNode, hubLaunch, ping, restoreBounds, backgroundColor, permissionAllowed, openArgFrom, openTarget, nextPage, launchPage, keepPageFrom, icoFromPngs, ICON_SIZES } from './hub-link.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), hub = path.resolve(here, '..');
 const files = obj => f => { if (f in obj) return obj[f]; throw new Error('ENOENT'); };
@@ -86,4 +86,78 @@ test('the desktop shell stays optional and locked down', () => {
   assert.match(main, /setWindowOpenHandler/);
   assert.match(main, /will-navigate/);
   assert.doesNotMatch(main, /\.kill\(|killTree|\/api\/stop/, 'closing the window never stops the hub');
+  // --open= from the first start and from second launches goes through openTarget (hub pages only)
+  assert.match(main, /openArgFrom\(process\.argv\)/);
+  assert.match(main, /'second-instance', \(_e, argv\)/);
+  assert.match(main, /openTarget\(/);
+});
+
+test('--open= picks a hub page from the command line (first start and second launches) and nothing else', () => {
+  const o = 'http://127.0.0.1:7797';
+  assert.equal(openArgFrom(['electron.exe', 'C:\\TakeLoop\\desktop', '--open=#/review/abc/~live']), '#/review/abc/~live');
+  // Chromium reorders and adds switches in a second launch's argv; the last --open wins
+  assert.equal(openArgFrom(['electron.exe', '--allow-file-access-from-files', '--open=#/now', '--original-process-start-time=1', '--open=#/plan/x']), '#/plan/x');
+  for (const a of [[], null, ['electron.exe', '.'], ['--opener=#/x']]) assert.equal(openArgFrom(a), null);
+  assert.equal(openTarget('#/review/abc/~live', o), o + '/#/review/abc/~live');
+  assert.equal(openTarget('#/plan/abc', o), o + '/#/plan/abc');
+  assert.equal(openTarget(o + '/#/files/abc/finish', o), o + '/#/files/abc/finish');
+  assert.equal(openTarget(o, o), o + '/');
+  for (const v of ['http://127.0.0.1:7810/#/now', 'https://example.com/', 'file:///C:/x', 'javascript:alert(1)', 'blob:' + o + '/1', '#/<script>', 'now', '', null, '#/' + 'a'.repeat(3000)])
+    assert.equal(openTarget(v, o), null, String(v).slice(0, 40));
+  // an open window: a new page loads; the same page, the bare hub address (open.cmd) and foreign values keep it
+  assert.equal(nextPage(o + '/#/settings', '#/now', o), o + '/#/now');
+  assert.equal(nextPage(o + '/#/now', '#/now', o), null);
+  assert.equal(nextPage(o + '/#/settings', o, o), null);
+  assert.equal(nextPage(o + '/#/settings', o + '/', o), null);
+  assert.equal(nextPage('data:text/html,splash', o, o), o + '/');
+  assert.equal(nextPage(o + '/#/settings', 'https://example.com/', o), null);
+});
+
+test('the shortcut icon is a PNG-in-ICO file with a directory entry per size (256 written as 0)', () => {
+  const pngs = [{ size: 16, png: Buffer.from('aaaa') }, { size: 256, png: Buffer.from('bbbbbb') }], ico = icoFromPngs(pngs);
+  assert.deepEqual([ico.readUInt16LE(0), ico.readUInt16LE(2), ico.readUInt16LE(4)], [0, 1, 2]);
+  assert.deepEqual([ico[6], ico[7], ico.readUInt16LE(10), ico.readUInt16LE(12), ico.readUInt32LE(14), ico.readUInt32LE(18)], [16, 16, 1, 32, 4, 38]);
+  assert.deepEqual([ico[22], ico[23], ico.readUInt32LE(30), ico.readUInt32LE(34)], [0, 0, 6, 42]);
+  assert.equal(ico.subarray(38).toString(), 'aaaabbbbbb'); assert.ok(ICON_SIZES.includes(256));
+});
+
+test('the window grants the microphone to the hub only, never the camera', () => {
+  const origin = 'http://127.0.0.1:7810', hubPage = origin + '/#/review/abc', allowed = new Set(['clipboard-read', 'fullscreen', 'notifications']);
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['audio'] }, allowed), true);
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['audio', 'video'] }, allowed), false);
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['video'] }, allowed), false);
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: [] }, allowed), false);
+  assert.equal(permissionAllowed('media', hubPage, origin, {}, allowed), false);
+  assert.equal(permissionAllowed('media', origin, origin, { mediaType: 'audio' }, allowed), true, 'check handler shape');
+  assert.equal(permissionAllowed('media', origin, origin, { mediaType: 'video' }, allowed), false);
+  assert.equal(permissionAllowed('media', origin, origin, { mediaType: 'unknown' }, allowed), false);
+  assert.equal(permissionAllowed('media', 'https://example.com/', origin, { mediaTypes: ['audio'] }, allowed), false, 'other sites get nothing');
+  assert.equal(permissionAllowed('media', 'http://127.0.0.1:7799/', origin, { mediaTypes: ['audio'] }, allowed), false, 'another port is another origin');
+  // a film page in the live preview's same-origin iframe (or opened as a popup) never gets the microphone
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['audio'], isMainFrame: true, requestingUrl: hubPage }, allowed), true, 'the hub page itself');
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['audio'], isMainFrame: false, requestingUrl: origin + '/live/abc/index.html' }, allowed), false, 'the live iframe');
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['audio'], isMainFrame: false, requestingUrl: hubPage }, allowed), false, 'any sub-frame');
+  assert.equal(permissionAllowed('media', origin + '/live/abc/', origin, { mediaTypes: ['audio'], isMainFrame: true, requestingUrl: origin + '/live/abc/' }, allowed), false, 'a film page as a popup');
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['audio'], isMainFrame: true, requestingUrl: origin + '/__tl/x.html' }, allowed), false);
+  assert.equal(permissionAllowed('media', origin, origin, { mediaType: 'audio', isMainFrame: false, requestingUrl: origin + '/live/abc/' }, allowed), false, 'check handler: the iframe');
+  assert.equal(permissionAllowed('media', origin, origin, { mediaType: 'audio', isMainFrame: true, requestingUrl: origin + '/' }, allowed), true, 'check handler: the hub page');
+  assert.equal(permissionAllowed('media', hubPage, origin, { mediaTypes: ['audio'], isMainFrame: true, requestingUrl: 'https://cdn.example.com/x' }, allowed), false);
+  assert.equal(permissionAllowed('fullscreen', hubPage, origin, {}, allowed), true);
+  assert.equal(permissionAllowed('geolocation', hubPage, origin, {}, allowed), false);
+  assert.equal(permissionAllowed('display-capture', hubPage, origin, {}, allowed), false);
+  const main = fs.readFileSync(path.join(here, 'main.js'), 'utf8');
+  assert.match(main, /permissionAllowed\(perm, wc\.getURL\(\), origin, details, ALLOWED\)/);
+  assert.doesNotMatch(main, /ALLOWED = new Set\([^)]*media/, "'media' is never allowed wholesale");
+});
+
+test('--keep-page: a window already on a TakeLoop page only comes to the front (its page follows navigate itself)', () => {
+  const o = 'http://127.0.0.1:7797';
+  assert.equal(keepPageFrom(['electron.exe', '.', '--keep-page', '--open=#/now']), true);
+  for (const a of [['electron.exe', '--open=#/now'], null, ['--keep-pages']]) assert.equal(keepPageFrom(a), false);
+  assert.equal(launchPage(o + '/#/review/a/~live', '#/review/b/~live', o, true), null, 'a note being written stays');
+  assert.equal(launchPage('data:text/html,splash', '#/review/b/~live', o, true), o + '/#/review/b/~live', 'no hub page yet: go there');
+  assert.equal(launchPage('chrome-error://chromewebdata/', '#/now', o, true), o + '/#/now');
+  assert.equal(launchPage(o + '/#/settings', '#/now', o, false), o + '/#/now', 'without it: as before');
+  const main = fs.readFileSync(path.join(here, 'main.js'), 'utf8');
+  assert.match(main, /show\(want, keepPageFrom\(argv\)\)/); assert.match(main, /launchPage\(win\.webContents\.getURL\(\), value, origin, keep\)/);
 });

@@ -69,3 +69,10 @@ test('tl_check holds the call under the client limit: CLI under a shell 2-minute
   assert.ok(isTimeout(Object.assign(new Error('t'), { name: 'TimeoutError' })) && isTimeout(Object.assign(new Error('a'), { name: 'AbortError' })));
   assert.equal(isTimeout(new Error('Project not found')), false);
 });
+
+test('tl_wait names each note\'s format on a film with formats (G1); no field = the default format', () => {
+  const p = { title: 'Film', path: '/films/film', formats: [{ id: 'reel', w: 1080, h: 1920 }, { id: 'square', w: 1080, h: 1080 }] };
+  const text = inboxText(p, [{ type: 'notes', notes: [{ id: 1, t: 1, status: 'open', kind: 'visual', file: '~live', format: 'square', text: 'a' }, { id: 2, t: 2, status: 'open', kind: 'visual', file: '~live', text: 'b' }] }]);
+  assert.match(text, /#1 .*format: square /); assert.match(text, /#2 .*format: reel \(default\)/);
+  assert.doesNotMatch(inboxText({ title: 'F', path: '/f' }, [{ type: 'notes', notes: [{ id: 3, t: 1, status: 'open', kind: 'visual', file: '~live' }] }]), /format:/);
+});

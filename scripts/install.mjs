@@ -10,12 +10,13 @@ import { RETIRED_HELPER, FILM_DIR_RE } from '../server/compat.js';
 import { initConfig, state, checkWorkspace } from './init-config.mjs';
 import { detectEncoders } from '../server/encoders.js';
 import { detectAgents, integrateAgents } from './agents.mjs';
+import { desktopShell, openTakeLoop } from '../server/window.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BOOLS = new Set(['watch-found', 'gpu-encoder', 'global-rule', 'shortcut', 'startup', 'example']);
+const BOOLS = new Set(['watch-found', 'gpu-encoder', 'global-rule', 'auto-open', 'shortcut', 'startup', 'example', 'desktop']);
 export function parseOptions(args) {
   const out = { action: args.shift() || 'setup' };
-  if (!['setup', 'update', 'uninstall', 'open', 'stop', 'validate-update', 'autostart', 'retire-legacy'].includes(out.action)) throw new Error('Unknown lifecycle action: ' + out.action);
-  const aliases = { dryrun: 'dry-run', watchfound: 'watch-found', gpuencoder: 'gpu-encoder', globalrule: 'global-rule', noagent: 'no-agent', noguard: 'no-guard', noskill: 'no-skill', noshortcut: 'no-shortcut', startwithwindows: 'start-with-windows', serveronly: 'server' };
+  if (!['setup', 'update', 'uninstall', 'open', 'stop', 'validate-update', 'autostart', 'retire-legacy', 'refresh'].includes(out.action)) throw new Error('Unknown lifecycle action: ' + out.action);
+  const aliases = { dryrun: 'dry-run', watchfound: 'watch-found', gpuencoder: 'gpu-encoder', globalrule: 'global-rule', autoopen: 'auto-open', noagent: 'no-agent', noguard: 'no-guard', noskill: 'no-skill', noshortcut: 'no-shortcut', startwithwindows: 'start-with-windows', serveronly: 'server' };
   for (let i = 0; i < args.length; i++) {
     const raw = args[i].replace(/^-+/, '').toLowerCase(), k = aliases[raw] || raw;
     if (!args[i].startsWith('-')) throw new Error('Unknown option: ' + args[i]);
@@ -47,7 +48,7 @@ function copyTree(from, to, { exclusive = false, skip = () => false } = {}) {
     else if (e.isFile()) { if (stat(dst)?.isSymbolicLink()) throw new Error('Refusing to replace a symbolic link: ' + dst); fs.copyFileSync(src, dst, exclusive ? fs.constants.COPYFILE_EXCL : 0); fs.chmodSync(dst, fs.statSync(src).mode); }
   }
 }
-const ITEMS = ['server', 'ui', 'templates', 'skill', 'claude', 'examples', 'engine-hooks', 'desktop', 'docs', 'scripts', 'CLAUDE.md', 'AGENTS.md', 'README.md', 'LICENSE', 'SETUP.cmd', 'UPDATE.cmd', 'UNINSTALL.cmd', 'update.ps1', 'setup.ps1', 'uninstall.ps1', 'open.cmd', 'setup.sh', 'update.sh', 'uninstall.sh', 'open.sh', 'package.json', 'package-lock.json'];
+const ITEMS = ['server', 'ui', 'templates', 'brands', 'skill', 'claude', 'hooks', 'examples', 'engine-hooks', 'desktop', 'docs', 'scripts', 'CLAUDE.md', 'AGENTS.md', 'README.md', 'LICENSE', 'SETUP.cmd', 'UPDATE.cmd', 'UNINSTALL.cmd', 'update.ps1', 'setup.ps1', 'uninstall.ps1', 'open.cmd', 'setup.sh', 'update.sh', 'uninstall.sh', 'open.sh', 'TAKELOOP-UPDATE.cmd', 'takeloop-update.sh', 'package.json', 'package-lock.json'];
 const casePath = (value, platform) => platform.casePath ? platform.casePath(value) : platform.IS_WIN ? String(value).toLowerCase() : String(value);
 export function validateUpdatePaths(source, target, { platform = platformDefault, realpath = fs.realpathSync } = {}) {
   const sourceReal = realpath(source), targetReal = realpath(target), src = casePath(sourceReal, platform), dst = casePath(targetReal, platform);
@@ -138,7 +139,7 @@ export async function retireLegacyAgent({ install, platform, stopPid, delay, dry
   if (present.length) { onAction('move retired legacy files to the Recycle Bin: ' + present.map(f => path.relative(install, f)).join(', ')); const result = await platform.trash(present); if (result.some(r => !r.ok) || result.length !== present.length) throw new Error('Some legacy helper files could not be moved to the Recycle Bin; no deletion fallback was used'); }
   await platform.cleanupLegacyAutostart?.();
 }
-export async function runInstaller(options, { hub = ROOT, platform = platformDefault, env = process.env, log = console.log, ask, run = (f, a, opts) => spawnSync(f, a, { stdio: 'inherit', ...opts }), request = async url => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok ? await r.json() : null; } catch { return null; } }, spawnServer = (f, a, opts) => spawn(f, a, opts), stopPid = pid => process.kill(pid, 'SIGTERM'), delay = ms => new Promise(r => setTimeout(r, ms)), agents = integrateAgents, discover, encoderDetect = detectEncoders, launch = true, platformForInstall = install => platformDefault.createPlatform({ hubDir: install, env, home: platform.dirs.home }), resolveInstall = fs.realpathSync } = {}) {
+export async function runInstaller(options, { hub = ROOT, platform = platformDefault, env = process.env, log = console.log, ask, run = (f, a, opts) => spawnSync(f, a, { stdio: 'inherit', ...opts }), request = async url => { try { const r = await fetch(url, { signal: AbortSignal.timeout(1500) }); return r.ok ? await r.json() : null; } catch { return null; } }, spawnServer = (f, a, opts) => spawn(f, a, opts), stopPid = pid => process.kill(pid, 'SIGTERM'), delay = ms => new Promise(r => setTimeout(r, ms)), agents = integrateAgents, discover, encoderDetect = detectEncoders, launch = true, platformForInstall = install => platformDefault.createPlatform({ hubDir: install, env, home: platform.dirs.home }), resolveInstall = fs.realpathSync, spawnWindow = (f, a, opts) => spawn(f, a, opts) } = {}) {
   const dry = !!options['dry-run'], quiet = dry || options.yes, home = platform.dirs.home, data = env.TAKELOOP_DATA_DIR || path.join(hub, 'data');
   const actions = [], warnings = [], say = s => { actions.push((dry ? 'would ' : '') + s); log((dry ? '[dry run] ' : '') + s); };
   const warn = s => { warnings.push(s); log(s); };
@@ -164,7 +165,26 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
   const packageInstall = (install, force = false) => {
     if (!force && fs.existsSync(path.join(install, 'node_modules', '@modelcontextprotocol', 'sdk', 'package.json')) && fs.existsSync(path.join(install, 'node_modules', 'puppeteer-core', 'package.json'))) { say('keep installed Node packages'); return; }
     say('install Node packages with npm ci');
-    if (!dry) { const p = platform.IS_WIN ? platform.shellCommand('npm ci --no-audit --no-fund') : { file: 'npm', args: ['ci', '--no-audit', '--no-fund'], opts: {} }, r = run(p.file, p.args, { ...p.opts, cwd: install, env }); if (r.status !== 0) throw new Error('npm ci failed; install Node dependencies before continuing'); }
+    if (!dry && npm(['ci', '--no-audit', '--no-fund'], install).status !== 0) throw new Error('npm ci failed; install Node dependencies before continuing');
+  };
+  // the one runtime package command (Windows: a fixed cmd plan from platform.shellCommand)
+  const npm = (args, cwd) => { const p = platform.IS_WIN ? platform.shellCommand(['npm', ...args].join(' ')) : { file: 'npm', args, opts: {} }; return run(p.file, p.args, { ...p.opts, cwd, env }); };
+  // TakeLoop's own desktop window (optional): Electron in <install>/desktop/node_modules. npm ci (npm install without a
+  // lockfile) fetches the package; the electron package's install.js downloads its program (about 100 MB) with the
+  // installed Node. A failure is a warning: TakeLoop then opens in a browser window as before.
+  const desktopInstall = (install, force = false) => {
+    const dir = path.join(install, 'desktop');
+    if (!fs.existsSync(path.join(dir, 'package.json'))) { warn('This copy of TakeLoop has no desktop folder; it opens in a browser window.'); return false; }
+    if (!force && desktopShell({ hubDir: install }).available) { say('keep the installed desktop window (Electron in ' + path.join(dir, 'node_modules') + ')'); return true; }
+    const args = fs.existsSync(path.join(dir, 'package-lock.json')) ? ['ci', '--no-audit', '--no-fund'] : ['install', '--no-audit', '--no-fund'];
+    say('install the desktop window: npm ' + args[0] + ' in ' + dir + ', then download Electron (about 100 MB)');
+    if (dry) return true;
+    const failed = what => { warn('The desktop window could not be installed (' + what + '); TakeLoop opens in a browser window. Retry later with: cd desktop && npm install && npm start (the first start downloads Electron)'); return false; };
+    if (npm(args, dir).status !== 0) return failed('npm ' + args[0] + ' failed');
+    const fetchBinary = path.join(dir, 'node_modules', 'electron', 'install.js');
+    if (!fs.existsSync(fetchBinary) || run(process.execPath, [fetchBinary], { cwd: dir, env }).status !== 0) return failed('the Electron download failed');
+    if (!desktopShell({ hubDir: install }).available) return failed('Electron was not found after the download');
+    return true;
   };
   const settings = install => {
     const f = path.join(env.TAKELOOP_DATA_DIR || path.join(install, 'data'), 'config.json'); if (!fs.existsSync(f)) return {};
@@ -173,9 +193,26 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
   };
   const portOf = install => { const cfg = settings(install), n = +(env.TAKELOOP_PORT || cfg.port || BRAND.port); if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error('Invalid local TakeLoop port'); return n; };
   const stopInstall = install => stopInstalledHub({ install, platform, port: portOf(install), request, stopPid, delay, dryRun: dry, onAction: say });
+  // the owned Start-menu entry (Windows): TakeLoop.lnk in the user's Start menu Programs, same checks as the Desktop one
+  const startEntry = async (p, on) => {
+    say(on ? 'create or refresh the owned Start-menu entry TakeLoop (pin it to the taskbar from there)' : 'move this install\'s Start-menu entry to the Recycle Bin');
+    if (!dry) try { await p.setShortcut(on, 'start'); } catch (e) { warn('Start-menu entry: ' + e.message); }
+  };
+  // Windows shortcut icon: data/app.ico drawn from ui/icon.svg by the desktop window itself (--write-icon), once
+  const shortcutIcon = install => {
+    const ico = path.join(install, 'data', 'app.ico'), shell = desktopShell({ hubDir: install });
+    if (!platform.IS_WIN || fs.existsSync(ico)) return;
+    say('draw the shortcut icon ' + ico + ' from ui/icon.svg');
+    if (dry || !shell.available) return;
+    fs.mkdirSync(path.dirname(ico), { recursive: true });
+    const clean = Object.fromEntries(Object.entries(env).filter(([k]) => !/^ELECTRON_/i.test(k)));
+    if (run(shell.electronPath, [shell.dir, '--write-icon=' + ico], { cwd: shell.dir, env: clean }).status !== 0 || !fs.existsSync(ico)) log('The shortcut icon could not be drawn; the shortcut uses the program icon.');
+  };
+  let desktopPlanned = false;   // a dry-run setup that would install the desktop window
+  const willDesktop = install => { let w = 'auto'; try { w = settings(install).window || 'auto'; } catch { } return w !== 'browser' && (desktopPlanned || desktopShell({ hubDir: install }).available); };
   const open = async install => {
     const base = 'http://127.0.0.1:' + portOf(install);
-    if (dry) { say('start the local hub if needed' + (options.server ? ' (server only)' : ' and open its browser window')); return; }
+    if (dry) { say('start the local hub if needed' + (options.server ? ' (server only)' : ' and open ' + (willDesktop(install) ? 'TakeLoop\'s desktop window' : 'its browser window'))); return; }
     let ping = await request(base + '/api/ping');
     if (ping && ping.app !== 'takeloop') throw new Error('Another program is using the TakeLoop port');
     if (ping) { const procs = await platform.processList(); if (!Array.isArray(procs)) throw new Error('Cannot verify which TakeLoop install is using this port'); if (!procs.some(p => p.pid === ping.pid && processMatches(p, install, platform))) throw new Error('Another TakeLoop install is using this port'); }
@@ -186,11 +223,12 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
       if (!ping) throw new Error('TakeLoop did not start: ' + (spawnError?.message || 'check Node.js and data/config.json'));
       if (ping.app !== 'takeloop' || ping.pid !== c.pid) throw new Error('Another program acquired the TakeLoop port; no window was opened');
     }
-    if (!options.server) await platform.openUrlWindow(base);
+    // the desktop window when installed (config "window": auto | desktop | browser), else the browser app window
+    if (!options.server) await openTakeLoop(base, { config: settings(install), hubDir: install, env, platform, spawn: spawnWindow });
     say('TakeLoop is available at ' + base);
   };
   try {
-    if (options.help) { log('Usage: ./setup.sh [--dry-run] [--yes] [--workspace PATH] [--agents claude,codex,opencode] [--watch-found yes|no] [--gpu-encoder yes|no] [--global-rule yes|no] [--shortcut yes|no] [--startup yes|no] [--example yes|no]\n./update.sh [--target PATH] [--dry-run]\n./uninstall.sh [--dry-run]\n./open.sh [--server]'); return { actions, warnings }; }
+    if (options.help) { log('Usage: ./setup.sh [--dry-run] [--yes] [--workspace PATH] [--agents claude,codex,opencode] [--watch-found yes|no] [--gpu-encoder yes|no] [--global-rule yes|no] [--auto-open yes|no] [--shortcut yes|no] [--startup yes|no] [--example yes|no] [--desktop yes|no]\n./update.sh [--target PATH] [--dry-run]\n./uninstall.sh [--dry-run]\n./open.sh [--server]'); return { actions, warnings }; }
     if (options.action === 'validate-update') { const result = validateUpdatePaths(options.source || hub, options.target || hub, { platform }); if (result.same) throw new Error('Source and target refer to the same folder; nothing to update'); say('source and target are separate folders'); return { actions, warnings }; }
     if (options.action === 'stop') { await stopInstall(path.resolve(options.target || hub)); return { actions, warnings }; }
     if (options.action === 'autostart') {
@@ -230,15 +268,30 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
         encoder = useGpu ? 'auto' : 'x264'; answers['gpu-encoder'] = useGpu ? 'yes' : 'no';
       }
       const result = initConfig({ dataDir: data, hubDir: hub, workspace, watch, encoder, dryRun: dry, ...(discover ? { discover } : {}) }); for (const s of result.actions) say(s.replace(/^would /, ''));
-      const rule = await yesNo('global-rule', "Add the review-before-render rule for TakeLoop films to the agents' global rules?", false, saved); answers['global-rule'] = rule ? 'yes' : 'no';
-      const integration = await agents({ agents: chosen, hub, home, env, globalRule: rule, dryRun: dry }); for (const s of integration.actions) log(s); for (const e of integration.errors) warn(e);
+      const rule = await yesNo('global-rule', "Add the rule that every video your agents make or change is shown in TakeLoop for review (rendered only when you ask) to the agents' global rules?", true, saved); answers['global-rule'] = rule ? 'yes' : 'no';
+      const claude = chosen.includes('claude'), autoOpen = claude ? await yesNo('auto-open', "Add TakeLoop's Claude Code hook (every new video Claude Code makes opens in TakeLoop; TakeLoop's Stop button can stop Claude Code)?", true, saved) : null;
+      if (claude) answers['auto-open'] = autoOpen ? 'yes' : 'no';
+      if (dry) log('[dry run] answers: global rule ' + answers['global-rule'] + (claude ? ', auto-open hook ' + answers['auto-open'] : ' (auto-open hook: Claude Code only)'));
+      const integration = await agents({ agents: chosen, hub, home, env, globalRule: rule, autoOpen, dryRun: dry }); for (const s of integration.actions) log(s); for (const e of integration.errors) warn(e);
       if (!dry && !st.installed) { const f = path.join(data, 'config.json'), cfg = read(f, {}); cfg.agentName = integration.agentName; write(f, JSON.stringify(cfg, null, 1) + '\n'); }
+      // an installed desktop window counts as yes (never removed by setup); otherwise the saved answer, else ask (no with --yes); before the
+      // launchers (their icon is drawn by the desktop window; with it installed the Start-menu entry is added too)
+      const hasDesktop = desktopShell({ hubDir: hub }).available;
+      const desktop = await yesNo('desktop', "Use TakeLoop's own desktop window (downloads Electron, about 100 MB)?", false, hasDesktop && options.desktop !== 'no' ? { ...saved, desktop: 'yes' } : saved);
+      answers.desktop = desktop ? 'yes' : 'no';
+      if (desktop) desktopPlanned = desktopInstall(hub) && dry;
+      else if (hasDesktop) log('The desktop window stays installed in ' + path.join(hub, 'desktop', 'node_modules') + '; Settings → "Open TakeLoop in" chooses the window.');
+      const desktopReady = desktopPlanned || desktopShell({ hubDir: hub }).available;
       const priorShortcut = platform.IS_WIN ? await platform.getShortcut() : null;
       const makeShortcut = await yesNo('shortcut', 'Add a Desktop shortcut?', true, priorShortcut?.owned ? { ...saved, shortcut: 'yes' } : saved); answers.shortcut = makeShortcut ? 'yes' : 'no';
+      // data/app.ico is only the shortcut's (and Start-menu entry's) icon: drawn (Electron starts once) only when one is made
+      if (desktopReady && makeShortcut) shortcutIcon(hub);
       if (/[\r\n]/.test(hub)) throw new Error('Move this TakeLoop install to a path without line breaks before creating launchers');
       let legacyLaunchersSafe = referencesClear(priorShortcut, hub) && (!priorShortcut?.owned || makeShortcut);
       if (platform.IS_WIN) {
-        if (makeShortcut) { say('create or refresh the owned Desktop shortcut through the installed Node runtime'); if (!dry) try { await platform.setShortcut(true); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
+        if (makeShortcut) { say('create or refresh the owned Desktop shortcut through the installed Node runtime' + (desktopReady ? " (it opens TakeLoop's desktop window, or the browser window when Settings says so)" : '')); if (!dry) try { await platform.setShortcut(true); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
+        // with the desktop window: also a Start-menu entry "TakeLoop" (it can be pinned to the taskbar)
+        if (makeShortcut && (desktopReady || (await platform.getShortcut('start')).owned)) await startEntry(platform, true);
       } else {
         const entry = platform.IS_MAC ? '#!/bin/bash\n# TakeLoop install: ' + hub + '\nset -euo pipefail\nexport PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"\nexec ' + shellQuote(process.execPath) + ' ' + shellQuote(path.join(hub, 'scripts', 'install.mjs')) + ' open "$@"\n' : '# TakeLoop install: ' + hub + '\n' + platform.desktopEntry(false);
         for (const f of [...(platform.IS_MAC ? [] : [entryFile]), ...(makeShortcut ? [desktopFile] : [])]) {
@@ -263,6 +316,16 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
       if (launch) await open(hub);
       return { actions, warnings, workspace: result.workspace };
     }
+    if (options.action === 'refresh') {   // in place, after scripts/self-update.mjs moved this git clone: no copy, the remembered agents
+      const saved = read(path.join(data, 'setup-answers.json'), {}), chosen = Array.isArray(saved.agents) && saved.agents.length ? saved.agents : ['claude', 'codex', 'opencode'];
+      if (!options['no-skill']) { const integration = await agents({ action: 'refresh', agents: chosen, hub, home, env, dryRun: dry }); for (const s of integration.actions) log(s); for (const e of integration.errors) warn(e); }
+      if (platform.IS_WIN) {
+        const shortcut = await platform.getShortcut(); if (shortcut.error) warn(shortcut.error);
+        if (shortcut.owned) { say('refresh the installed Desktop shortcut through Node'); if (!dry) try { await platform.setShortcut(true); } catch (e) { warn(e.message); } }
+        try { const startup = await startupDetails(platform, hub); if (startup.error) warn(startup.error); if (startup.owned) { say('refresh this install at login through Node'); if (!dry) await platform.setAutostart(true); } } catch (e) { warn(e.message); }
+      }
+      log('Refresh complete.'); return { actions, warnings };
+    }
     if (options.action === 'update') {
       let targetName = options.target || read(markerFile, {})?.hub;
       if (!targetName && platform.IS_WIN) {
@@ -280,6 +343,8 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
       settings(target);
       await stopInstall(target);
       const lockBefore = fs.existsSync(path.join(target, 'package-lock.json')) ? fs.readFileSync(path.join(target, 'package-lock.json'), 'utf8') : null;
+      const desktopLock = root => { try { return fs.readFileSync(path.join(root, 'desktop', 'package-lock.json'), 'utf8'); } catch { return null; } };
+      const hadDesktop = fs.existsSync(path.join(target, 'desktop', 'node_modules', 'electron', 'package.json')), desktopChanged = desktopLock(target) !== desktopLock(hub);
       const backup = path.join(target, 'data', 'update-backup', new Date().toISOString().replace(/[:.]/g, '-'));
       say('back up replaced code to ' + backup + ' and copy the new code (data and projects stay)');
       if (!dry) for (const name of ITEMS) {
@@ -290,14 +355,26 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
       }
       const lockAfter = fs.existsSync(path.join(target, 'package-lock.json')) ? fs.readFileSync(path.join(target, 'package-lock.json'), 'utf8') : null;
       packageInstall(target, lockBefore !== lockAfter);
+      // an installed desktop window stays (the copy skips node_modules); a changed Electron version is installed again
+      if (hadDesktop) desktopInstall(target, desktopChanged);
       if (!options['no-skill']) { const integration = await agents({ action: 'refresh', agents: ['claude', 'codex', 'opencode'], hub: target, home, env, dryRun: dry }); for (const s of integration.actions) log(s); for (const e of integration.errors) warn(e); }
       if (platform.IS_WIN) {
         const installed = platformForInstall(target), shortcut = await installed.getShortcut(); let legacyLaunchersSafe = referencesClear(shortcut, target);
         if (shortcut.error) warn(shortcut.error);
-        if (shortcut.owned) { say('refresh the installed Desktop shortcut through Node'); if (!dry) try { await installed.setShortcut(true); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
+        const targetDesktop = desktopShell({ hubDir: target }).available;
+        // the Start-menu entry: refreshed when owned, added next to an owned Desktop shortcut once the desktop window is installed
+        const start = await installed.getShortcut('start');
+        if (targetDesktop && (shortcut.owned || start.owned)) shortcutIcon(target);   // the icon only for a launcher that uses it
+        if (shortcut.owned) { say('refresh the installed Desktop shortcut through Node' + (targetDesktop ? " (it opens TakeLoop's desktop window, or the browser window when Settings says so)" : '')); if (!dry) try { await installed.setShortcut(true); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
+        if (start.owned || (shortcut.owned && targetDesktop && start.exists === false)) await startEntry(installed, true);
         try { const startup = await startupDetails(installed, target); legacyLaunchersSafe &&= referencesClear(startup, target); if (startup.error) warn(startup.error); if (startup.owned) { say('refresh this install at login through Node'); if (!dry) await installed.setAutostart(true); } } catch (e) { legacyLaunchersSafe = false; warn(e.message); }
         if (!legacyLaunchersSafe) warnRetainedLaunchers(target);
         await retireLegacyAgent({ install: target, platform: installed, stopPid, delay, dryRun: dry, launchers: legacyLaunchersSafe, onAction: say });
+      }
+      if (!platform.IS_WIN && !platform.IS_MAC) {
+        // owned menu and Desktop entries are written again (Node runs `install.mjs open`, which opens the window Settings chooses)
+        const entryFor = platformForInstall(target).desktopEntry;
+        if (entryFor) for (const f of [entryFile, desktopFile]) if (owned(f, target)) { say('refresh launcher ' + f); if (!dry) write(f, '# TakeLoop install: ' + target + '\n' + entryFor(false), 0o755); }
       }
       log('Update complete. Open TakeLoop with its existing launcher and restart your agent session.'); return { actions, warnings };
     }
@@ -311,6 +388,7 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
       const shortcut = await platform.getShortcut(); let legacyLaunchersSafe = startupCleanupSafe && referencesClear(shortcut, hub);
       if (shortcut.error) warn(shortcut.error);
       if (shortcut.owned) { say('move this install\'s Desktop shortcut to the Recycle Bin'); if (!dry) try { await platform.setShortcut(false); } catch (e) { legacyLaunchersSafe = false; warn(e.message); } }
+      if ((await platform.getShortcut('start')).owned) await startEntry(platform, false);
       if (!legacyLaunchersSafe) warnRetainedLaunchers(hub);
       await retireLegacyAgent({ install: hub, platform, stopPid, delay, dryRun: dry, launchers: legacyLaunchersSafe, onAction: say });
     } else for (const f of [...(platform.IS_MAC ? [] : [entryFile]), desktopFile]) if (owned(f, hub)) { say('move launcher to Trash: ' + f); if (!dry) { const r = await platform.trash([f]); if (!r[0]?.ok) warn(r[0]?.error || 'Could not move launcher to Trash'); } }
@@ -319,5 +397,6 @@ export async function runInstaller(options, { hub = ROOT, platform = platformDef
   } finally { reader?.close(); }
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { await runInstaller(parseOptions(process.argv.slice(2))); } catch (e) { console.error(e.message); process.exitCode = 1; }
+  if (process.argv[2] === 'self-update') process.exitCode = await (await import('./self-update.mjs')).main(process.argv.slice(3));   // git clones: scripts/self-update.mjs
+  else try { await runInstaller(parseOptions(process.argv.slice(2))); } catch (e) { console.error(e.message); process.exitCode = 1; }
 }

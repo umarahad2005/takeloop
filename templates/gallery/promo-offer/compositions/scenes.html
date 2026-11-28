@@ -1,0 +1,59 @@
+<template>
+  <style>
+    /* sizes in px at a 1080 px short side, times --u; the safe margins come from the brand kit (index.html) */
+    #pr-root { position: absolute; inset: 0; overflow: hidden; color: var(--brand-text); font-family: var(--brand-font-body, "Inter"), "Inter", sans-serif; }
+    .frame { position: absolute; top: var(--safe-t); right: var(--safe-r); bottom: var(--safe-b); left: var(--safe-l); display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+    .display { font-family: var(--brand-font-display, "Space Grotesk"), "Space Grotesk", sans-serif; font-weight: 700; letter-spacing: -0.02em; line-height: 1.02; }
+    #pr-title span { display: inline-block; margin: 0 0.12em; }
+    #pr-bar { margin-top: calc(48px * var(--u, 1)); width: calc(420px * var(--u, 1)); height: calc(14px * var(--u, 1)); border-radius: calc(7px * var(--u, 1)); background: var(--brand-accent); transform-origin: left center; }
+    .plate { padding: calc(40px * var(--u, 1)) calc(72px * var(--u, 1)); border-radius: calc(48px * var(--u, 1)); background: var(--brand-primary); box-shadow: 0 calc(24px * var(--u, 1)) calc(80px * var(--u, 1)) color-mix(in srgb, var(--brand-primary) 45%, transparent); }
+    #pr-price { line-height: 1; }
+    #pr-details { margin-top: calc(56px * var(--u, 1)); max-width: calc(860px * var(--u, 1)); font-size: calc(46px * var(--u, 1)); line-height: 1.3; color: var(--brand-muted); }
+    #pr-cta { margin-top: calc(44px * var(--u, 1)); padding: calc(30px * var(--u, 1)) calc(72px * var(--u, 1)); border-radius: 999px; background: var(--brand-accent); color: var(--brand-background); font-weight: 700; font-size: calc(58px * var(--u, 1)); }
+    #pr-again { color: var(--brand-text); }
+  </style>
+  <div id="pr-root" data-composition-id="scenes">
+    <div id="pr-c1" class="clip" data-start="0" data-duration="2.4">
+      <div class="frame"><div id="pr-title" class="display"></div><div id="pr-bar"></div></div>
+    </div>
+    <div id="pr-c2" class="clip" data-start="2.4" data-duration="3.1">
+      <div class="frame"><div id="pr-plate" class="plate" data-plate><div id="pr-price" class="display"></div></div><div id="pr-details"></div></div>
+    </div>
+    <div id="pr-c3" class="clip" data-start="5.5" data-duration="2.5">
+      <div class="frame"><div id="pr-again" class="display"></div><div id="pr-cta"></div></div>
+    </div>
+  </div>
+  <script>
+    // Texts from window.TPL (index.html), then one paused timeline of fromTo tweens at explicit times: any frame is the
+    // same whichever way it was reached (no Date, requestAnimationFrame or Math.random).
+    (function () {
+      var T = window.TPL || { vars: {}, fit: function (t, b) { return b; } }, V = T.vars;
+      var title = document.getElementById('pr-title');
+      String(V.title || '').split(/\s+/).filter(Boolean).forEach(function (w) { var s = document.createElement('span'); s.textContent = w; title.appendChild(s); });
+      title.style.fontSize = 'calc(' + T.fit(V.title, 150, 11) + 'px * var(--u, 1))';
+      var price = document.getElementById('pr-price');
+      price.textContent = V.price || ''; price.style.fontSize = 'calc(' + T.fit(V.price, 230, 4) + 'px * var(--u, 1))';
+      document.getElementById('pr-details').textContent = V.details || '';
+      var again = document.getElementById('pr-again');
+      again.textContent = V.title || ''; again.style.fontSize = 'calc(' + T.fit(V.title, 96, 11) + 'px * var(--u, 1))';
+      document.getElementById('pr-cta').textContent = V.cta || '';
+
+      var tl = gsap.timeline({ paused: true });
+      // clip 1 (0 - 2.4 s): the title, on screen from the first frame (the thumbnail of social players), word by word
+      tl.fromTo('#pr-title span', { y: 60, scale: 0.9 }, { y: 0, scale: 1, duration: 0.6, ease: 'power3.out', stagger: 0.12 }, 0);
+      tl.fromTo('#pr-bar', { scaleX: 0 }, { scaleX: 1, duration: 0.9, ease: 'power2.inOut' }, 0.5);
+      tl.fromTo('#pr-c1 .frame', { opacity: 1 }, { opacity: 0, duration: 0.3, ease: 'power1.in' }, 2.1);
+      // clip 2 (2.4 - 5.5 s): the price on its plate, the details (held long enough to read)
+      tl.fromTo('#pr-plate', { scale: 0.6, opacity: 0, rotation: -6 }, { scale: 1, opacity: 1, rotation: 0, duration: 0.5, ease: 'back.out(1.7)' }, 2.45);
+      tl.fromTo('#pr-details', { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'power2.out' }, 2.55);
+      tl.fromTo('#pr-plate', { scale: 1 }, { scale: 1.06, duration: 0.4, ease: 'power1.inOut', yoyo: true, repeat: 1, immediateRender: false }, 3.9);
+      tl.fromTo('#pr-c2 .frame', { opacity: 1 }, { opacity: 0, duration: 0.3, ease: 'power1.in' }, 5.2);
+      // clip 3 (5.5 - 8 s): the call to action, held to the end
+      tl.fromTo('#pr-again', { y: 30, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: 'power2.out' }, 5.5);
+      tl.fromTo('#pr-cta', { scale: 0.7, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.45, ease: 'back.out(2)' }, 5.6);
+      tl.fromTo('#pr-cta', { scale: 1 }, { scale: 1.05, duration: 0.35, ease: 'power1.inOut', yoyo: true, repeat: 1, immediateRender: false }, 7.0);
+      window.__timelines = window.__timelines || {};
+      window.__timelines['scenes'] = tl;
+    })();
+  </script>
+</template>

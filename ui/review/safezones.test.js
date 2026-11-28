@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parseAspect, sameAspect, validateZones, platformsFor, zonesFor, defaultPick, overlapArea, toFractions, textHits, prefKey, zoneThresholds, OUTSIDE } from './safezones.js';
+import { parseAspect, sameAspect, validateZones, platformsFor, zonesFor, defaultPick, pickForShape, overlapArea, toFractions, textHits, prefKey, zoneThresholds, OUTSIDE } from './safezones.js';
 
 const data = JSON.parse(fs.readFileSync(new URL('../safezones/zones.json', import.meta.url), 'utf8'));
 
@@ -27,7 +27,8 @@ test('aspect parsing and the film-shape filter (3 % tolerance)', () => {
   assert.deepEqual(v.match.map(p => p.id).sort(), ['fb-reels', 'ig-reels', 'ig-stories', 'tiktok', 'yt-shorts']);
   assert.deepEqual(platformsFor(data, 1920, 1080).match.map(p => p.id), ['yt-16x9']);
   assert.deepEqual(platformsFor(data, 1080, 1350).match.map(p => p.id), ['ig-feed-4x5']);
-  assert.equal(platformsFor(data, 1080, 1080).match.length, 0);
+  assert.deepEqual(platformsFor(data, 1080, 1080).match.map(p => p.id), ['ig-feed-1x1']);
+  assert.equal(platformsFor(data, 1000, 700).match.length, 0);
   assert.equal(platformsFor(data, 0, 0).other.length, data.platforms.length);
 });
 
@@ -37,7 +38,7 @@ test('zonesFor: one platform, "all" of the film shape, nothing', () => {
   assert.ok(one.every(z => z.platform === 'TikTok'));
   const all = zonesFor(data, 'all', 1080, 1920);
   assert.equal(new Set(all.map(z => z.platform)).size, 5);
-  assert.deepEqual(zonesFor(data, 'all', 1080, 1080), []);
+  assert.deepEqual(zonesFor(data, 'all', 1000, 700), []);
   assert.deepEqual(zonesFor(data, null, 1080, 1920), []);
   assert.deepEqual(zonesFor(data, 'nope', 1080, 1920), []);
 });
@@ -46,10 +47,21 @@ test('defaultPick keeps a remembered choice, else the first platform of the film
   assert.equal(defaultPick(data, 1080, 1920, null), 'ig-reels');
   assert.equal(defaultPick(data, 1080, 1920, 'tiktok'), 'tiktok');
   assert.equal(defaultPick(data, 1080, 1920, 'all'), 'all');
-  assert.equal(defaultPick(data, 1080, 1080, 'all'), null);
+  assert.equal(defaultPick(data, 1000, 700, 'all'), null);
   assert.equal(defaultPick(data, 1920, 1080, 'gone'), 'yt-16x9');
   assert.equal(defaultPick(data, 1920, 1080, 'tiktok'), 'tiktok');   // another shape, picked on purpose
   assert.equal(prefKey('abc'), 'vh-sz-abc');
+});
+
+test('pickForShape: a pick is kept per frame shape, never stretched onto a format of another shape', () => {
+  const saved = { on: true, picks: { '1920x1080': 'yt-16x9' } };
+  assert.equal(pickForShape(data, 1920, 1080, saved), 'yt-16x9');
+  assert.equal(pickForShape(data, 1080, 1920, saved), platformsFor(data, 1080, 1920).match[0].id);   // the first 9:16 platform
+  assert.equal(pickForShape(data, 1080, 1080, saved), 'ig-feed-1x1');
+  assert.equal(pickForShape(data, 1080, 1920, { picks: { '1080x1920': 'tiktok', '1920x1080': 'yt-16x9' } }), 'tiktok');
+  // a choice saved before shapes were kept (one film shape): still used
+  assert.equal(pickForShape(data, 1080, 1920, { on: true, pick: 'tiktok' }), 'tiktok');
+  assert.equal(pickForShape(data, 1080, 1920, {}), 'ig-reels');
 });
 
 test('geometry: overlap and composition px → fractions', () => {

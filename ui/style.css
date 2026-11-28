@@ -746,6 +746,25 @@ textarea.inp:focus { border-color: var(--accent); }
 .rv2-sendhint .live { color: var(--wait); }
 .rv2-sendhint .live .i { width: 10px; height: 10px; vertical-align: 0; margin-right: 4px; animation: pulse 1.6s ease-in-out infinite; }
 .rv2-sendhint .copylink { color: var(--t2); text-decoration: underline; text-underline-offset: 2px; }
+/* "Message to <agent>" and the quick answers (ui/agent-say.js): notes panel footer, agent drawer, waiting line */
+.say-msg { display: block; width: 100%; box-sizing: border-box; min-height: 32px; max-height: 120px; resize: none; font: inherit; font-size: 12.5px; line-height: 1.4; }
+.rv2-nfoot .say-msg { margin-bottom: 6px; }
+.say-quick { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.say-quick[hidden] { display: none; }
+.rv2-nfoot .say-quick { margin-top: 6px; }
+.rv2-nfoot .say-quick button { width: auto; flex: 1 1 auto; }
+.say-quick button.ok { color: var(--ok); border-color: rgba(98,201,138,.35); }
+.wait-line .say-quick { flex: none; flex-wrap: nowrap; }
+/* with the quick answers the line may take two rows: the text wraps, and the buttons move below it when narrow */
+.wait-line:has(> .say-quick) { height: auto; min-height: 38px; flex-wrap: wrap; row-gap: 5px; padding-top: 4px; padding-bottom: 4px; }
+.wait-line:has(> .say-quick) > span:not(.spacer) { flex: 1 1 300px; white-space: normal; line-height: 1.35; }
+.wait-line:has(> .say-quick) > .spacer { display: none; }
+.ag-say { display: flex; flex-direction: column; gap: 7px; }
+.ag-say .say-row { display: flex; align-items: center; gap: 8px; }
+.ag-say .say-row .say-hint { flex: 1; min-width: 0; font-size: 11.5px; color: var(--t3); line-height: 1.35; }
+.say-status { font-size: 11.5px; color: var(--t2); }
+.say-status.err { color: var(--chg); }
+.say-status[hidden] { display: none; }
 .rv2-sendhint .copylink:hover { color: var(--t1); }
 
 /* Plan tab */
@@ -865,3 +884,19 @@ button.accent-outline:hover { background: var(--accent-a); color: var(--accent-h
 .lo-actions button { padding: 4px 12px; }
 .lo-review { margin: 0 0 14px; border-color: rgba(243, 181, 74, .45); }
 .lo-review .row { gap: 10px; flex-wrap: wrap; }
+
+/* the Stop button (ui/stop-button.js): drawer header, next to the agent pill, Now cards */
+.stop-ctl { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 12.5px; }
+.stop-ctl .stop-ask { display: inline-flex; align-items: center; gap: 6px; color: var(--t1); }
+.stop-ctl .stop-msg { display: inline-flex; align-items: center; gap: 5px; color: var(--t2); }
+.stop-ctl .stop-msg.done { color: var(--ok, var(--t1)); }
+.stop-ctl .stop-err { color: var(--chg); }
+.stop-ctl.compact .stop-ask > span:first-child { white-space: nowrap; }
+.tb-stop:empty, .dr-stop:empty { display: none; }
+.stop-renders:empty { display: none; }
+.stop-renders { display: grid; gap: 6px; margin-bottom: 10px; }
+.stop-render { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; }
+/* the update strip (ui/updates.js): the leftovers strip's look, in the accent colour; no "server is off" bar while updating */
+.upd-bar { background: var(--ok-a); border-bottom-color: var(--accent-b); }
+.upd-bar > .i { color: var(--ok); }
+body[data-updating] .downbar { display: none; }

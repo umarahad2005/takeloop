@@ -36,19 +36,25 @@ export function waitLine(chan, agent = 'The agent') {
   const parts = [];
   if (qs) parts.push(qs === 1 ? 'an answer to its question' : `answers to ${qs} questions`);
   if (plan) parts.push(`your OK on plan v${chan.plan.v}`);
-  if (!parts.length) parts.push('your notes: press “Send to agent” when you are ready');
+  // nothing asked: notes, a message, or one of the quick answers shown inline (quick)
+  if (!parts.length) parts.push('you: leave notes on frames, or tell it “Looks good” / “Render this” / send a message');
   const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0];
-  return { lead: waiting ? `${who} is waiting for` : `${who} asked for`, text: list, button: qs ? (qs === 1 ? 'Answer the question' : `Answer ${qs} questions`) : 'Open agent', questions: qs };
+  return { lead: waiting ? `${who} is waiting for` : `${who} asked for`, text: list, button: qs ? (qs === 1 ? 'Answer the question' : `Answer ${qs} questions`) : 'Send a message', questions: qs, quick: waiting };
 }
 
 // one inbox item (what the user did) as a line in the drawer's "Recent actions"
+const clip = (t, n = 60) => { const s = String(t || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 export function itemText(it) {
   switch (it?.type) {
-    case 'notes': return { icon: 'send', text: `You sent ${it.ids?.length || 0} note${it.ids?.length === 1 ? '' : 's'}` };
+    case 'notes': return { icon: 'send', text: `You sent ${it.ids?.length || 0} note${it.ids?.length === 1 ? '' : 's'}${it.text ? ' with a message' : ''}` };
     case 'scene-note': return { icon: 'note', text: `You left a note on scene ${it.n} · ${it.title}` };
     case 'answer': return { icon: 'check', text: `You answered: ${it.label != null ? it.label : 'in your words'}${it.changed ? ' (changed)' : ''}` };
     case 'plan-approved': return { icon: 'approved', text: `You approved plan v${it.v}` };
     case 'scene-approved': return { icon: 'approved', text: `You approved scene ${it.n} · ${it.title}` };
+    case 'message': return { icon: 'send', text: `You wrote: ${clip(it.text)}` };
+    case 'approve': return { icon: 'approved', text: `You said “Looks good” on ${it.file === '~live' ? 'the live preview' : it.version != null ? 'v' + it.version : it.file || 'this version'}` };
+    case 'render-request': return { icon: 'renders', text: `You asked for a render (${it.mode === 'partial' ? 'only the fixed parts' : 'full'})` };
+    case 'continue': return { icon: 'play', text: 'You said “Continue”' };
     default: return { icon: 'dot', text: 'Something you did' };
   }
 }

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "note": "Export pack presets (server/export.js). Approximate, as published by the platforms in late 2026: a platform recompresses every upload, so these aim for a clean source, not an exact spec. w/h: the frame the MP4 gets (a film of another aspect is letterboxed, never cropped, unless a format render of that aspect exists). fpsMax: frame rate cap (a slower film keeps its own). videoKbps: the peak video bitrate (x264 CRF 18 capped at this). maxSec: length limit; without it the platform's maxSec in ui/safezones/zones.json (zone) is used. A film longer than the limit is still exported whole, with a warning. Update the numbers here when a platform changes.",
+  "presets": [
+    { "id": "ig-reels", "label": "Instagram Reels", "w": 1080, "h": 1920, "fpsMax": 60, "videoKbps": 10000, "audioKbps": 192, "zone": "ig-reels" },
+    { "id": "tiktok", "label": "TikTok", "w": 1080, "h": 1920, "fpsMax": 60, "videoKbps": 10000, "audioKbps": 192, "zone": "tiktok" },
+    { "id": "yt-shorts", "label": "YouTube Shorts", "w": 1080, "h": 1920, "fpsMax": 60, "videoKbps": 12000, "audioKbps": 192, "zone": "yt-shorts" },
+    { "id": "yt-16x9", "label": "YouTube 16:9", "w": 1920, "h": 1080, "fpsMax": 60, "videoKbps": 12000, "audioKbps": 192, "zone": "yt-16x9" },
+    { "id": "ig-feed-1x1", "label": "Instagram / Facebook feed 1:1", "w": 1080, "h": 1080, "fpsMax": 60, "videoKbps": 10000, "audioKbps": 192, "zone": "ig-feed-1x1" },
+    { "id": "ig-feed-4x5", "label": "Instagram feed 4:5", "w": 1080, "h": 1350, "fpsMax": 60, "videoKbps": 10000, "audioKbps": 192, "zone": "ig-feed-4x5" },
+    { "id": "wa-status", "label": "WhatsApp Status", "w": 720, "h": 1280, "fpsMax": 30, "videoKbps": 2500, "audioKbps": 128, "maxSec": 60, "maxNote": "approximate: the app splits or trims longer status videos" },
+    { "id": "master", "label": "Master (the film's own size)", "master": true, "videoKbps": 40000, "audioKbps": 320 }
+  ]
+}

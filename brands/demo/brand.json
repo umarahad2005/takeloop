@@ -1,0 +1,25 @@
+{
+  "name": "Demo Brand",
+  "description": "A neutral example brand kit shipped with TakeLoop. Copy it (Brands > New brand) and make it yours.",
+  "colors": {
+    "primary": "#3d5afe",
+    "secondary": "#00bfa6",
+    "accent": "#ffc23d",
+    "background": "#0f1222",
+    "surface": "#1b2140",
+    "text": "#ffffff",
+    "muted": "#a9b1d6"
+  },
+  "fonts": {
+    "display": { "family": "Space Grotesk", "weights": [500, 700] },
+    "body": { "family": "Inter", "weights": [400, 600] }
+  },
+  "logo": { "file": "logo.svg", "darkFile": "logo-dark.svg" },
+  "captionStyle": { "font": "Inter", "size": 54, "color": "#ffffff", "highlight": "#ffc23d", "background": "rgba(15,18,34,0.72)", "position": "bottom" },
+  "safeMargins": { "top": 0.08, "right": 0.06, "bottom": 0.14, "left": 0.06 },
+  "pronounce": { "TakeLoop": "take loop" },
+  "music": true,
+  "sound": { "preset": "calm" },
+  "forbiddenTags": ["watermark", "competitor-logo"],
+  "requiresPlate": ["product-shot"]
+}

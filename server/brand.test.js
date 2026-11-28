@@ -12,7 +12,7 @@ test('server and UI agree on the product name and tool prefix', () => {
 
 test('names derived from the brand', () => {
   assert.equal(envName('PORT'), 'TAKELOOP_PORT');
-  assert.ok(TOOL_NAMES.includes('tl_wait') && TOOL_NAMES.every(n => n.startsWith('tl_')));
+  assert.ok(TOOL_NAMES.includes('tl_wait') && TOOL_NAMES.includes('tl_open') && TOOL_NAMES.every(n => n.startsWith('tl_')));
   assert.equal(BRAND.port, 7810);
 });
 

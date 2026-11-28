@@ -6,6 +6,7 @@ import { filmSession, pillInfo, workingCount, STATE } from './activity-view.js';
 import { agentName } from './agent.js';
 import { needCount, agentWaiting, planWaiting } from './channel-view.js';
 import { createDrawer } from './drawer.js';
+import { agentStopFor } from './stop-button.js';
 
 const el = (tag, cls, attrs = {}, ...kids) => {
   const e = document.createElement(tag); if (cls) e.className = cls;
@@ -23,14 +24,16 @@ const NAV = [
   ['projects', '#/', 'films', 'Films', 'All your films'],
   ['now', '#/now', 'pulse', 'Now', 'What your agents and renders are doing now'],
   ['skills', '#/skills', 'book', 'Skills', 'The skills your agents use: their files and the films that used them'],
+  ['templates', '#/templates', 'layout', 'Templates', 'Start a film from a template: fill in the fields, pick a brand and formats'],
+  ['brands', '#/brands', 'palette', 'Brands', 'Brand kits: colours, fonts, logo and rules your films use'],
   ['renders', '#/renders', 'renders', 'Renders', 'Render queue and recent outputs'],
   ['disk', '#/disk', 'broom', 'Cleanup', 'Disk space and render leftovers'],
 ];
-const PAGE_TITLE = { projects: 'Films', now: 'Now', skills: 'Skills', renders: 'Renders', outputs: 'Recent renders', disk: 'Cleanup', settings: 'Settings' };
+const PAGE_TITLE = { projects: 'Films', now: 'Now', skills: 'Skills', templates: 'Templates', brands: 'Brands', renders: 'Renders', outputs: 'Recent renders', disk: 'Cleanup', settings: 'Settings' };
 
 let banner = null, railFilm = null, railSep = null, tbLeft = null, tbTabs = null, tbFilmLinks = null, tbActions = null, film = null, agentPill = null, activity = null;
 // the open film's agent channel (GET /api/project/:id/channel: plan, questions, tl_wait) and who listens to it
-let chan = null, chanFor = null, chanTimer = 0, filmTab = 'review', filmReview = null, drawer = null;
+let chan = null, chanFor = null, chanTimer = 0, filmTab = 'review', filmReview = null, drawer = null, pillStop = null;
 const chanSubs = new Set();
 
 export function initShell() {
@@ -53,7 +56,8 @@ export function initShell() {
   agentPill = el('button', 'agent-pill', { type: 'button', hidden: true, 'aria-haspopup': 'dialog', 'aria-expanded': 'false' });
   drawer = createDrawer({ onClose: () => { agentPill.setAttribute('aria-expanded', 'false'); agentPill.classList.remove('open'); } });
   agentPill.addEventListener('click', () => { if (drawer.isOpen()) drawer.hide(); else openAgentDrawer(); });
-  top.replaceChildren(tbLeft, tbTabs, tbFilmLinks, el('div', 'spacer'), agentPill,
+  pillStop = el('span', 'tb-stop');
+  top.replaceChildren(tbLeft, tbTabs, tbFilmLinks, el('div', 'spacer'), agentPill, pillStop,
     el('a', 'tb-live', { id: 'live', href: '#/renders', title: 'Render protection · open Renders' }), tbActions);
   // a strip under the top bar on every page for things that wait for the user (the render-leftovers question,
   // ui/leftovers.js); empty, it takes no room
@@ -154,9 +158,10 @@ function drawPill() {
   if (!agentPill) return;
   const s = film ? filmSession(activity, film.id) : null, info = pillInfo(s);
   const waiting = agentWaiting(chan), need = needCount(chan);
-  if (!film || (!info && !waiting && !chan?.plan && !(chan?.questions || []).length)) { agentPill.hidden = true; return; }
+  if (!film || (!info && !waiting && !chan?.plan && !(chan?.questions || []).length)) { agentPill.hidden = true; pillStop.replaceChildren(); return; }
   agentPill.hidden = false;
   const st = waiting ? 'waiting' : info ? info.cls : 'idle';
+  pillStop.replaceChildren(...[agentStopFor({ filmId: film.id, s, active: st === 'working' || st === 'waiting', agent: chan?.waiting?.agent, compact: true })].filter(Boolean));   // ui/stop-button.js
   const name = s?.agentName || chan?.waiting?.agent || agentName();
   const label = waiting ? 'Waiting for you' : need && (!info || info.cls !== 'working') ? 'Needs you' : info ? info.label : 'Agent';
   agentPill.className = 'agent-pill ' + st + (drawer?.isOpen() ? ' open' : '');

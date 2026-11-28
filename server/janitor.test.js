@@ -123,3 +123,21 @@ test('startClean with rules moves only items of those rules (the banner Clean no
     fs.rmSync(root, { recursive: true });
   }
 });
+
+test('the joined picture render/video[_<format>].mp4 (a part since scan.js stopped listing it) is offered once its voiced final was made from it', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'takeloop-cleanup-test-'));
+  const { index } = await import('./scan.js'), { findCandidates } = await import('./janitor.js'), { config } = await import('./config.js');
+  config().roots = [{ path: root, type: 'project', enabled: true }];
+  try {
+    const make = name => { const f = path.join(root, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'x'); return f; };
+    const joined = make('render/video.mp4'), joinedSq = make('render/video_square.mp4'), final = make('film_v2.mp4'), t = fs.statSync(joined).mtimeMs;
+    const p = { id: 'joined-part', path: root, name: 'J', title: 'J', status: 'review', notesOpen: 0, sizes: {}, latest: 'film_v2.mp4',
+      outputs: [{ path: final, rel: 'film_v2.mp4', name: 'film_v2.mp4', role: 'final', mtime: t + 1000, audio: true, format: null }] };
+    index().projects = [p];
+    let c = await findCandidates(true);
+    assert.ok(c.some(x => x.path === joined && x.rule === 'silent'), 'the default format has its voiced final');
+    assert.ok(!c.some(x => x.path === joinedSq), 'no square final yet: the square joined picture stays');
+    p.outputs[0].mtime = t - 60e3; c = await findCandidates(true);
+    assert.ok(!c.some(x => x.path === joined), 'a final older than the joined picture was not made from it (a render stopped before the sound)');
+  } finally { if (!path.basename(root).startsWith('takeloop-cleanup-test-')) throw new Error('Unexpected test directory'); fs.rmSync(root, { recursive: true }); }
+});

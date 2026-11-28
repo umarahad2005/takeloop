@@ -28,6 +28,10 @@ export function createLiveSource(info, { onStatus } = {}) {
   const fire = type => src.dispatchEvent(new Event(type));
   const status = s => onStatus && onStatus(s);
   const clampTime = value => Math.max(0, Math.min(info.dur, +value || 0));
+  // the moment handed to the page never passes the film's last frame ((frames - 1) / fps, the last one a render shows):
+  // playback ends with the clock at t = duration, where a clip that ends with the film can already be gone (blank picture).
+  // Same rule as lastFrame() in transport.js (not imported: live.test.js runs this file without its imports)
+  const drawAt = value => { const fps = +info.fps || 30; return Math.min(value, Math.max(0, Math.ceil(info.dur * fps - 1e-4) - 1) / fps); };
 
   function clearSeek() {
     ++seekVersion; clearTimeout(seekTimer); seekTimer = 0;
@@ -88,7 +92,7 @@ export function createLiveSource(info, { onStatus } = {}) {
     if (async && (paused || seeking || drawing != null)) return drawAsync(done);
     const a = performance.now();
     const at = t;
-    try { win.renderOut(at); displayedTime = at; exactAt = null; } catch (e) { status({ state: 'error', error: e.message }); done?.(); return; }
+    try { win.renderOut(drawAt(at)); displayedTime = at; exactAt = null; } catch (e) { status({ state: 'error', error: e.message }); done?.(); return; }
     drawMs = drawMs * 0.8 + (performance.now() - a) * 0.2;
     frames++;
     const cbs = rvfc; rvfc = []; for (const cb of cbs) try { cb(performance.now(), { mediaTime: at }); } catch { }
@@ -100,7 +104,7 @@ export function createLiveSource(info, { onStatus } = {}) {
     drawing = a; drawToken = me; drawAgain = false;
     let to = 0;
     const settle = new Promise(ok => { to = setTimeout(ok, ASYNC_DRAW_MS); });
-    let job; try { job = Promise.resolve(w.renderOutAsync(at)); } catch (e) { job = Promise.reject(e); }
+    let job; try { job = Promise.resolve(w.renderOutAsync(drawAt(at))); } catch (e) { job = Promise.reject(e); }
     Promise.race([job, settle]).then(() => {
       if (destroyed || lv !== loadVersion || !ready) return;
       displayedTime = at; exactAt = at;
@@ -211,10 +215,10 @@ export function createLiveSource(info, { onStatus } = {}) {
     if (!ready || destroyed || async) return null;   // renderOutAsync pages: the hub shoots the picture (server/hfshot.js)
     const keep = displayedTime;
     try {
-      win.renderOut(clampTime(at));
+      win.renderOut(drawAt(clampTime(at)));
       return copyPicture(width);
     } catch (e) { status({ state: 'error', error: e.message }); return null; }
-    finally { try { win.renderOut(keep); } catch (e) { status({ state: 'error', error: e.message }); } }
+    finally { try { win.renderOut(drawAt(keep)); } catch (e) { status({ state: 'error', error: e.message }); } }
   }
   const capture = (at, width) => snap(at, width)?.toDataURL('image/jpeg', 0.9) || null;
 

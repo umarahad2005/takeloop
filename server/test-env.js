@@ -9,4 +9,5 @@ import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.env.TAKELOOP_DATA_DIR ||= path.join(root, '.test-tmp', 'data');
 process.env.TAKELOOP_BASE_DIR ||= path.join(root, '.test-tmp', 'base');
+process.env.TAKELOOP_UPDATES ||= 'off';   // a test hub never fetches git (server/updates.js)
 try { fs.mkdirSync(process.env.TAKELOOP_BASE_DIR, { recursive: true }); } catch { }

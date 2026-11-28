@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { droppedByBrowser, ALLOWED_DOT_FILES, excludedFromUpload, missingFromUpload, readmeImages, REQUIRED_IN_UPLOAD } from './upload-rules.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const LOCAL = new Set(['.git', '.github', '.test-tmp', 'node_modules', 'data']);   // .github is optional CI; browser uploads must add it separately.
+// .github is optional CI; browser uploads must add it separately. .claude: agent-local settings and worktrees (gitignored, never shipped).
+const LOCAL = new Set(['.git', '.github', '.test-tmp', 'node_modules', 'data', '.claude']);
 
 test('the browser-upload rule', () => {
   assert.equal(droppedByBrowser('examples/hello-film/.takeloop/project.json'), true);
@@ -47,7 +48,7 @@ test('uploads leave out installed packages, data, scratch folders and .git', () 
 
 test('an upload needs the desktop shell sources, the docs and README\'s screenshots', () => {
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-  // the upstream screenshots showed the old name and were removed; new ones come with the v0.1 screenshot pass
+  // every screenshot README.md shows must exist, and every one in docs/screenshots must be shown
   const shots = readmeImages(readme);
   assert.deepEqual(readmeImages('![a](docs/screenshots/a.png) x ![b](docs/screenshots/b.png)'), ['docs/screenshots/a.png', 'docs/screenshots/b.png']);
   assert.deepEqual(missingFromUpload([...REQUIRED_IN_UPLOAD, ...shots], readme), []);
