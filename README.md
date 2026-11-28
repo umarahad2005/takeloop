@@ -6,6 +6,8 @@ Ask Claude Code, Codex or OpenCode for a video. The agent builds the film as a w
 
 > **Windows 10/11, Linux and macOS; Claude Code, Codex or OpenCode. Linux and macOS are new, not yet tested on real machines.** See [platform support](docs/PLATFORMS.md) for feature limits and the remaining hardware checks.
 
+> **Testing TakeLoop?** Start with **[TESTING.md](TESTING.md)**: install, a first check without an agent, and the full agent loop in about 20 minutes.
+
 <!-- Screenshots come back with the v0.1 screenshot pass (docs/takeloop/PLAN.md section 5); the upstream ones showed the old name. -->
 
 ## How it works
