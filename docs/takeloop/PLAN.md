@@ -64,7 +64,7 @@ Roughly **25 % of the roadmap** is done (by estimated working days).
 - Extras: plan cards, click-to-answer questions, a "Now" page from agent session files, a Skills browser, and disk cleanup to the Recycle Bin.
 
 **Fork, don't rebuild.** It's one-time: upstream history is upload snapshots, so merging later isn't realistic.
-**License:** keep `LICENSE` with "Copyright (c) 2026 VideoHub contributors", add "Copyright (c) 2026 TakeLoop contributors" under it, and put a "Based on VideoHub" credit in the README.
+**License:** keep `LICENSE` with "Copyright (c) 2026 VideoHub contributors", add "Copyright (c) 2026 TakeLoop contributors" under it, and put a short "Includes code from VideoHub (MIT)" line in the README License section.
 
 ## 2. Open-source rules (because the repo is public)
 

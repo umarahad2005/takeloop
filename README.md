@@ -1,7 +1,6 @@
 # TakeLoop
 
 **A local studio for videos that your coding agent writes as code: plan, preview, notes and renders in one window.**  
-*Based on [VideoHub](https://github.com/TensaikunYT/Videohub) (MIT); see [Credits](#credits). Coming from VideoHub? See [Migrating from VideoHub](#migrating-from-videohub).* <!-- rebrand:keep -->
 Ask Claude Code, Codex or OpenCode for a video. The agent builds the film as a web page that draws every frame in code. TakeLoop shows you its plan as scene cards, plays the film straight from its code (no render), lets you draw on frames and leave notes, and hands everything back to the agent with a click: no copying text between windows. When you are happy, the render queue makes the video while the computer stays usable, and later fixes re-render only the seconds that changed.
 
 > **Windows 10/11, Linux and macOS; Claude Code, Codex or OpenCode. Linux and macOS are new, not yet tested on real machines.** See [platform support](docs/PLATFORMS.md) for feature limits and the remaining hardware checks.
@@ -222,13 +221,6 @@ skill, rules or login item; both can run at once (VideoHub on port 7788, TakeLoo
 `npm test` runs the suites (it never needs Electron); see [CLAUDE.md](CLAUDE.md), [CONTRIBUTING.md](CONTRIBUTING.md) and
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Security reports: [SECURITY.md](SECURITY.md).
 
-<!-- rebrand:keep-start -->
-## Credits
-TakeLoop is based on [VideoHub](https://github.com/TensaikunYT/Videohub) by the VideoHub contributors, released under the
-MIT License. Its review studio, render queue, render protection and agent channel are VideoHub's work; TakeLoop renames
-it and builds on it. Thank you.
-<!-- rebrand:keep-end -->
-
 ## License
-[MIT](LICENSE) © 2026 VideoHub contributors, © 2026 TakeLoop contributors. <!-- rebrand:keep -->
+[MIT](LICENSE) © 2026 TakeLoop contributors. Includes code from VideoHub (MIT); its copyright notice is kept in [LICENSE](LICENSE). <!-- rebrand:keep -->
 
