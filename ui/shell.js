@@ -29,7 +29,7 @@ const NAV = [
   ['renders', '#/renders', 'renders', 'Renders', 'Render queue and recent outputs'],
   ['disk', '#/disk', 'broom', 'Cleanup', 'Disk space and render leftovers'],
 ];
-const PAGE_TITLE = { projects: 'Films', now: 'Now', skills: 'Skills', templates: 'Templates', brands: 'Brands', renders: 'Renders', outputs: 'Recent renders', disk: 'Cleanup', settings: 'Settings' };
+const PAGE_TITLE = { projects: 'Films', now: 'Now', skills: 'Skills', templates: 'Templates', batches: 'Batches', brands: 'Brands', renders: 'Renders', outputs: 'Recent renders', disk: 'Cleanup', settings: 'Settings' };
 
 let banner = null, railFilm = null, railSep = null, tbLeft = null, tbTabs = null, tbFilmLinks = null, tbActions = null, film = null, agentPill = null, activity = null;
 // the open film's agent channel (GET /api/project/:id/channel: plan, questions, tl_wait) and who listens to it
@@ -70,7 +70,7 @@ export const shellBanner = () => banner;
 // the router: which rail entry is lit, and a plain page title until a film page says more
 export function shellRoute(name, args) {
   const filmRoute = name === 'p' || name === 'review' || name === 'files' || name === 'plan';
-  const key = filmRoute ? 'film' : name === 'outputs' ? 'renders' : PAGE_TITLE[name] ? name : 'projects';
+  const key = filmRoute ? 'film' : name === 'outputs' ? 'renders' : name === 'batches' ? 'templates' : PAGE_TITLE[name] ? name : 'projects';   // batches start from a template
   document.querySelectorAll('.rail [data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === key));
   tbActions.replaceChildren(); tbFilmLinks.replaceChildren(); tbTabs.replaceChildren(); tbTabs.hidden = true; film = null; drawPill();
   if (!filmRoute || chanFor !== args[0]) { chan = null; chanFor = null; drawer?.hide(); }

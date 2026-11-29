@@ -51,6 +51,7 @@ import * as stopApi from './stop.js';
 import { createUpdates, gitRunner, launchSelfUpdate } from './updates.js';
 import * as brands from './brands.js';
 import * as templates from './templates.js';
+import * as batches from './batch.js';
 
 const UI = path.join(HUB_DIR, 'ui');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.json': 'application/json', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.aac': 'audio/aac', '.flac': 'audio/flac' };
@@ -535,6 +536,8 @@ example.routes(route, readBody, () => scan());
 // brand kits and templates (server/brands.js, server/templates.js); an edited brand reloads the open previews of its films
 brands.routes(route, readBody, { reveal, onChanged: name => { for (const p of index().projects) if (!p.group && p.path && readMeta(projectMetaPath(p), {}).brand === name) broadcast('live-changed', { project: p.id, files: ['brand.json'] }); } });
 templates.routes(route, readBody, { project, projects: () => index().projects, rescan: () => scan(), shoot: (p, s, o) => hfshot.shoot(p, s, o), setPort: port => hfshot.setHubPort(port) });
+// batches: a template + CSV rows → one film per row, rendered one at a time as a queue group (server/batch.js)
+batches.routes(route, readBody, { project, jobs, reveal, rescan: () => scan(), emit: ev => broadcast('batch', ev), onJob: fn => jobs.onJob(fn) });
 route('POST', '/api/config', async (req) => { const body = await readBody(req); const c = saveConfig(body); scan().catch(() => { }); if ('hyperframes' in body) clearRuntimeCache(); if ('agentActivity' in body) refreshActivity().catch(() => { });
   if (['autoCleanPrompt', 'chunkDays', 'autoCleanMinMB'].some(k => k in body)) scanSettled().then(() => new Promise(r => setTimeout(r, 1500))).then(() => lookForLeftovers('settings'));   // the banner follows the switch
   return c; });

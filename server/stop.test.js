@@ -97,3 +97,22 @@ test('tl_wait against a hub: the long-poll ends with the stop item → STOPPED, 
     assert.deepEqual(taken, ['tool', 'tool'], 'the guard looked first (nothing pending), the stopped wait took the stop');
   } finally { server.close(); if (before == null) delete process.env.TAKELOOP_PORT; else process.env.TAKELOOP_PORT = before; }
 });
+
+test('tl_batch: a film-scoped stop on one of the batch\'s row films (Codex, OpenCode, an unknown session) answers STOPPED', async () => {
+  const { z } = await import('zod');
+  const { batchTools } = await import('./tools-batch.js');
+  const table = {};
+  const films = path.resolve('/films/ten-rows');
+  routes((m, p, fn) => { table[m + ' ' + p] = fn; }, async req => req.body, { index: () => ({ projects: [
+    { id: 'row1', name: 'r1', path: path.join(films, 'r1'), batch: 'ten-rows' }, { id: 'row2', name: 'r2', path: path.join(films, 'r2'), batch: 'ten-rows' },
+    { id: 'other', name: 'o', path: path.resolve('/films/other') }] }) });
+  const queued = [];
+  const call = async (m, u, b) => { if (u === '/api/agent/stop/take') return table['POST /api/agent/stop/take']({ body: b }); queued.push(u); return { batch: 'ten-rows', queued: ['r1'], jobs: 1, skipped: [] }; };
+  const tools = guardTools(batchTools({ call, z }), call, { env: {} });
+  await table['POST /api/agent/stop']({ body: { project: 'other', agent: 'codex' } });
+  assert.notEqual(await tools.tl_batch.run({ action: 'render', batch: 'ten-rows', rows: ['r1'] }), STOP_TEXT, 'a stop on a film outside the batch does not');
+  await table['POST /api/agent/stop']({ body: { project: 'row2', agent: 'codex' } });
+  assert.equal(await tools.tl_batch.run({ action: 'render', batch: 'Ten-Rows', rows: ['r1', 'r2', 'r3'] }), STOP_TEXT);
+  assert.equal(queued.length, 1, 'nothing more was queued');
+  assert.equal(table['GET /api/agent/stop/status'](null, { searchParams: new URLSearchParams('project=row2') }).state, 'stopped');
+});

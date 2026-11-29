@@ -287,9 +287,25 @@ export async function reviewPage(page, id, relArg = '') {
       if (t !== S.draft) { notesPanel.renderDrafts(); toast('The dictated text went into its unsaved draft.'); return; }
       if (quickOpen && !quick.hidden) { quickText.value = t.text; quickText.focus(); quickText.setSelectionRange(t.text.length, t.text.length); } else notesPanel.syncText();
       notesPanel.updateComposer();
+    },
+    // the note text while it is heard (live) and its final form: the open draft shows it at once; a draft that was
+    // closed meanwhile gets only the final words added
+    setText: (d, full, final, added) => {
+      const open = S.draft === d || S.parkedDrafts.some(e => e.draft === d);
+      if (!open) { if (final && added) dictation_insert(d, added); return; }
+      d.text = full;
+      if (d !== S.draft) { if (final) notesPanel.renderDrafts(); return; }
+      if (quickOpen && !quick.hidden) { quickText.value = d.text; if (final) quickText.focus(); quickText.setSelectionRange(d.text.length, d.text.length); quickText.scrollTop = quickText.scrollHeight; } else notesPanel.syncText();
+      notesPanel.updateComposer();
     } });
+  function dictation_insert(d, txt) {
+    const t = ensureDraft((d.frame + 0.5) / fps(), false);
+    t.text = appendText(t.text, txt); notesPanel.renderDrafts(); toast('The dictated text went into its unsaved draft.');
+  }
   const quickHead = h('div', { class: 'qh' }), quickText = h('textarea', { rows: 2, placeholder: 'What is wrong here?' });
-  const quick = h('div', { class: 'quick', hidden: true }, quickHead, quickText, h('div', { class: 'qf' }, dictation.button(), 'Enter save · Shift+Enter new line · Esc close'));
+  const quick = h('div', { class: 'quick', hidden: true }, quickHead, quickText, h('div', { class: 'qf' }, dictation.button(), 'Hold Space or D to dictate · Enter save · Shift+Enter new line · Esc close'));
+  // hold Space in the bubble = dictate; a tap stays Space (an empty box: close the note and play on, as before)
+  dictation.spaceHold(quickText, { onTap: () => { if (quickText.value) return false; cancelDraft(); togglePlay(); return true; } });
   // an agent's jump to another page (tl_live, auto-open) waits as a toast while a note is drawn or dictated here (ui/nav-hold.js)
   const offHold = holdNavigation(() => !!S.draft || ['starting', 'recording', 'transcribing'].includes(dictation.state()));
   view.append(quick);
@@ -326,7 +342,7 @@ export async function reviewPage(page, id, relArg = '') {
     fps, chunkSec, dur: () => dur(), time: () => videoA.currentTime, draft: () => S.draft, atDraft: () => S.draft && S.frame === S.draft.frame,
     parkedDrafts: () => S.parkedDrafts, restoreDraft: entry => restoreDraft(entry),
     gotoDraft: () => S.draft && seekFrame(S.draft.frame), cancelDraft: () => cancelDraft(), saveDraft: () => saveDraft(),
-    startTour: () => startTour(), micButton: () => dictation.button(),
+    startTour: () => startTour(), micButton: () => dictation.button(), spaceHold: el => dictation.spaceHold(el),
     liveCapture: liveSrc ? (a, b) => liveSrc.exact ? {} : ({ start: liveSrc.capture((a + 0.5) / fps()), end: liveSrc.capture((b + 0.5) / fps()) }) : null,   // exact (HyperFrames): the hub shoots them
     range: () => S.range, rangeOk: () => rangeOk(), setRange: (a, b) => setRange(a, b), frame: () => S.frame, parseFrame: v => parseFrame(v), playRange: n => playRange(n),
     changed: () => { notesPanel.render(); timeline.draw(); redraw(); }, removeNote: nid => { notes = notes.filter(n => n.id !== nid); notesPanel.render(); timeline.draw(); redraw(); },

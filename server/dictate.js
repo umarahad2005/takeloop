@@ -50,6 +50,8 @@ export const wavSeconds = bytes => Math.max(0, (bytes - 44) / 32000);
 export function workerRequest(s, wav) {
   return { op: 'transcribe', wav, model: s.model, language: s.language === 'auto' ? null : s.language, task: s.translate ? 'translate' : 'transcribe', device: 'cpu', compute_type: 'int8' };
 }
+// the quick model for live text while the user talks (the final pass uses the chosen model): never bigger than it
+export const liveModel = m => (/^(tiny|base)(\.en)?$/.test(m) ? m : /\.en$/.test(m) ? 'base.en' : 'base');
 export const ggmlName = model => 'ggml-' + (model === 'turbo' ? 'large-v3-turbo' : model) + '.bin';
 export function whisperCppArgs({ model, wav, language, translate, threads = 4 }) {
   return ['-m', model, '-f', wav, '-l', language || 'auto', '-t', String(threads), '-nt', '-np', ...(translate ? ['-tr'] : [])];
@@ -171,7 +173,7 @@ export function createDictation({
   negativeMs = 5 * 60e3,
 } = {}) {
   const tmpDir = path.join(dataDir || '.', 'dictate');
-  let detecting = null, detected = null, detectedAt = 0, worker = null, workerPy = null, chain = Promise.resolve(), queued = 0;
+  let detecting = null, detected = null, detectedAt = 0, worker = null, workerPy = null, chain = Promise.resolve(), queued = 0, liveFailed = null;
   const cfg = () => dictationSettings(settings());
   const ensureTmp = () => fsp.mkdir(tmpDir, { recursive: true });
 
@@ -242,17 +244,27 @@ export function createDictation({
   async function warm() {
     let e; try { e = await localEngine(); } catch { return { ok: false }; }
     if (e.local.kind !== 'faster-whisper') return { ok: true, kind: e.local.kind };
-    const m = await workerFor(e.local).request({ op: 'load', model: e.s.model, device: 'cpu', compute_type: 'int8' }, 10 * 60e3).catch(err => ({ ok: false, error: err.message }));
+    const w = workerFor(e.local);
+    const m = await w.request({ op: 'load', model: e.s.model, device: 'cpu', compute_type: 'int8' }, 10 * 60e3).catch(err => ({ ok: false, error: err.message }));
+    // then the live-text model (downloaded once by faster-whisper; while it cannot load, live text uses the note's model)
+    const lm = liveModel(e.s.model);
+    if (m.ok && lm !== e.s.model && liveFailed !== lm) {
+      const l = await w.request({ op: 'load', model: lm, device: 'cpu', compute_type: 'int8' }, 10 * 60e3).catch(err => ({ ok: false, error: err.message }));
+      if (!l.ok) { liveFailed = lm; log(`dictation: live-text model ${lm} unavailable (${String(l.error || '').slice(0, 120)}); live text uses ${e.s.model}`); }
+    }
     return { ok: !!m.ok, kind: e.local.kind, loaded: !!m.loaded, ms: m.ms, error: m.error };
   }
 
-  async function transcribeNow(buf) {
+  // partial: a quick rough pass over the recording so far while the user still talks (live text on the page): faster-whisper
+  // only (the others reload a model per call), beam 1, never queued behind a note (busy → { busy: true })
+  async function transcribeNow(buf, { partial = false } = {}) {
     const t0 = Date.now();
     if (!buf?.length) throw httpError(400, 'The recording is empty.');
     if (buf.length > MAX_BYTES) throw httpError(413, `The recording is too large (max ${MAX_BYTES >> 20} MB).`);
     const fmt = sniffAudio(buf);
     if (!fmt) throw httpError(415, 'Not an audio recording TakeLoop reads (webm/opus, ogg, mp4 or wav).');
     const { s, local } = await localEngine();
+    if (partial && local.kind !== 'faster-whisper') return { text: null, partial: true, unsupported: true };
     await ensureTmp();
     const base = path.join(tmpDir, 'd-' + Date.now().toString(36) + '-' + crypto.randomBytes(6).toString('hex'));
     const input = base + '.' + fmt.ext, wav = base + '.16k.wav', outDir = base + '-out';
@@ -262,11 +274,13 @@ export function createDictation({
       if (c.code !== 0) throw httpError(422, 'Could not read the recording: ' + (firstLine(c.stderr) || 'ffmpeg failed'));
       const st = await fsp.stat(wav).catch(() => null);
       const sec = st ? wavSeconds(st.size) : 0;
-      if (sec > MAX_SEC + 0.5) throw httpError(413, `Dictation is limited to ${MAX_SEC / 60} minutes per note.`);
+      if (sec > MAX_SEC + 0.5 && !partial) throw httpError(413, `Dictation is limited to ${MAX_SEC / 60} minutes per note.`);
       if (sec < 0.15) return { text: '', language: null, ms: Date.now() - t0, engine: local.kind, model: s.model, audioSec: sec };
       let text = '', language = s.language === 'auto' ? null : s.language, engineMs = 0, loaded = false;
       if (local.kind === 'faster-whisper') {
-        const m = await workerFor(local).request(workerRequest(s, wav));
+        const lm = liveModel(s.model), useLive = partial && lm !== s.model && liveFailed !== lm;
+        let m = await workerFor(local).request({ ...workerRequest(s, wav), ...(partial ? { beam: 1 } : {}), ...(useLive ? { model: lm } : {}) });
+        if (useLive && !m.ok) { liveFailed = lm; m = await workerFor(local).request({ ...workerRequest(s, wav), beam: 1 }); }
         if (!m.ok) throw httpError(500, 'Transcription failed: ' + (m.error || 'unknown error'));
         text = m.text || ''; language = m.language || language; engineMs = m.ms || 0; loaded = !!m.loaded;
       } else if (local.kind === 'whisper.cpp') {
@@ -279,14 +293,21 @@ export function createDictation({
         if (r.code !== 0) throw httpError(500, 'whisper failed: ' + firstLine(r.stderr.split(/\r?\n/).filter(Boolean).pop()));
         text = await readFile(path.join(outDir, path.basename(wav, '.wav') + '.txt'), 'utf8').catch(() => '');
       }
-      return { text: text.replace(/\s+/g, ' ').trim(), language, ms: Date.now() - t0, engineMs, loaded, engine: local.kind, model: s.model, translate: s.translate, audioSec: Math.round(sec * 100) / 100 };
+      return { text: text.replace(/\s+/g, ' ').trim(), ...(partial ? { partial: true } : {}), language, ms: Date.now() - t0, engineMs, loaded, engine: local.kind, model: s.model, translate: s.translate, audioSec: Math.round(sec * 100) / 100 };
     } finally {
       for (const f of [input, wav]) await fsp.rm(f, { force: true }).catch(() => { });
       await fsp.rm(outDir, { recursive: true, force: true }).catch(() => { });
     }
   }
   // one note at a time (a second press waits); a long queue is refused
-  function transcribe(buf) {
+  function transcribe(buf, { partial = false } = {}) {
+    if (partial) {   // only when nothing else is transcribing: a note's final text never waits for a rough pass
+      if (queued > 0) return Promise.resolve({ text: null, partial: true, busy: true });
+      queued++;
+      const p = chain.then(() => transcribeNow(buf, { partial: true }));
+      chain = p.catch(() => { }).finally(() => { queued--; });
+      return p;
+    }
     if (queued >= 3) return Promise.reject(httpError(429, 'Still transcribing earlier notes; try again in a moment.'));
     queued++;
     const p = chain.then(() => transcribeNow(buf));
@@ -305,7 +326,7 @@ export function createDictation({
     route('GET', '/api/dictate/status', (req, url) => status({ refresh: url.searchParams.get('refresh') === '1' }));
     route('POST', '/api/dictate/warm', () => { warm().catch(() => { }); return { ok: true }; });   // answers at once; the model loads behind
     route('POST', '/api/dictate', async (req, url, _, res) => {
-      try { const buf = await readRaw(req, MAX_BYTES); reply(res, 200, await transcribe(buf)); }
+      try { const buf = await readRaw(req, MAX_BYTES); reply(res, 200, await transcribe(buf, { partial: url.searchParams.get('partial') === '1' })); }
       catch (e) { fail(res, e); }
     });
     sweep().catch(() => { });

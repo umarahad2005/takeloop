@@ -542,7 +542,7 @@ the name of a built-in replaces it in the list.
   "kind": "hyperframes",
   "fields": [
     { "id": "title", "type": "text", "label": "Title", "default": "Summer Sale", "maxChars": 32 },
-    { "id": "price", "type": "text", "label": "Price", "default": "$29", "maxChars": 12 }
+    { "id": "price", "type": "text", "label": "Price", "default": "$29", "maxChars": 12, "required": true }
   ],
   "formats": [{ "id": "reel", "w": 1080, "h": 1920, "label": "9:16" }, { "id": "square", "w": 1080, "h": 1080 }],
   "brandSlot": true,
@@ -552,7 +552,9 @@ the name of a built-in replaces it in the list.
 
 `kind` is `hyperframes` or `canvas`. Field ids are letters, digits and `_`; `type` is `text` (optional `maxChars`),
 `number`, `date` (`YYYY-MM-DD`), `color` (`#rrggbb`), `image`, `video` or `audio` (a path inside the film; given as an
-absolute path when the film is made, the file is copied into the film's `assets/`). `formats` are as in §2.2;
+absolute path when the film is made, the file is copied into the film's `assets/`; an `http(s)` link with the right
+file extension is kept as it is and loaded by the page). `required: true` makes a batch row without a value invalid
+(§10). `formats` are as in §2.2;
 `brandSlot` says the template uses a brand kit; `preview.t` is the second its thumbnail shows.
 
 **A new film from a template** (the Templates page's form, built from the fields with a brand picker and the formats,
@@ -585,3 +587,87 @@ and inputs go to `<workspace>/templates/<name>/` (never over an existing one), w
 folders, `node_modules`, check folders, `vars.json` or videos outside `assets/`. `template.json` gets the fields of the
 template the film was made from (else one text field per `vars.json` key) with the film's values as defaults, its
 formats, `kind` from the film type and `preview.t` a third of its length. Check the labels and types afterwards.
+
+## 10. Batches
+
+A batch is one template plus the rows of a CSV: one film per valid row (`server/batch.js`, the Batches page reached
+from the Templates page, `tl_batch`).
+
+```
+<films>/<batch>/batch.json          rows, mapping, values, films, what each row was built from, renders
+<films>/<batch>/_template/          the batch's own copy of the template (fix it here once for every row)
+<films>/<batch>/<row-slug>/         an ordinary film made from the template copy (vars.json, .takeloop/ …)
+<outputs>/batches/<batch>/<name>.mp4  each finished render under the name pattern (a hard link; a copy across drives)
+```
+
+**Rows in.** One of: CSV text (pasted, or a file the page reads), `csvPath` (a `.csv`/`.tsv`/`.txt` file on this
+computer, at most 2 MB) or `csvUrl`: an `https` link to a Google Sheet published as CSV (`…/pub?output=csv`,
+`…/export?format=csv`, `…/gviz/tq?tqx=out:csv`) or to a file ending in `.csv`. Links are read without cookies or
+credentials, redirects are followed by hand and each hop must be `https` on a public host (not a local name, a private
+or reserved address, or a name that resolves to one when it is looked up), within 15 s and 2 MB. The host check is best
+effort: a name can resolve differently a moment later. The parser takes quoted cells (`""` for a quote, line breaks
+inside quotes), CRLF / LF / CR, comma / semicolon / tab (detected from the first line) and skips blank lines. A file
+or link is read as UTF-8 (with or without a BOM), UTF-16 (Excel "Unicode Text", with a BOM or without one), and
+otherwise as Windows-1252 (Excel's "CSV (Comma delimited)"; the preview warns that it guessed). A cell with control
+characters or U+FFFD (bytes of another encoding) makes its row invalid. At most 200 columns (a wider first line is refused; extra cells of a later line are dropped with a warning) and
+500 rows.
+
+**Columns → fields.** A field takes the column named like its `id` or `label` (case, spaces and punctuation aside);
+`mapping: { fieldId: "Column" | null }` overrides it. Unmapped fields keep the template default.
+
+**Checks per row** (the template's field rules): `required`, `maxChars`, numbers (`"29"` → 29; `1.234,50` → 1234.5;
+in a semicolon CSV also a decimal comma, `29,90` → 29.9, and dots as thousands, `1.234` → 1234), dates (`2026/6/1` → `2026-06-01`; anything else must be
+`YYYY-MM-DD`), colours (`ffcc00`, `#fc0` → `#ffcc00`), and image / video / audio values: a name next to the CSV file
+(copied into the row's film), a file inside the template folder, an existing absolute path (only when the rows come
+from this computer: a `csvPath` file, or CSV text; never for a `csvUrl`, and never a network path `\\server\share`), or
+a public `http(s)` link (links to this computer or the local network are refused, also in ordinary films' fields: a
+literal address always, and a host name that resolves to such an address when it is looked up, also without the link
+check; best effort, like the CSV link check). Links are checked to answer (HEAD, redirects re-checked hop by hop, 6 s
+each, six at a time, all of them within 30 s; links not reached in that time are kept and named in a warning; links
+that answered are remembered for 5 minutes, failed ones for 30 s, so a fixed link is checked again). A row with any
+problem is **invalid**: listed with its problems, no film, never rendered. Render and re-render stale check the invalid
+rows again first, with the template copy as it is then and their links asked again: a row the agent's fix of the
+template copy (or a link that works again) makes valid gets its film and renders like the others. `tl_batch` create (and the page's preview) reports every
+row before anything renders.
+
+**Names.** `namePattern` (default `{template}_{row}`) takes `{field id or label}`, `{CSV column}` (`{package}` with a
+"Package" column; case, spaces and punctuation aside), `{template}`, `{batch}`, `{row}` (01, 02 …), `{format}` and
+`{date}` (a field or column named date, else today). Values are cleaned for file names; with several formats
+and no `{format}` the name gets `_<format>`; duplicates get `_2`, `_3`. The row's folder is the slug of its name.
+
+**Renders.** *Render all / selected* (`tl_batch` render) queues every chosen valid row, each of the batch's formats,
+as `mode:"full"` jobs of the queue group `batch:<id>`: the queue runs a group strictly one job at a time (also when
+`maxParallelRenders` is higher), render protection unchanged, and *Cancel batch* (`POST /api/batch/<id>/cancel`, or
+`/api/jobs/group/<group>/cancel`) stops every queued and running job of it. The film's own render (`<row>_vN.mp4`, a
+version with notes like any other) is also linked as `<outputs>/batches/<batch>/<name>.mp4` under the name the row had
+when it was queued; a re-render replaces the row's own earlier named file, and when a row's name changed its earlier
+named file is removed (its render stays in the row's folder). Only a file that is still the one TakeLoop made is
+replaced or removed (its device, file id, size and time are recorded): a file the user put there under that name, or
+edited in place, stays, and the new render takes the name with " (2)". A row whose film is being rendered on its own
+(its review page, `tl_render`) is skipped by render and re-render until that render ends. At most 150 renders of one batch wait in the queue at once, counting those already queued (the queue
+keeps its newest 200 jobs across a restart); render the rest when those are done. Render, re-render and row changes of
+one batch run one at a time in the hub, so two clicks never queue a row twice. Formats: the ones chosen for the batch
+(default: the template's first).
+
+**Stale rows and re-runs.** Each row records the content hash of the template copy (relative paths + bytes, not times)
+and of its values (with formats, the brand and the brand kit's files, and the size and time of media files named by
+absolute path) its film was made from. When either changes the row is **stale**. A media file next to the CSV that was
+moved away since is taken from the film's own copy; a row whose film cannot be made again (a value refused) is left as
+it was and skipped with the reason, and the other rows go on. A row whose film folder is gone shows *no film yet* and
+gets a new film on the next render or re-render.
+*Re-render stale* (`tl_batch` rerender_stale) makes every stale row's film again in place from the template copy (the
+template's files are copied over, `vars.json` rewritten; `.takeloop/` notes and versions, renders and other files stay)
+and queues only the rows that were rendered before (`all: true` queues the others too; they are otherwise made again
+without a render). A row's values change with `tl_batch` set_rows (`[{id, values}]`; a row without `id` is added, up to
+500 rows in all) or on the batch page, never in the film's own fields: the Templates page does not list batch row films,
+and `PUT /api/project/<id>/vars` refuses them (409) with a pointer to set_rows. The brand chosen at create is kept in
+`batch.json` (`brandWanted`) until a row film takes it.
+
+**Status** per row (`status` value, and the word the page and `tl_batch` show), newest fact first: `invalid` →
+`rendering` / `queued` → `pending` "no film yet" (not made yet, its film folder is gone, or making it failed: `error`
+says why; the next render makes it) → `stale` → `failed` / `cancelled` → `done` "done vN" (rendered from what the row
+is now) → `ok` "ready" (film made, not rendered from its current state).
+
+**Batch folders.** A folder in a films root is a batch only when its `batch.json` parses as one (`{ v, rows: [] }`) and
+`_template/` is next to it (`server/batch-shape.js`); a film that keeps its own `batch.json` stays a film. A batch's
+folder name follows the batch name rules (lower-case letters, digits, `-`, at most 48 characters, with `-2`, `-3` …).

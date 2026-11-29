@@ -2,7 +2,7 @@
 // thumbnail (one frame shot from the template's page by the hub's note-picture browser, GET /api/templates/<id>/thumb),
 // "New film" with a form made from the template's fields (+ brand and formats) that creates <films>/<slug> and opens its
 // live preview, the films made from templates with their fields to edit (vars.json: the open preview reloads), and
-// "Save a film as a template".
+// "Save a film as a template". "Batch from CSV" on a card starts a batch (ui/batch.js), and the batches are listed.
 import { h, api, toast } from './app.js';
 import { icon, ic } from './icons.js';
 import { swatches } from './brands.js';
@@ -58,15 +58,15 @@ export async function templatesPage(page, nameArg = null) {
   const sub = h('p', { class: 'sub' }, 'Start a film from a template: fill in the fields, pick a brand and formats.');
   page.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Templates'), sub)));
   const grid = h('div', { class: 'tp-grid', role: 'list' }), form = h('div', { class: 'tp-form' });
-  const films = h('div', { class: 'tp-sec tp-films' }), saveAs = h('div', { class: 'tp-sec' });
-  page.append(grid, form, films, saveAs);
+  const films = h('div', { class: 'tp-sec tp-films' }), saveAs = h('div', { class: 'tp-sec' }), batches = h('div', { class: 'tp-sec tp-films' });
+  page.append(grid, form, batches, films, saveAs);
 
   async function load() {
     try { [data, brands] = await Promise.all([api('/api/templates'), api('/api/brands').then(r => r.brands).catch(() => [])]); }
     catch (e) { grid.replaceChildren(h('div', { class: 'empty' }, 'Could not read the templates: ' + e.message)); return; }
     if (!alive) return;
     sub.replaceChildren('Built-in starters and your own templates (', h('span', { class: 'mono' }, data.dir), '). "New film" makes a film folder from one and opens its live preview.');
-    drawGrid(); if (sel) drawForm(); loadFilms(); drawSaveAs();
+    drawGrid(); if (sel) drawForm(); loadBatches(); loadFilms(); drawSaveAs();
   }
   function drawGrid() {
     grid.replaceChildren(...data.templates.map(t => {
@@ -84,7 +84,9 @@ export async function templatesPage(page, nameArg = null) {
           h('div', { class: 'tp-chips' }, h('span', { class: 'badge' }, t.kind), t.dur ? h('span', { class: 'badge' }, t.dur + ' s') : null, ...t.formats.map(f => h('span', { class: 'badge' }, f.label || f.id)), t.brandSlot ? h('span', { class: 'badge' }, icon('palette'), 'brand') : null),
           !t.ok ? h('div', { class: 'br-err', style: { color: 'var(--chg)', fontSize: '12px' } }, t.errors.join('; ')) : null,
           h('div', { class: 'spacer' }),
-          h('button', { class: 'primary', disabled: !t.ok, onclick: () => { sel = t.id; history.replaceState(null, '', '#/templates/' + encodeURIComponent(t.id)); drawGrid(); drawForm(); form.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, ic('plus', 'New film'))));
+          h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap' } },
+            h('button', { class: 'primary', disabled: !t.ok, onclick: () => { sel = t.id; history.replaceState(null, '', '#/templates/' + encodeURIComponent(t.id)); drawGrid(); drawForm(); form.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, ic('plus', 'New film')),
+            t.ok ? h('a', { class: 'btn', href: '#/batches/new/' + encodeURIComponent(t.id), title: 'One film per row of a CSV or a published Google Sheet' }, ic('layers', 'Batch from CSV')) : null)));
     }));
     if (!data.templates.length) grid.append(h('div', { class: 'empty' }, 'No templates found.'));
   }
@@ -120,6 +122,14 @@ export async function templatesPage(page, nameArg = null) {
         location.hash = `#/review/${r.id}/~live`;
       } catch (e) { toast(e.message, true); go.disabled = false; }
     }
+  }
+
+  // ---------- batches (a template + CSV rows, ui/batch.js)
+  async function loadBatches() {
+    let l = []; try { l = (await api('/api/batches')).batches; } catch { }
+    if (!alive) return;
+    batches.replaceChildren(h('h2', {}, 'Batches'), l.length ? h('ul', {}, l.map(b => h('li', {}, h('b', {}, b.name), h('span', { class: 'dim' }, `${b.template} · ${b.rows} rows${b.invalid ? ` (${b.invalid} invalid)` : ''}`), h('span', { class: 'spacer' }),
+      h('a', { class: 'btn', href: '#/batches/' + encodeURIComponent(b.id) }, ic('layers', 'Open batch'))))) : h('div', { class: 'dim' }, 'None yet. "Batch from CSV" on a template makes one film per row of a CSV or a published Google Sheet.'));
   }
 
   // ---------- films made from templates: edit their fields

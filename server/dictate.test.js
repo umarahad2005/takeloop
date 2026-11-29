@@ -278,3 +278,12 @@ test('routes: status and a POST that answers JSON errors with their status code'
   await routes[2].fn(req, new URL('http://127.0.0.1/api/dictate'), {}, res);
   assert.equal(res.code, 503); assert.match(res.body.error, /No speech-to-text engine/); assert.equal(res.body.hint, 'pip install faster-whisper');
 });
+
+test('dictate: the live-text model is quick and never bigger than the chosen one', async () => {
+  const { liveModel } = await import('./dictate.js');
+  assert.equal(liveModel('small'), 'base');
+  assert.equal(liveModel('large-v3'), 'base');
+  assert.equal(liveModel('medium.en'), 'base.en');
+  assert.equal(liveModel('tiny'), 'tiny');
+  assert.equal(liveModel('base.en'), 'base.en');
+});

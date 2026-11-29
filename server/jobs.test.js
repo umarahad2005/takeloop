@@ -61,7 +61,7 @@ function harness(platform = {}) {
     ...formatsApi,   // formats (G1): the real pure helpers
     ...platform,
   };
-  vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes,registerFileVersion};', ctx);
+  vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,cancelGroup,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes,registerFileVersion};', ctx);
   ctx.queue.onJob(event => events.push(event));
   return { ...ctx.queue, children, events, files, log, projects, timers, scripts, hfCalls: () => ctx.hfCalls,
     setWorkers: value => { workers = value; }, setGuard: value => { guard = value; }, setParallel: value => { maxParallel = value; }, setEncoder: value => { encoder = value; },
@@ -626,4 +626,30 @@ test('auto-open guessed the default format, tl_register_version names another: r
   // an entry the agent registered itself is never silently refiled
   await assert.rejects(h.registerFileVersion(p, { file: 'out/promo-sq.mp4', format: 'wide' }), e => e.code === 409 && /square/.test(e.message) && /wide/.test(e.message));
   assert.equal(versions.length, 1); assert.equal(versions[0].format, 'square');
+});
+
+test('a job group (a batch) renders one job at a time even when two parallel renders are allowed; one cancel stops the group', async () => {
+  const free = harness(); free.setParallel(2);
+  await free.create({ project: 'p1', mode: 'full' }); await free.create({ project: 'p2', mode: 'full' }); await flush();
+  assert.equal(free.children.filter(c => c.cmd === 'node').length, 2, 'without a group both start');
+  const h = harness(); h.setParallel(2);
+  const a = await h.create({ project: 'p1', mode: 'full', group: 'batch-x', groupLabel: 'Batch "x"', groupItem: 'r1' });
+  const b = await h.create({ project: 'p2', mode: 'full', group: 'batch-x', groupLabel: 'Batch "x"', groupItem: 'r2' }); await flush();
+  assert.equal(h.children.filter(c => c.cmd === 'node').length, 1, 'the group runs one job');
+  assert.equal(h.get(a.id).state, 'running'); assert.equal(h.get(b.id).state, 'queued');
+  assert.equal(h.get(b.id).group, 'batch-x'); assert.equal(h.get(b.id).groupLabel, 'Batch "x"'); assert.equal(h.get(b.id).groupItem, 'r2');
+  assert.equal(h.cancelGroup('batch-x'), 2);
+  assert.equal(h.get(a.id).state, 'cancelled'); assert.equal(h.get(b.id).state, 'cancelled');
+  assert.equal(h.cancelGroup('batch-x'), 0); assert.equal(h.cancelGroup(''), 0);
+  await h.close(h.children[0], '', 1); await h.pump(); await flush();
+  assert.equal(h.children.filter(c => c.cmd === 'node').length, 1, 'the cancelled queued job never started');
+});
+
+test('the next job of a group starts when the running one finished', async () => {
+  const h = harness(); h.setParallel(2);
+  const a = await h.create({ project: 'p1', mode: 'full', group: 'g1' }), b = await h.create({ project: 'p2', mode: 'full', group: 'g1' }); await flush();
+  await h.close(h.children[0]); await h.close(h.children.at(-1)); await h.close(h.children.at(-1));   // render, concat, mux
+  assert.equal(h.get(a.id).state, 'done');
+  await h.pump(); await flush();
+  assert.equal(h.get(b.id).state, 'running');
 });

@@ -14,6 +14,7 @@ import { resolveOrAdopt, showLatest, latestOf } from './tools-adopt.js';
 import { guardTools, takeStop, STOP_TEXT } from './tools-stop.js';
 import { brandTools } from './tools-brand.js';
 import { templateTools } from './tools-template.js';
+import { batchTools } from './tools-batch.js';
 import { NOTE_STATUSES, NOTE_STATUS_ALIASES, PROJECT_STATUSES, PROJECT_STATUS_ALIASES, noteStatus, projectStatus, isOpenNote, normalizeNote } from '../ui/values.js';
 
 // renders and versions made through these tools are labelled "Claude"; the tools never look at which chat called them
@@ -40,6 +41,11 @@ async function ensureHub() {
   child.unref();
   for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 500)); if (await ping()) return; }
   throw new Error('Could not start the TakeLoop server (' + BASE + ').');
+}
+// the films folder of this agent session (server/session-dir.js): the MCP server runs in the session's folder
+async function sessionFilms(folder) {
+  const cwd = typeof folder === 'string' && folder.trim() ? path.resolve(folder.trim()) : process.cwd();
+  try { return await call('POST', '/api/session-films', { cwd }); } catch (e) { return { session: false, why: e.message }; }
 }
 async function call(method, p, body, timeoutMs = 120e3, signal = null) {
   await ensureHub();
@@ -238,18 +244,21 @@ export const TOOLS = {
     },
   },
   tl_workspace: {
-    description: 'Where this PC keeps its video work: the workspace folder and, inside it, the films folder (make every new film there, one folder per film), the outputs folder (finished renders are collected there by TakeLoop; never write there yourself) and the other watched folders. Call it before creating a new film.',
-    schema: {},
-    run: async () => {
+    description: 'Where to make a new film: by default a videos/ folder in THIS session\'s own project folder (the git repo you work in, else your working folder), so the film, its renders and export packs stay next to the session\'s code; the workspace\'s films folder when the session runs in the home folder, a drive root or a system folder, or when the user chose that in Settings. Also names the outputs folder, sounds and the other watched folders. Call it before creating a new film and make the film in the folder it names (one folder per film).',
+    schema: { folder: z.string().optional().describe('Your session\'s working folder (absolute). Default: the folder this agent runs in.') },
+    run: async a => {
       const c = await call('GET', '/api/config');
+      const s = await sessionFilms(a.folder);
       const roots = (c.roots || []).filter(r => r.enabled !== false);
-      const films = (roots.find(r => r.type === 'container') || {}).path;
+      const ws = (roots.find(r => r.type === 'container' && !r.session) || {}).path;
+      const films = s.dir || ws;
       return [
         `Workspace: ${c.workspace}`,
-        films ? `New films go in: ${films}\\<film-name>  (one folder per film; copy templates\\new-film from the TakeLoop folder)` : 'No films folder is set: ask the user to add one in TakeLoop > Settings > Folders.',
-        `Finished renders are collected in: ${c.outputsDir}  (TakeLoop links every render there by day; do not write there)`,
+        films ? `New films go in: ${films}${path.sep}<film-name>  (one folder per film; copy templates${path.sep}new-film from the TakeLoop folder)` : 'No films folder is set: ask the user to add one in TakeLoop > Settings > Folders.',
+        s.dir ? `That is this session's project folder (${s.root}): the film, its renders (<film>_vN.mp4 in the film folder) and its export packs (${path.join(s.dir, '_exports')}) stay there; TakeLoop watches it.` : (s.why ? `(Not in the session's folder: ${s.why}.)` : ''),
+        s.dir ? `Other films (the workspace): ${ws || 'none'}` : `Finished renders are collected in: ${c.outputsDir}  (TakeLoop links every render there by day; do not write there)`,
         `Sounds: ${c.soundLibDir}  ·  Archive: ${c.archiveDir}`,
-        roots.length > 1 ? 'Other watched folders: ' + roots.filter(r => r.path !== films).map(r => `${r.path} (${r.type})`).join(', ') : '',
+        roots.length > 1 ? 'Other watched folders: ' + roots.filter(r => r.path !== films && r.path !== ws).map(r => `${r.path} (${r.type})`).join(', ') : '',
         'Keep each film self-contained in its own folder (code, audio, render/); never put one film\'s files into another film\'s folder.',
       ].filter(Boolean).join('\n');
     },
@@ -457,7 +466,7 @@ export const TOOLS = {
     },
   },
 };
-// brand kits and templates live in their own files (server/tools-brand.js, server/tools-template.js)
-Object.assign(TOOLS, brandTools({ call, z }), templateTools({ call, resolve, z }));
+// brand kits, templates and batches live in their own files (server/tools-brand.js, tools-template.js, tools-batch.js)
+Object.assign(TOOLS, brandTools({ call, z }), templateTools({ call, resolve, z, sessionFilms }), batchTools({ call, z, sessionFilms }));
 // the Stop button (server/tools-stop.js): a pending stop answers STOPPED instead of acting
 guardTools(TOOLS, call);

@@ -1,6 +1,6 @@
 // tl_template: the template gallery (server/templates.js). Registered from tools.js, which hands over its hub helpers
 // (call, resolve, z) so this file needs no import of tools.js.
-export function templateTools({ call, resolve, z }) {
+export function templateTools({ call, resolve, z, sessionFilms = async () => ({}) }) {
   return {
     tl_template: {
       description: 'Film templates (built-in starters in TakeLoop\'s templates/gallery, the user\'s own in <workspace>/templates). action "list": every template with its fields and formats. action "create": a new film from template `name` in the films folder (a new folder, never over an existing one) with `vars` (the field values; image/video/audio fields take a file path, copied into the film\'s assets/), `brand` (a brand kit name; default: demo when the template has a brand slot; null = none), `formats` and `title`; it writes vars.json and .takeloop/project.json {brand, formats, template} and opens the film\'s live preview for the user. Change a field later by editing the film\'s vars.json (the preview reloads). action "save_as": turn the film folder `film` into the template `name` in <workspace>/templates (code and inputs only, never renders or .takeloop). The page reads window.__vars and window.__brand (docs/PROJECT-CONTRACT.md "Templates").',
@@ -14,6 +14,7 @@ export function templateTools({ call, resolve, z }) {
         title: z.string().optional().describe('create: the film title (also its folder name); save_as: the template\'s display name'),
         description: z.string().optional().describe('save_as: one sentence about the template'),
         open: z.boolean().optional().describe('create: false = do not open the film in TakeLoop'),
+        folder: z.string().optional().describe('create: your session\'s working folder (absolute); the film goes in its project\'s videos/ folder (tl_workspace). Default: the folder this agent runs in.'),
       },
       run: async a => {
         if (a.action === 'list') return listText(await call('GET', '/api/templates'));
@@ -24,7 +25,8 @@ export function templateTools({ call, resolve, z }) {
           return [`Template "${r.id}" saved from "${p.title}": ${r.path}`, `template.json: kind ${r.template.kind}, ${r.template.fields.length} field${r.template.fields.length === 1 ? '' : 's'} (${r.template.fields.map(f => f.id).join(', ') || 'none'})${r.template.formats ? `, formats ${r.template.formats.map(f => f.id).join(', ')}` : ''}.`,
             'Check template.json (labels, types, maxChars, defaults) and make the page read window.__vars for each field; it shows on TakeLoop\'s Templates page.'].join('\n');
         }
-        const body = { vars: a.vars || {}, title: a.title, formats: a.formats };
+        const s = await sessionFilms(a.folder);
+        const body = { vars: a.vars || {}, title: a.title, formats: a.formats, ...(s.dir ? { into: s.dir } : {}) };
         if (a.brand !== undefined) body.brand = a.brand;
         const r = await call('POST', `/api/templates/${encodeURIComponent(a.name)}/create`, body);
         let how = 'none';

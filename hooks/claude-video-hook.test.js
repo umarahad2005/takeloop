@@ -182,3 +182,12 @@ test("render.js counts only in a video project: a web app's render.js is left al
   assert.equal(videoProject(path.join(x, 'missing'), ''), false, 'a folder that is gone');
   assert.equal(videoProject(x, 'const ffmpegPath = "ffmpeg"'), true);
 });
+
+test('hook: a scratch .test-tmp folder of another checkout or worktree is never opened', () => {
+  const other = path.join(path.parse(ROOT).root, 'elsewhere', 'repo', '.claude', 'worktrees', 'x', '.test-tmp', 'r1', 'films', 'row');
+  const none = path.join(path.parse(ROOT).root, 'nowhere-install');
+  assert.equal(detect({ tool_name: 'Write', tool_input: { file_path: path.join(other, 'index.html'), content: '<div data-composition-id="main">' } }, { install: none }), null);
+  assert.equal(detect({ tool_name: 'Edit', tool_input: { file_path: path.join(other, 'render.js') } }, { install: none }), null);
+  const film = path.join(path.parse(ROOT).root, 'films', 'real');
+  assert.deepEqual(detect({ tool_name: 'Write', tool_input: { file_path: path.join(film, 'index.html'), content: '<div data-composition-id="main">' } }, { install: none }), { kind: 'code', path: film });
+});

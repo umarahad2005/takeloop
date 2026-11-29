@@ -11,6 +11,7 @@ import { HUB_DIR, DATA_DIR, HOME, DESKTOP, DOCUMENTS, isInside, idOf, norm } fro
 import { IS_WIN } from './platform.js';
 import { config } from './config.js';
 import { pagePart } from './page-hash.js';
+import { ensureSessionFilms } from './session-dir.js';
 export { pagePart };
 
 export const VIDEO_RE = /\.(mp4|mov|webm|mkv)$/i;
@@ -201,13 +202,22 @@ export function createAutoOpen(deps = {}) {
     return ret({ ok: true, accepted: true, film: dir, show: willShow }, work);
   }
 
-  return { adopt, autoOpen, recent: () => recent.slice(), lastShown };
+  // the films folder of an agent session (server/session-dir.js): { session: true, dir } or { session: false, why }
+  async function sessionFilms(cwd) {
+    const c = await dep('config'), baseDir = deps.baseDir ? deps.baseDir() : (await load()).baseDir();
+    return ensureSessionFilms(cwd, { config: c, saveConfig: await dep('saveConfig'), workspace: baseDir,
+      refuse: d => refuseRoot(d, { workspace: baseDir, ...(deps.guard || {}) }),
+      rescan: async () => { (await dep('scan'))({ soft: true }).catch(() => { }); } });
+  }
+
+  return { adopt, autoOpen, sessionFilms, recent: () => recent.slice(), lastShown };
 }
 
 export function routes(route, readBody, deps = {}) {
   const a = createAutoOpen(deps);
   route('POST', '/api/auto-open', async req => { const { done, ...r } = a.autoOpen(await readBody(req)); done.catch(() => { }); return r; });
   route('GET', '/api/auto-open', async () => ({ recent: a.recent() }));
+  route('POST', '/api/session-films', async req => { const b = await readBody(req); return a.sessionFilms(b?.cwd); });
   route('POST', '/api/adopt', async req => {
     const r = await a.adopt(await readBody(req));
     return { id: r.project.id, path: r.project.path, title: r.project.title || r.project.name, dir: r.dir, added: r.added };

@@ -192,9 +192,9 @@ The rail on the left holds every page; a film opens as tabs.
 - **Settings** — watched folders, workspace, render protection, encoders, agent name, the agent-activity switch, dictation and the optional parts found on this computer.
 
 ### Dictate notes
-Press and talk instead of typing. On the Review page, **hold D** (or press and hold the mic button by the note box): playback pauses, the note is pinned to that frame (or to the note you are drawing), and a strip over the video shows a level meter while you talk. Let go and the words land in the note box, added to anything already written, ready to edit and send with Enter. A short tap on D or the mic starts and stops recording instead, for anyone who cannot hold a key; Esc cancels. It works in live previews and rendered videos, canvas and HyperFrames films.
+Press and talk instead of typing. On the Review page, **hold D**, **hold Space inside a note box**, or press and hold the mic button: playback pauses, the note is pinned to that frame (or to the note you are drawing), and a strip over the video shows a level meter while you talk. **The words appear in the note box while you speak** (a quick pass with the small `base` model over what you said so far); let go and one accurate pass with your chosen model replaces them, added to anything already written, ready to edit and send with Enter. A short tap on Space in a note box still types a space. A short tap on D or the mic starts and stops recording instead, for anyone who cannot hold a key; Esc cancels. It works in live previews and rendered videos, canvas and HyperFrames films.
 
-Speech is turned into text **on this computer** by [faster-whisper](https://github.com/SYSTRAN/faster-whisper): install it once with `pip install faster-whisper` (Python 3.9+); the first note downloads the chosen model once (small, about 460 MB). TakeLoop keeps the model loaded between notes and lets it go after 5 idle minutes. whisper.cpp (`whisper-cli` with a ggml model) and the openai-whisper `whisper` command are used when they are installed instead. Settings → Dictation picks the engine, the model (base is faster, small is the default), the language (automatic, English, Urdu or any code; a fixed language is faster) and *Translate to English*. Without a local engine, Chrome and Edge can use their own speech recognition, which sends the audio to the browser vendor; the desktop window has none. Recordings are limited to 2 minutes and 25 MB and are deleted after transcription.
+Speech is turned into text **on this computer** by [faster-whisper](https://github.com/SYSTRAN/faster-whisper): install it once with `pip install faster-whisper` (Python 3.9+); the first note downloads the chosen model once (small, about 460 MB), plus `base` (about 140 MB) for the live words. TakeLoop keeps the model loaded between notes and lets it go after 5 idle minutes. whisper.cpp (`whisper-cli` with a ggml model) and the openai-whisper `whisper` command are used when they are installed instead. Settings → Dictation picks the engine, the model (base is faster, small is the default), the language (automatic, English, Urdu or any code; a fixed language is faster) and *Translate to English*. Without a local engine, Chrome and Edge can use their own speech recognition, which sends the audio to the browser vendor; the desktop window has none. Recordings are limited to 2 minutes and 25 MB and are deleted after transcription.
 
 The **agent drawer** opens from the agent pill in a film's top bar: the agent's status and current step, its open questions with clickable answers, the plan and its approval, and what it did last.
 
@@ -223,8 +223,29 @@ Built into the Node server, with no compiled helper:
   brand and formats, makes a new film folder and opens its live preview; edit a field later and the preview reloads.
   Any film can be saved as a template. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §8 and §9.
 
+### Batch videos from a CSV or Google Sheet
+Ten offers, ten videos: one template plus the rows of a CSV make one real film per row (live preview, notes and
+versions like any film), rendered one at a time through the queue.
+- **In TakeLoop:** Templates → *Batch from CSV* on a card. Paste the CSV, choose a `.csv` file or paste a Google Sheet
+  link (File → Share → Publish to web → *Comma-separated values*). Check the column → field mapping and the preview grid
+  (a frame per row; invalid rows are red: missing required value, text too long, a file or link that is not there),
+  set the output names (`{package}_{date}_{format}`) and formats, then *Create*. The batch page lists every row with
+  its status (no film yet, ready, invalid, stale, queued, rendering, done vN, failed): *Render all*, *Render selected*, *Re-render
+  stale*, *Cancel batch*. Finished videos also appear under their batch names in `<outputs>/batches/<batch>/`.
+
+  ![New batch: the example CSV's columns matched to the template's fields, a preview frame per row with its output name, and the names and formats step](docs/screenshots/batch-create.png)
+
+  ![A batch page: two rows rendered (done v1), two ready, the batch's template copy and its named outputs folder](docs/screenshots/batch-page.png)
+- **With your agent:** "make a promo video for each row of offers.csv with the promo-offer template" →
+  `tl_batch({action:"create", template, csvPath})` checks the rows and makes the films without rendering; "render
+  them" → `tl_batch({action:"render"})`. A note on any row film that asks for a design change: the agent fixes the
+  batch's own template copy once and calls `tl_batch({action:"rerender_stale"})`, which makes only the affected rows
+  again and re-renders only those.
+- An example CSV for the built-in promo template: [templates/gallery/promo-offer/batch-example.csv](templates/gallery/promo-offer/batch-example.csv).
+  Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §10.
+
 ### Agent tools (MCP)
-`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
+`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_batch`, `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
 
 ## Agent integrations
 Setup detects the installed agents. Select any of them with `--agents claude,codex,opencode` on every platform; legacy Windows `-Agents` spelling remains accepted. Each selected agent receives its own local MCP registration, the shared skill and, if you answer yes (recommended; `--global-rule yes|no`, a rerun keeps your answer), the marked review rule: every video the agent makes or changes is shown in TakeLoop for review. With Claude Code, setup also asks `--auto-open yes|no` (recommended yes) for TakeLoop's Claude Code hook (see [Every video opens in TakeLoop](#every-video-opens-in-takeloop)). Restart the selected agent after setup.
@@ -261,6 +282,10 @@ Whatever builds the video — HyperFrames, Remotion, a canvas film, an ffmpeg ed
 - **Films outside your folders.** When the video's folder is outside TakeLoop's watched folders, TakeLoop adds that film folder as a project folder (Settings → Folders lists it) and says so. It never adds a drive, your home folder, a top-level user folder (Desktop, Documents, Downloads …), a system folder or TakeLoop's own folders.
 
 Codex and OpenCode have no such hook here; they rely on the rule and the skill. Setup's hook entry is recognised by its path: updates refresh it, uninstall removes only it, other hooks stay as they are, and `settings.json` is backed up (`settings.json.takeloop-backup`) before each change.
+
+## Films stay with your project
+
+A film an agent makes goes in a `videos/` folder inside the project the session works in (its git repo, else its working folder): `my-app/videos/<film>/`, with its renders (`<film>_vN.mp4`) and export packs (`videos/_exports/`). TakeLoop watches that folder, and it does not copy those renders into the workspace's `outputs` folder. A session started in your home folder, a drive root or a system folder uses the workspace's `films` folder instead. Settings → **Save new films in the agent session's folder** switches back to always using the workspace.
 
 ## Stop the agent from TakeLoop
 A **Stop** button sits in the agent drawer's header, next to the agent pill in a film's top bar while the agent works or waits, and on each working or waiting session on the Now page. It asks "Stop Claude Code's task?" in the page; after you confirm it shows "Stop sent — Claude Code stops at its next step" and then "Stopped". TakeLoop cannot interrupt an agent mid-step: the request waits (up to 10 minutes) for the agent's next contact. A `tl_wait` that is open returns `STOPPED` at once, any other `tl_*` call answers `STOPPED` instead of acting, and with the Claude Code hook (`--auto-open yes` adds a `hooks.PreToolUse` entry for every tool) Claude Code's next tool call of that session is blocked and the turn ends. When the film has a render running, the drawer also shows that render's Stop.

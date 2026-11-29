@@ -12,6 +12,7 @@ import { DATA_DIR, timeSlice, idOf, readJson, writeJson, probe, flushProbeCache,
 import { filmMetaDir, FILM_DIRS, FILM_DIR_RE, isFilmDirName } from './compat.js';
 import { hyperframesFilmRoot, locateRuntime, HF_CHUNK_FRAMES } from './hyperframes.js';
 import { parseFormats, videoFormat } from './formats.js';
+import { isBatchDir } from './batch-shape.js';
 
 const JOINED = /\\render\\video(_[a-z0-9-]+)?\.mp4$/;   // on category()'s r (lower case, backslashes)
 const VIDEO = /\.(mp4|mov|webm|mkv)$/i, IMAGE = /\.(jpe?g|png|webp)$/i, AUDIO = /\.(wav|mp3|m4a|flac|aac|ogg)$/i;
@@ -278,6 +279,10 @@ const hiddenKeys = () => new Set((config().hiddenProjects || []).map(h => h.key)
 // what an empty card says
 const EMPTY = { studio: 'no render yet · live preview available', hyperframes: 'HyperFrames composition · no render yet · live preview available', hyperframesNoRuntime: 'HyperFrames composition · no render yet · needs the HyperFrames runtime on this PC (see Settings → HyperFrames path)', code: 'no video · has code (not rendered yet, or its video was deleted)', snipp: 'Snipp project · no video yet', started: 'new film · no code or video yet', notes: 'no video yet' };
 
+function batchRows(dir, batch, mk) {
+  let es = []; try { es = fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
+  return es.filter(e => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('_') && !SKIP_DIRS.has(e.name)).map(e => mk(path.join(dir, e.name), e.name, { batch }));
+}
 function projectsIn(root) {
   const out = []; const rp = root.path;
   // helper folders next to films (config.skipFolders): never projects unless they have their own render script
@@ -291,6 +296,9 @@ function projectsIn(root) {
     const p = path.join(rp, e.name);
     let inner = []; try { inner = fs.readdirSync(p); } catch { continue; }
     if (inner.length === 0) continue;
+    // a batch folder (server/batch.js: batch.json, its template copy in _template, one film folder per row): its rows
+    // are the films, the folder itself is not one (before the helper-folder names: a batch may be called "test")
+    if (root.type === 'container' && isBatchDir(p, inner)) { out.push(...batchRows(p, e.name, mk)); continue; }
     if (root.type === 'container' && skip.has(e.name.toLowerCase()) && !inner.some(f => /^render\.(m?js|py)$/.test(f))) continue;
     if (root.type !== 'media' && isStudio(p)) { out.push(...studioScenes(p, mk)); continue; }
     out.push(mk(p, e.name, root.type === 'media' ? { family: inner.some(f => /\.snipp$/i.test(f)) ? 'snipp' : 'media' } : {}));
@@ -334,7 +342,7 @@ const lc = p => norm(p);
 const wholeRoot = r => r.type === 'project' || (r.type !== 'media' && isStudio(r.path));
 // which part of a root a project lives in: its first folder below the root ('' = the root itself: loose media, whole roots)
 const keyIn = (rec, p) => rec.whole ? '' : casePath(path.relative(rec.root.path, p.path).split(/[\\/]/)[0] || '');
-const baseOf = p => JSON.stringify([p.path, p.group, p.groupFiles, p.studio, p.outDir, p.rootType, p.family]);
+const baseOf = p => JSON.stringify([p.path, p.group, p.groupFiles, p.studio, p.outDir, p.rootType, p.family, p.batch]);
 function watchRoot(root) {
   const rec = { w: null, root, whole: wholeRoot(root), full: true, all: false, dirty: new Set(), at: new Map() };
   const skipUnder = [outputsDir()].filter(Boolean).map(d => lc(d) + path.sep);
@@ -343,6 +351,8 @@ function watchRoot(root) {
     if (rec.all) return;
     const segs = casePath(name).split(/[\\/]/).filter(Boolean);
     if (segs.some(s => SKIP_DIRS.has(s))) return;
+    // a batch's own file (server/batch.js writes it per queued row and finished job): not a change to its row films
+    if (segs.length === 2 && /^batch\.json(\.tltmp)?$/i.test(segs[1])) return;
     const vh = segs.findIndex(isFilmDirName); if (vh >= 0 && (vh !== segs.length - 2 || !VH_KEEP.test(segs[vh + 1]))) return;
     const keys = rec.whole ? [''] : segs.length > 1 ? [segs[0]] : ['', segs[0]];
     if (keys.every(k => rec.dirty.has(k))) return;
@@ -459,7 +469,7 @@ export function dropProject(id) {
 
 export async function rescanProject(id) {
   const p = project(id); if (!p) return null;
-  const base = { id: p.id, name: p.name, path: p.path, root: p.root, rootType: p.rootType, family: p.rootType === 'media' || p.studio ? p.family : undefined, group: p.group, groupFiles: p.groupFiles, studio: p.studio, outDir: p.outDir };   // a studio scene keeps its out<name> folder (dropping it hid all its videos after every render job)
+  const base = { id: p.id, name: p.name, path: p.path, root: p.root, rootType: p.rootType, family: p.rootType === 'media' || p.studio ? p.family : undefined, group: p.group, groupFiles: p.groupFiles, studio: p.studio, outDir: p.outDir, ...(p.batch ? { batch: p.batch } : {}) };   // a studio scene keeps its out<name> folder (dropping it hid all its videos after every render job)
   const d = p.groupFiles ? await describeGroup(base) : await describe(base);
   flushProbeCache(); invalidateSource(p);
   if (described.has(id)) described.set(id, { d, base: described.get(id).base });   // a soft scan reuses this one

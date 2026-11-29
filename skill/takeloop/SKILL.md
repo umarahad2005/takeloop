@@ -24,7 +24,7 @@ unless the user asks for one (then use `tl_plan`, section 1).
 | `tl_check({project?, platform?, format?})` | Self-check before `tl_live`, no render: HyperFrames lint + check, blank/frozen frames, text in the platform's safe zones, loudness (−14 LUFS ±2), true peak (≤ −1 dBTP), clipping, length vs the platform limit. Checklist of pass / warn / fail / skip. Fix every fail, or tell the user why it stays. `platform`: ig-reels, ig-stories, ig-feed-4x5, ig-feed-1x1, tiktok, yt-shorts, fb-reels, yt-16x9 (default from the frame size). `format`: a film with formats checks its default format unless you name one; check each. |
 | `tl_live({project?, open?})` | Open the film in the live preview — it plays from its code, no render. Call it as soon as a new film plays, then `tl_wait`. |
 | `tl_open({page?})` | Open TakeLoop (its own desktop window when installed, else a browser window) or bring the open window to the front. When the user says "open TakeLoop", call this. `page`: a `#/…` page or a film (opens its review). |
-| `tl_workspace()` | Where this PC keeps its video work: the workspace, the films folder for new films, the outputs folder. Call it before creating a new film. |
+| `tl_workspace({folder?})` | Where to make a new film: by default `videos/` in this session's own project folder (its git repo, else the working folder; pass `folder` = your working folder), else the workspace's films folder. Call it before creating a new film. |
 | `tl_project({project?, set?})` | Find the project (folder / name / id; default: the working folder): status, versions, open notes, render recipe. `set` saves `title`, `status`, `render` (`env.DUR`, `workers`, `mux`), `formats` (see Formats). |
 | `tl_notes({project?})` | The user's open notes: time, frame, chunks, text, picture paths. Marks them "claude". `tl_wait` already gives you the notes the user sends; use this for a pasted message or to see all open notes. |
 | `tl_note_update({id, status:"fixed", reply})` | After fixing a note; reply = one sentence of what changed. |
@@ -34,6 +34,7 @@ unless the user asks for one (then use `tl_plan`, section 1).
 | `tl_cleanup()` | What can be cleaned up (the user approves it in TakeLoop; never delete yourself). |
 | `tl_export({project?, presets?, version?, cover?})` | Only when the user asks for posting files or an export: writes `<outputs>/<date>/<film>/` with one MP4 per platform (`ig-reels`, `tiktok`, `yt-shorts`, `yt-16x9`, `ig-feed-1x1`, `ig-feed-4x5`, `wa-status`, `master`; default ig-reels + yt-16x9 + master + the preset of each format's shape), `cover.jpg` (`cover:{t}` = second), `.srt` captions per `words*.json` language, `caption.md`, `CREDITS.md` and `export.json`. It never renders. Afterwards fill in `caption.md` (see "Export pack" below). |
 | `tl_brand({name?})` | Brand kits in `<workspace>/brands`: the list, or one in full (colours, Google Fonts, absolute logo paths, caption style, safe margins, pronunciation, music on/off, forbidden tags, plate rules). Read it before a branded film; never invent brand colours or fonts. |
+| `tl_batch({action, batch?, template?, csv?/csvPath?/csvUrl?, name?, mapping?, namePattern?, formats?, brand?, rows?, all?})` | `create`: one film per CSV row from a template (checks every row, does not render). `status`, `preview` (opens the batch page), `render` (`rows`: "all" or ids; one at a time as one queue group), `rerender_stale`, `set_rows`, `cancel`, `list`. See "Brands and templates". |
 | `tl_template({action, name?, vars?, brand?, formats?, title?, film?})` | `list`: the templates and their fields. `create`: a new film folder from template `name` with field `vars`, a `brand` and `formats`; it opens the live preview. `save_as`: turn the film folder `film` into the template `name`. See "Brands and templates". |
 | `tl_finish({project?, dryRun?})` | When the film is finished: what "Finish film" would tidy (as text). `dryRun:false` opens the Finish film dialog in TakeLoop; the user reviews and confirms there. It never removes anything itself. |
 
@@ -72,10 +73,11 @@ options (stills you saved in the film folder), not into the chat; collect the an
 
 ## 2. Build it as code
 
-1. Call `tl_workspace` and make the film's own folder in the films folder it names (`<workspace>/films/<name>`), even
-   when this chat runs in another folder: every film lives in the workspace, one folder per film, and nothing of one
-   film goes into another film's folder. Finished renders are collected in `<workspace>/outputs` by TakeLoop itself
-   (`tl_project` on any folder tells you whether TakeLoop sees it). Start from the template:
+1. Call `tl_workspace({folder: "<your working folder>"})` and make the film's own folder in the folder it names: by
+   default `<project>/videos/<name>` in the repo this session works in, so the film, its renders (`<film>_vN.mp4` in
+   the film folder) and its export packs stay next to the session's code; the workspace's films folder when the session
+   runs in the home folder, a drive root or a system folder, or when the user chose that in Settings. One folder per
+   film; nothing of one film goes into another film's folder (`tl_project` on any folder tells you whether TakeLoop sees it). Start from the template:
    copy `{{TAKELOOP_DIR}}/templates/new-film` (see its README) — or study `{{TAKELOOP_DIR}}/examples/hello-film`.
    For a HyperFrames composition follow section 2b instead.
 2. Follow the project contract (`{{TAKELOOP_DIR}}/docs/PROJECT-CONTRACT.md`). The essentials:
@@ -229,7 +231,14 @@ retry joins the running export.
   over an existing one) and opens its live preview. Change a field by editing the film's `vars.json`; change the look
   in its `index.html` / `compositions/`. The page reads `window.__vars` (merge it over its defaults). When the user
   asks to reuse a finished film, `tl_template({action:"save_as", film, name})`, then check its `template.json`.
-- Details: docs/PROJECT-CONTRACT.md "Brand kits" and "Templates" in the TakeLoop folder.
+- **Batches.** Many videos of one template from a spreadsheet (one per offer, product, date …):
+  `tl_batch({action:"create", template, csvPath|csv|csvUrl, namePattern, formats})`. It checks every row and makes one
+  film per valid row in `<films>/<batch>/`; report the invalid rows (with their problems) to the user, and never
+  render them. Show it with `tl_batch({action:"preview"})`; render only when asked (`action:"render"`, one at a time).
+  A note on a row film that is really about the design: fix the batch's own template copy (`_template`, the folder
+  `status` shows) ONCE, never each row film, then `tl_batch({action:"rerender_stale"})` re-makes and re-queues only
+  the affected rows. A wrong value in one row: `tl_batch({action:"set_rows", rows:[{id, values}]})`.
+- Details: docs/PROJECT-CONTRACT.md "Brand kits", "Templates" and "Batches" in the TakeLoop folder.
 
 ## What the user changes in TakeLoop without you
 A film's `tweaks.json` holds edits the user makes in TakeLoop: `sound` (levels, "Remove music", ducking),

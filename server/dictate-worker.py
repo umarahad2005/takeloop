@@ -45,7 +45,8 @@ def main():
             model = models.get(key)
             loaded = False
             if model is None:
-                models.clear()   # one model in memory at a time
+                while len(models) >= 2:   # the note's model and the live-text model; the oldest other one goes
+                    models.pop(next(iter(models)))
                 model = WhisperModel(key[0], device=key[1], compute_type=key[2])
                 models[key] = model
                 loaded = True

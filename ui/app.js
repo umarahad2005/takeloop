@@ -17,6 +17,8 @@ import { dictationSection } from './dictate-settings.js';
 import { typingIn, navigationHeld, navigateDecision } from './nav-hold.js';
 import { brandsPage } from './brands.js';
 import { templatesPage } from './templates.js';
+import { batchesPage } from './batch.js';
+import { groupActive, batchOfGroup } from './batch-view.js';
 import { initLeftovers, headline, ruleLine } from './leftovers.js';
 import { initUpdates, updateSettings } from './updates.js';
 import { workingFilms } from './activity-view.js';
@@ -189,7 +191,7 @@ function updateLive() {
 }
 
 // ---------- router
-const pages = { now: nowPage, skills: skillsPage, brands: brandsPage, templates: templatesPage, files: filesPage, plan: planPage, outputs: outputsPage, projects: projectsPage, p: projectPage, review: reviewPage, renders: rendersPage, disk: diskPage, settings: settingsPage };
+const pages = { now: nowPage, skills: skillsPage, brands: brandsPage, templates: templatesPage, batches: batchesPage, files: filesPage, plan: planPage, outputs: outputsPage, projects: projectsPage, p: projectPage, review: reviewPage, renders: rendersPage, disk: diskPage, settings: settingsPage };
 let cleanup = null, renderGen = 0;
 async function render() {
   await agentReady;
@@ -586,7 +588,7 @@ async function rendersPage(page) {
     if (hogs.length) live.append(h('div', { class: 'panel hogs' },
       h('b', {}, 'Programs using RAM: '), hogs.map((x, i) => [i ? ', ' : '', h('span', { class: x.bytes >= 3 * 1024 ** 3 ? 'red' : 'accent' }, `${x.name} ${GB(x.bytes)}`)]),
       h('div', { class: 'dim' }, 'Closing these while rendering can speed up the render and keep your computer responsive. On a 16 GB computer, an Android emulator alone can use 8 GB.')));
-    const rows = active.map(row => {
+    const trOf = row => {
       const r = row.native, j = row.job;
       const label = j?.projectName || r?.project || r?.cwd || 'Render';
       const session = j?.session?.title || r?.session?.title || '';
@@ -613,7 +615,12 @@ async function rendersPage(page) {
           ] : j ? [
             j.needsApproval ? h('button', { class: 'primary', title: `${agentName()} asked to run this command in the project folder. Run it only if you know what it does.`, onclick: async () => { if (await confirmBox('Run this command?', h('div', {}, h('p', {}, `${agentName()} asked TakeLoop to run this command in the folder of "` + label + '":'), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, j.cmd), h('p', { class: 'dim' }, 'A command can do anything on this computer. Approve it only if it is what you expected.')), 'Run it')) await api('/api/jobs/' + j.id + '/approve', { method: 'POST' }).catch(e => toast(e.message, true)); } }, 'Approve') : null,
             h('button', { class: 'danger', onclick: () => api('/api/jobs/' + j.id + '/cancel', { method: 'POST' }).catch(e => toast(e.message, true)) }, 'Cancel')] : null));
-    });
+    };
+    // a job group (a batch, server/batch.js): its renders together under one line with one Cancel for all of them
+    const { groups, loose } = groupActive(active);
+    const groupHead = g => { const b = batchOfGroup(g.group); return h('tr', { class: 'render-group' }, h('td', { colspan: 7 }, h('b', {}, g.label), h('span', { class: 'dim' }, ` · ${g.rows.length} render${g.rows.length === 1 ? '' : 's'}, one at a time`), b ? [' · ', h('a', { href: '#/batches/' + encodeURIComponent(b) }, 'Open batch')] : null),
+      h('td', { class: 'num render-controls' }, h('button', { class: 'danger', onclick: async () => { if (await confirmBox('Stop the whole group?', h('p', {}, `Every queued and running render of ${g.label} stops.`), 'Stop all')) await api('/api/jobs/group/' + encodeURIComponent(g.group) + '/cancel', { method: 'POST' }).catch(e => toast(e.message, true)); } }, 'Cancel group'))); };
+    const rows = [...groups.flatMap(g => [groupHead(g), ...g.rows.map(trOf)]), ...loose.map(trOf)];
     live.append(rows.length ? h('div', { class: 'panel active-render-table' }, h('table', { class: 't' },
       h('tr', {}, h('th', {}, 'Project / session'), h('th', {}, 'Running task'), h('th', {}, 'Progress'), h('th', { class: 'num' }, 'Elapsed'), h('th', { class: 'num' }, 'Estimated remaining'), h('th', { class: 'num' }, 'CPU'), h('th', { class: 'num' }, 'RAM'), h('th', {})), rows))
       : h('div', { class: 'empty' }, 'No renders are running.'));
@@ -841,6 +848,14 @@ async function settingsPage(page) {
   } });
   page.append(h('label', { class: 'check-row' }, autoBox, h('span', {}, h('b', {}, 'Open new videos from Claude automatically'),
     h('span', { class: 'dim' }, ' · When Claude Code renders or edits a video (with the hook setup adds), TakeLoop registers it as a new version and opens the film, at most once per film every 2 minutes. A film outside your folders is added as a project folder.'))));
+  // ---- where an agent session's new films go (server/session-dir.js); saved at once
+  const sessBox = h('input', { type: 'checkbox', checked: c.filmsLocation !== 'workspace', onchange: async e => {
+    const on = e.target.checked;
+    try { await api('/api/config', { method: 'POST', body: { filmsLocation: on ? 'session' : 'workspace' } }); c.filmsLocation = on ? 'session' : 'workspace'; toast(on ? 'New films go in the session\u2019s own project folder' : 'New films go in the workspace\u2019s films folder'); }
+    catch (err) { e.target.checked = !on; toast('Could not save: ' + err.message, true); }
+  } });
+  page.append(h('label', { class: 'check-row' }, sessBox, h('span', {}, h('b', {}, 'Save new films in the agent session\u2019s folder'),
+    h('span', { class: 'dim' }, ` · A film an agent makes goes in a ${c.sessionFilmsFolder || 'videos'} folder inside the project the session works in (its git repo, else its working folder), with its renders and export packs, instead of the workspace. A session in your home folder, a drive root or a system folder still uses the workspace.`))));
   // ---- render leftovers: the banner's question (server/leftovers.js) and when old chunks count; saved at once
   const saveNow = async (patch, ok, undo) => { try { await api('/api/config', { method: 'POST', body: patch }); toast(ok); } catch (err) { undo(); toast('Could not save: ' + err.message, true); } };
   const askBox = h('input', { type: 'checkbox', checked: c.autoCleanPrompt !== false, onchange: e => { const on = e.target.checked; saveNow({ autoCleanPrompt: on }, on ? 'TakeLoop will ask about render leftovers' : 'TakeLoop will no longer ask about render leftovers', () => { e.target.checked = !on; }); } });

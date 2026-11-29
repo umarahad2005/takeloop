@@ -38,7 +38,8 @@ Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not st
 | 5h | Update from GitHub: `TAKELOOP-UPDATE.cmd` / `takeloop-update.sh` / `install.mjs self-update` + in-app "update available" strip | ✅ merged (`50a6729`) | user request 2026-11-29 |
 | → | **v0.1 public release** | ⬜ | — |
 | 6 | Brand kits + templates | ✅ merged (`fa162c2`) | Brands + Templates pages, `tl_brand`, `tl_template`, demo brand, 3 starter templates; PROJECT-CONTRACT §8-9 |
-| 7 | Batch from CSV / Sheets | ⬜ | — |
+| 7 | Batch from CSV / Sheets | ✅ merged (`47c5422`) | Batches page (from Templates), `tl_batch`, queue job groups, stale rows + re-render affected; PROJECT-CONTRACT §10 |
+| 7a | Films stay with the project + live dictation | ✅ (`bed88d4`, `235fcb5`) | New films from an agent session go in `<repo>/videos` (renders and exports there too); dictation shows words while you speak; hold Space in a note box; the hook ignores `.test-tmp` |
 | 8 | Voice + captions (edge-tts / Piper / whisper, RTL Urdu) | ⬜ | — |
 | 9 | Sound: Openverse CC0, local SFX folders, Earshot, auto-SFX, beats | ⬜ | — |
 | 10 | Assets, team review pages, style memory, stats | ⬜ | — |

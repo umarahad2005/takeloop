@@ -2,7 +2,8 @@
 // which engine answers, how a press is read (hold = push-to-talk, tap = start/stop), recorder format, text joining.
 export const HOLD_MS = 350;          // a press at least this long is push-to-talk; a shorter one starts toggle mode
 export const MAX_SEC = 120;          // the hub refuses longer recordings (server/dictate.js MAX_SEC)
-export const KEY = 'd';              // V is the Note tool, Space is play / pause
+export const KEY = 'd';              // V is the Note tool, Space is play / pause (held inside a note box, Space dictates too)
+export const PARTIAL_MS = 700;       // how often the live text asks for the words heard so far (one request at a time)
 export const INSTALL_HINT = 'pip install faster-whisper';
 
 export const pressKind = heldMs => heldMs >= HOLD_MS ? 'hold' : 'tap';

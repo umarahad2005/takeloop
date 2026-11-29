@@ -62,8 +62,12 @@ export function recentVideos(dir, { now = Date.now(), depth = 3, max = 2000, sin
 }
 const fresh = (f, now) => { try { const st = fs.statSync(f); return st.isFile() && st.size > 0 && now - st.mtimeMs <= RECENT_MS; } catch { return false; } };
 const inside = (c, p) => { const a = path.resolve(c).toLowerCase(), b = path.resolve(p).toLowerCase(); return a === b || a.startsWith(b + path.sep); };
-// TakeLoop's own program folder (its examples, templates, UI) is never a film to open; its test scratch folder may be
-const ownFile = (f, install) => inside(f, install) && !inside(f, path.join(install, '.test-tmp'));
+// TakeLoop's own program folder (its examples, templates, UI) is never a film to open. Neither is a developer's scratch
+// folder (a `.test-tmp` anywhere: test hubs, worktrees, agents testing TakeLoop itself), so tests and workflows never
+// land in the real install's catalog. Only this hook's own `.test-tmp` is allowed (its unit tests use it).
+const SCRATCH = /[\\/]\.test-tmp([\\/]|$)/i;
+const ownFile = (f, install) => (inside(f, install) && !inside(f, path.join(install, '.test-tmp')))
+  || (SCRATCH.test(path.resolve(f)) && !inside(f, path.join(INSTALL, '.test-tmp')));
 
 // a render.js alone says little (web apps, report generators and game tools have one too): its folder is a video project
 // only when the script talks about frames on the way to a film (puppeteer, ffmpeg, chunks, renderOut), the folder's

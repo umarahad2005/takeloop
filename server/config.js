@@ -87,6 +87,10 @@ export const DEFAULTS = (base = baseDir()) => ({
   window: 'auto',
   // a video an agent made or changed opens in TakeLoop by itself (the Claude Code hook → POST /api/auto-open, server/autoopen.js)
   autoOpen: true,
+  // where a film an agent session makes goes (server/session-dir.js): 'session' = a videos/ folder in the session's own
+  // project folder (its git repo, else its working folder); 'workspace' = the workspace's films folder
+  filmsLocation: 'session',
+  sessionFilmsFolder: 'videos',
   // render leftovers (server/leftovers.js): ask about them by itself (a banner, nothing moves without a click), not below
   // autoCleanMinMB; render chunks of a film not rendered for chunkDays count as leftovers (janitor rule staleChunks)
   autoCleanPrompt: true,
@@ -123,6 +127,8 @@ function normalise(c, port) {
   c.agentActivity = c.agentActivity !== false;
   c.window = ['auto', 'desktop', 'browser'].includes(c.window) ? c.window : 'auto';
   c.autoOpen = c.autoOpen !== false;
+  c.filmsLocation = c.filmsLocation === 'workspace' ? 'workspace' : 'session';
+  c.sessionFilmsFolder = typeof c.sessionFilmsFolder === 'string' && /^[\w][\w .-]{0,63}$/.test(c.sessionFilmsFolder.trim()) && !/^\.+$/.test(c.sessionFilmsFolder.trim()) ? c.sessionFilmsFolder.trim() : 'videos';
   const hf = c.hyperframes && typeof c.hyperframes === 'object' && !Array.isArray(c.hyperframes) ? c.hyperframes : {};
   c.hyperframes = { ...hf, runtimeDir: typeof hf.runtimeDir === 'string' && hf.runtimeDir.trim() ? hf.runtimeDir.trim() : null };
   c.dictation = dictationSettings(c.dictation);

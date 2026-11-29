@@ -17,6 +17,8 @@ import { recyclePaths } from './janitor.js';
 import { vhDir } from './notes.js';
 import { outputsDir } from './ciktilar-dir.js';
 import { DATA_DIR, readJson, writeJson, isInside, norm } from './util.js';
+import { config } from './config.js';
+import { inSessionRoot } from './session-dir.js';
 
 const IDX = path.join(DATA_DIR, 'ciktilar.json');
 let idx = null;
@@ -59,6 +61,7 @@ export function tidy() {
 export function linkOutput(file, { title, v, kind, when } = {}) {
   try {
     if (!file || !fs.existsSync(file)) return null;
+    if (inSessionRoot(file, config().roots)) return null;   // a film in an agent session's videos/ folder: its renders stay there only
     const I = load(), k = key(file), id = fid(file);
     const prev = I[k];
     if (prev && fs.existsSync(prev.link) && (prev.mode === 'copy' || fid(prev.link) === id)) return prev.link;   // already there

@@ -1,19 +1,24 @@
-// Note dictation on the review page: hold D (or the mic button) and talk; release → the hub transcribes it on this PC
-// (POST /api/dictate, server/dictate.js) and the text lands in the note box. A short tap starts toggle mode (tap again
+// Note dictation on the review page: hold D (or the mic button, or Space inside a note box) and talk. The words show in
+// the note box while you speak (a rough pass over the recording so far, POST /api/dictate?partial=1, every moment);
+// release → one accurate pass on this PC (POST /api/dictate, server/dictate.js) replaces them. A short tap starts toggle mode (tap again
 // to stop) for anyone who cannot hold a key. Esc cancels. Without a local engine, Chrome / Edge can use their own
 // speech recognition when Settings allows it. Pure logic: ui/review/dictate-core.js.
 import { h, toast, confirmBox } from '../app.js';
 import { icon } from '../icons.js';
-import { HOLD_MS, MAX_SEC, KEY, pressKind, pickMime, chooseEngine, noEngineText, speechLang, levelOf, clock, errorText } from './dictate-core.js';
+import { HOLD_MS, MAX_SEC, KEY, PARTIAL_MS, pressKind, pickMime, chooseEngine, noEngineText, speechLang, levelOf, clock, errorText, appendText } from './dictate-core.js';
 
 // ctx: begin() → the draft to write into (pauses, pins the note to the frame), insert(draft, text), host() → where the
-// recording strip goes (the video area)
+// recording strip goes (the video area), setText(draft, fullText, final) → shows the note text as it is heard (optional)
 export function createDictation(ctx) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
   const env = { speech: !!SR, electron: /Electron\//.test(navigator.userAgent) };
   let status = null, statusAt = 0, statusP = null;
   let state = 'idle', mode = 'hold', pressAt = 0, pressing = false, stopWhenReady = false, cancelled = false, session = 0;
   let draft = null, stream = null, rec = null, chunks = [], sr = null, srText = '', srInterim = '', audio = null, raf = 0, t0 = 0, tick = 0;
+  let base = '', liveText = '', liveShown = false, partialTimer = 0, partialBusy = false, partialSize = 0;
+  // the words heard so far, written into the note box after what it already held
+  const showLive = text => { liveText = String(text || '').trim(); if (!draft || !ctx.setText) return; ctx.setText(draft, appendText(base, liveText), false); liveShown = true; };
+  const restoreBase = d => { if (liveShown && d && ctx.setText) ctx.setText(d, base, false); liveShown = false; };
   const buttons = new Set();
 
   // ---------- the strip over the video: level meter, time, what to do next
@@ -50,17 +55,20 @@ export function createDictation(ctx) {
     if (state === 'starting') { label.textContent = 'Starting the microphone…'; tip.textContent = ''; }
     else if (state === 'recording') {
       label.textContent = 'Listening';
-      tip.textContent = srInterim || srText ? '«' + (srText + ' ' + srInterim).trim().slice(-80) + '»'
-        : mode === 'toggle' ? `${KEY.toUpperCase()} or the mic again to stop · Esc cancels` : `release ${KEY.toUpperCase()} to transcribe · Esc cancels`;
+      const heard = (srText + ' ' + srInterim).trim() || liveText;
+      tip.textContent = heard ? '«' + heard.slice(-80) + '»'
+        : mode === 'toggle' ? `${keyName} or the mic again to stop · Esc cancels` : `release ${keyName} to transcribe · Esc cancels`;
     } else if (state === 'transcribing') { label.textContent = 'Transcribing…'; tip.textContent = 'Esc cancels'; time.textContent = ''; }
     dot.replaceChildren(state === 'transcribing' ? icon('spin', { cls: 'spin' }) : '');
   }
 
   // ---------- pressing: hold = push-to-talk, tap = toggle
-  function press() {
+  // held: the key was already held HOLD_MS before this call (Space in a note box), so its release always stops
+  let keyName = KEY.toUpperCase();
+  function press({ held = false, key = KEY.toUpperCase() } = {}) {
     if (state === 'recording' && mode === 'toggle') { pressing = false; stop(); return true; }
     if (state !== 'idle') return true;
-    pressing = true; pressAt = performance.now(); mode = 'hold'; stopWhenReady = false;
+    keyName = key; pressing = true; pressAt = performance.now() - (held ? HOLD_MS : 0); mode = 'hold'; stopWhenReady = false;
     start();
     return true;
   }
@@ -84,7 +92,7 @@ export function createDictation(ctx) {
       else confirmBox('Dictation is not set up', h('div', {}, noEngineText(s, env).map(t => h('p', {}, t))), 'OK');
       return;
     }
-    draft = ctx.begin();
+    draft = ctx.begin(); base = draft?.text || ''; liveText = ''; liveShown = false;
     if (eng === 'browser') return startBrowser();
     fetch('/api/dictate/warm', { method: 'POST' }).catch(() => { });   // the model loads while you talk
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }); }
@@ -98,6 +106,29 @@ export function createDictation(ctx) {
     rec.start(250);
     meterOn(stream);
     recording();
+    if (status?.local?.kind === 'faster-whisper' && ctx.setText) partials(my);
+  }
+  // live text: the recording so far, again and again while it grows (one request at a time; the hub answers busy while a
+  // note is being transcribed)
+  function partials(my) {
+    clearTimeout(partialTimer); partialSize = 0;
+    const loop = () => { partialTimer = setTimeout(async () => {
+      if (my !== session || cancelled || state !== 'recording') return;
+      const size = chunks.reduce((n, c) => n + c.size, 0);
+      if (!partialBusy && size > partialSize + 2000) {
+        partialBusy = true; partialSize = size;
+        const blob = new Blob(chunks, { type: rec?.mimeType || 'audio/webm' });
+        try {
+          const r = await fetch('/api/dictate?partial=1', { method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob });
+          const b = await r.json().catch(() => ({}));
+          if (my === session && !cancelled && state === 'recording' && r.ok && typeof b.text === 'string' && b.text.trim()) { showLive(b.text); draw(); }
+          if (b.unsupported) return;
+        } catch { }
+        partialBusy = false;
+      }
+      loop();
+    }, PARTIAL_MS); };
+    loop();
   }
   function startBrowser() {
     srText = ''; srInterim = '';
@@ -107,14 +138,14 @@ export function createDictation(ctx) {
     sr.onresult = e => {
       let interim = '';
       for (let i = e.resultIndex; i < e.results.length; i++) { const r = e.results[i]; if (r.isFinal) srText = (srText + ' ' + r[0].transcript).trim(); else interim += r[0].transcript; }
-      srInterim = interim.trim(); draw();
+      srInterim = interim.trim(); showLive((srText + ' ' + srInterim).trim()); draw();
     };
     sr.onerror = e => { if (e.error !== 'aborted' && e.error !== 'no-speech') toast('Browser speech recognition: ' + e.error + (e.error === 'network' ? ' (no speech service reachable; install faster-whisper for dictation on this computer)' : ''), true); };
     sr.onend = () => {
       if (state === 'idle' || cancelled) return;
-      const text = (srText + ' ' + srInterim).trim(); const d = draft;
+      const text = (srText + ' ' + srInterim).trim(); const d = draft, b0 = base, shown = liveShown;
       finish();
-      if (text) ctx.insert(d, text); else toast('Nothing was heard.');
+      if (text) put(d, text, b0, shown); else { if (shown && ctx.setText) ctx.setText(d, b0, false); toast('Nothing was heard.'); }
     };
     try { sr.start(); } catch (e) { finish(); toast('Browser speech recognition could not start: ' + e.message, true); return; }
     recording();
@@ -144,7 +175,8 @@ export function createDictation(ctx) {
     if (state !== 'recording') return;
     clearInterval(tick);
     if (sr) { try { sr.stop(); } catch { } state = 'transcribing'; draw(); return; }   // onend inserts the text
-    const r = rec, d = draft, my = session, gone = () => my !== session || cancelled;
+    const r = rec, d = draft, my = session, gone = () => my !== session || cancelled, b0 = base;
+    clearTimeout(partialTimer);
     state = 'transcribing'; draw();
     r.onstop = async () => {
       const blob = new Blob(chunks, { type: r.mimeType || 'audio/webm' });
@@ -154,16 +186,22 @@ export function createDictation(ctx) {
         const res = await fetch('/api/dictate', { method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob });
         const body = await res.json().catch(() => ({}));
         if (gone()) return;
+        const shown = liveShown;
         finish();
-        if (!res.ok) { toast(errorText(body, res.status), true); return; }
-        if (!(body.text || '').trim()) { toast('Nothing was heard.'); return; }
-        ctx.insert(d, body.text);
+        if (!res.ok) { toast(errorText(body, res.status), true); return; }   // the live words stay: better than nothing
+        if (!(body.text || '').trim()) { if (shown && ctx.setText) ctx.setText(d, b0, false); toast('Nothing was heard.'); return; }
+        put(d, body.text, b0, shown);
       } catch (e) { if (!gone()) { finish(); toast('Transcription failed: ' + e.message, true); } }
     };
     try { r.stop(); } catch { r.onstop(); }
   }
+  // the final text: replaces the live words (after what the box held before), else is added like before
+  function put(d, text, b0, shown) {
+    if (ctx.setText && (shown || ctx.setText.length)) ctx.setText(d, appendText(b0, text), true, text); else ctx.insert(d, text);
+  }
   function cancel(quiet = false) {
     if (state === 'idle') return false;
+    restoreBase(draft);
     cancelled = true; pressing = false; session++;
     try { sr?.abort(); } catch { }
     try { if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); } } catch { }
@@ -171,13 +209,13 @@ export function createDictation(ctx) {
     return true;
   }
   function cleanup(all = true) {
-    cancelAnimationFrame(raf); raf = 0; clearInterval(tick);
+    cancelAnimationFrame(raf); raf = 0; clearInterval(tick); clearTimeout(partialTimer); partialBusy = false;
     try { stream?.getTracks().forEach(t => t.stop()); } catch { }
     try { audio?.close(); } catch { }
     stream = null; audio = null; rec = null; chunks = all ? [] : chunks;
     fill.style.transform = 'scaleX(0)';
   }
-  function finish() { cleanup(); sr = null; state = 'idle'; draft = null; srText = ''; srInterim = ''; draw(); }
+  function finish() { cleanup(); sr = null; state = 'idle'; draft = null; srText = ''; srInterim = ''; liveText = ''; liveShown = false; base = ''; draw(); }
 
   // ---------- keys: D comes from the review page's key handler (so text fields, Ctrl and the fix tour keep theirs);
   // its release, Esc and the auto-repeat are caught here first, whatever has the focus
@@ -211,10 +249,32 @@ export function createDictation(ctx) {
     buttons.add(b); draw();
     return b;
   }
+  // hold Space inside a note box: dictation (hold mode) after HOLD_MS; a shorter tap is Space as before (onTap, default:
+  // type a space). Auto-repeat while held is swallowed, so no row of spaces lands in the note.
+  function spaceHold(el, { onTap = null } = {}) {
+    let timer = 0, down = false, started = false;
+    const plain = e => e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing;
+    const typeSpace = () => { try { el.setRangeText(' ', el.selectionStart, el.selectionEnd, 'end'); el.dispatchEvent(new Event('input', { bubbles: true })); } catch { } };
+    el.addEventListener('keydown', e => {
+      if (!plain(e)) return;
+      if (down || started) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (state !== 'idle' || e.repeat) return;
+      down = true; e.preventDefault(); e.stopImmediatePropagation();
+      timer = setTimeout(() => { timer = 0; if (!down) return; started = true; press({ held: true, key: 'Space' }); }, HOLD_MS);
+    }, true);
+    const up = () => {
+      if (!down) return;
+      down = false;
+      if (timer) { clearTimeout(timer); timer = 0; if (!onTap || onTap() === false) typeSpace(); return; }
+      if (started) { started = false; release(); }
+    };
+    el.addEventListener('keyup', e => { if (e.key === ' ' && down) { e.preventDefault(); e.stopImmediatePropagation(); up(); } }, true);
+    el.addEventListener('blur', () => { if (timer) { clearTimeout(timer); timer = 0; down = false; } else up(); });
+  }
   function destroy() {
     if (state !== 'idle') { cancelled = true; try { sr?.abort(); } catch { } try { if (rec && rec.state !== 'inactive') { rec.onstop = null; rec.stop(); } } catch { } cleanup(); }
     window.removeEventListener('keydown', onDownCapture, true); window.removeEventListener('keyup', onUpCapture, true); window.removeEventListener('blur', onBlur);
     strip.remove(); buttons.clear();
   }
-  return { button, keyDown, cancel, destroy, refresh: () => getStatus(true), state: () => state };
+  return { button, keyDown, spaceHold, cancel, destroy, refresh: () => getStatus(true), state: () => state };
 }

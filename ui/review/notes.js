@@ -103,6 +103,7 @@ export function createNotesPanel(ctx) {
     const rangeBox = h('div', { class: 'rbox' }, h('div', { class: 'rrow' }, 'frame', inA, '→', inB, rangeLen),
       h('div', { class: 'row' }, nowA, nowB, h('span', { class: 'dim', style: { fontSize: '11.5px' } }, 'seek to a frame, then click now · or use I / O')));
     const text = h('textarea', { placeholder: 'What is wrong, and how should it look? (e.g. the sign is floating; place it against the wall)', onkeydown: e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); save(); } if (e.key === 'Escape') { e.preventDefault(); text.blur(); } } });
+    ctx.spaceHold?.(text);   // hold Space here = dictate (ui/review/dictate.js); a tap types a space
     text.value = d.text || ''; text.oninput = () => { d.text = text.value; };
     const head = h('div', { class: 'rv2-chead' }), back = h('button', { class: 'ghost', onclick: () => ctx.gotoDraft() }, 'Return to this frame');
     const shapesInfo = h('span', { class: 'dim' });

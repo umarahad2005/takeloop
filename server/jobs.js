@@ -1,6 +1,8 @@
 // Render queue: one render at a time on this computer (also waits while a render started elsewhere is running).
 // Partial renders re-render only the chunks a note touches, concatenate the film again, put the previous
 // final's audio back on, and register the result as a new version with the seconds that changed.
+// Job groups (a batch, server/batch.js): jobs with the same `group` run strictly one after another, whatever
+// maxParallelRenders says, the Renders page shows them together, and cancelGroup stops all of them at once.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -185,6 +187,7 @@ async function createOne(p, body) {
   const job = { id: 'j' + Date.now().toString(36) + '-' + randomUUID().slice(0, 8), project: p.id, projectName: p.title || p.name, path: p.path, mode, state: 'queued', createdAt: now(), session: body.session || null, notes: body.notes || [], env: { ...rc.env, ...(body.env || {}) }, workers, progress: 0 };
   if (fmt) { job.format = fmt; job.formatLabel = `${fmt} ${rc.format.w}x${rc.format.h}`; }
   if (promoted) job.promoted = promoted;
+  if (body.group) { job.group = String(body.group).slice(0, 80); if (body.groupLabel) job.groupLabel = String(body.groupLabel).slice(0, 120); if (body.groupItem) job.groupItem = String(body.groupItem).slice(0, 40); }
   if (mode === 'partial') {
     if (p.studio && !rc.chunkSec) throw Object.assign(new Error(`This 3D scene has no chunked render yet (out\\${p.name}\\render\\manifest.json). Render it in full once first: tl_render({mode:"full"}) or node make.mjs ${p.name}.`), { code: 400 });
     if (!p.studio && ((p.family !== 'A' && !rc.hfTemplate) || !rc.chunkSec)) throw Object.assign(new Error(`Partial renders need a chunked render script (family A, see docs/PROJECT-CONTRACT.md) or a 3D studio scene; this project is "${p.family}". Use mode:"full", or mode:"command" with your own command.`), { code: 400 });
@@ -245,7 +248,8 @@ async function pump() {
     while (true) {
       const running = executing.size;
       const filmBusy = j => [...executing].some(x => get(x)?.project === j.project);   // never two jobs of one film at once (formats share render/preview and the mix)
-      const next = jobs.find(j => j.state === 'queued' && !j.needsApproval && !filmBusy(j));
+      const groupBusy = j => !!j.group && [...executing].some(x => get(x)?.group === j.group);   // a group (batch) renders one job at a time
+      const next = jobs.find(j => j.state === 'queued' && !j.needsApproval && !filmBusy(j) && !groupBusy(j));
       if (!next || running >= (config().maxParallelRenders || 1)) break;
       const other = busyElsewhere() || hold?.() || null;   // hold: an export pack's ffmpeg step (export.js) finishes first
       if (other) { if (next.waiting !== other) { next.waiting = other; emit('waiting', next); } if (!waitTimer) waitTimer = setTimeout(() => { waitTimer = null; pump(); }, 5000); break; }
@@ -571,6 +575,17 @@ export function cancel(id) {
   j.state = 'cancelled'; j.finishedAt = now(); emit('cancelled', j); return true;
 }
 
+// every queued and running job of a group (a batch): the queued ones first, so none of them starts while the running
+// one is stopped. Returns how many were cancelled.
+export function cancelGroup(group) {
+  if (!group) return 0;
+  const mine = jobs.filter(j => j.group === group && ['queued', 'running'].includes(j.state));
+  let n = 0;
+  for (const j of mine.filter(j => j.state === 'queued')) if (cancel(j.id)) n++;
+  for (const j of mine.filter(j => j.state === 'running')) if (cancel(j.id)) n++;
+  return n;
+}
+
 // a job that was running when the hub stopped is put back at the front of the queue
 export function resume() {
   for (const j of jobs) if (j.state === 'running') { j.state = 'queued'; j.note = 'the hub restarted; queued again'; }
@@ -629,6 +644,7 @@ export function routes(route, readBody) {
   route('GET', '/api/jobs', () => list());
   route('GET', '/api/jobs/:id', async (req, url, { id }) => { const w = +(url.searchParams.get('wait') || 0); const j = w ? await wait(id, Math.min(w, 900)) : get(id); if (!j) throw Object.assign(new Error('Job not found'), { code: 404 }); return j; });
   route('POST', '/api/jobs/:id/cancel', (req, url, { id }) => ({ ok: cancel(id) }));
+  route('POST', '/api/jobs/group/:group/cancel', (req, url, { group }) => { let g = group; try { g = decodeURIComponent(group); } catch { } const n = cancelGroup(g); return { ok: n > 0, cancelled: n }; });
   route('POST', '/api/jobs/:id/approve', (req, url, { id }) => ({ ok: approve(id) }));
   route('GET', '/api/project/:id/recipe', async (req, url, { id }) => { const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 }); return recipe(p, url.searchParams.get('format') || null); });
   route('POST', '/api/project/:id/version', async (req, url, { id }) => {

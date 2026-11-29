@@ -26,7 +26,7 @@ function pick(name) {
 }
 // where the copy goes: the first enabled container root, else the default films folder (added as a root)
 function target() {
-  const r = (config().roots || []).find(x => x.enabled !== false && x.type === 'container' && fs.existsSync(x.path));
+  const r = (config().roots || []).find(x => x.enabled !== false && x.type === 'container' && !x.session && fs.existsSync(x.path));   // a session's videos/ folder is not the workspace
   return r ? r.path : defaultFilmsDir();
 }
 function one(name, dir) {

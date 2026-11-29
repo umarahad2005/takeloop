@@ -106,7 +106,10 @@ input[type=range] { accent-color: var(--accent); }
 .rail-thumb .i { width: 14px; height: 14px; }
 .rail-film.on .rail-thumb { box-shadow: 0 0 0 2px var(--accent); color: var(--accent); }
 
-.shell { display: grid; grid-template-rows: 52px auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+/* rows: top bar, the update strip (ui/updates.js, may be absent), the notices banner, the page: the page always takes the last row,
+   so a short page never leaves the free height to a notice row */
+.shell { display: grid; grid-template-rows: 52px auto auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.shell > .main { grid-row: -2 / -1; }
 .topbar { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px; border-bottom: 1px solid var(--line); background: var(--s0); min-width: 0; }
 .tb-left { min-width: 0; display: flex; align-items: center; flex: 0 1 auto; }
 .tb-page { font-weight: 650; font-size: 14px; white-space: nowrap; }

@@ -32,6 +32,8 @@ function defaults() {
   return {
     async tools() { const { TOOLS } = await import('./util.js'); return { ffmpeg: TOOLS.ffmpeg, ffprobe: TOOLS.ffprobe }; },
     async outputsDir() { const { outputsDir } = await import('./ciktilar-dir.js'); return outputsDir(); },
+    // a film in an agent session's videos/ folder (server/session-dir.js) exports next to it: <videos>/_exports
+    async sessionExports(p) { const [{ config }, { sessionRootOf }] = await Promise.all([import('./config.js'), import('./session-dir.js')]); const r = sessionRootOf(p.path, config().roots); return r ? path.join(r, '_exports') : null; },
     async metaDir(p) { const { vhDir } = await import('./notes.js'); return vhDir(p); },
     // what keeps an ffmpeg step from starting: a render running, or one queued that can start (a custom command
     // waiting for the user's approval does not count: it may wait for hours)
@@ -361,7 +363,7 @@ async function runExport(p, st, presets, opts) {
   await step(st, 'reading the videos', async () => { for (const { src } of plan) if (!facts.has(src.rel)) facts.set(src.rel, await probe(ffprobe, abs(src.rel))); });
 
   const title = clean(p.title || p.name);
-  const dir = claimFolder(path.join(await D().outputsDir(), dayOf(D().now())), title);
+  const dir = claimFolder(path.join((D().sessionExports && await D().sessionExports(p)) || await D().outputsDir(), dayOf(D().now())), title);
   st.dir = dir; emit(st);
   const manifest = { version: 1, app: 'takeloop', project: p.id, title: p.title || p.name, film: p.path, createdAt: st.startedAt, formats, presets: [], cover: null, captions: [], caption: 'caption.md', credits: null, warnings: st.warnings };
   const warn = s => { st.warnings.push(s); };
