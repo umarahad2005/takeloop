@@ -4,7 +4,10 @@
 //    which registers it and opens the film (POST /api/auto-open, server/autoopen.js). Cheap first: most tool calls leave
 //    after one regular expression; the network gets 1.5 s at most.
 //  - PreToolUse on every tool: when the user pressed Stop in TakeLoop for this session (server/stop.js), print the hook
-//    answer that stops Claude Code (once). The hub gets 300 ms; no hub = allow.
+//    answer that stops Claude Code (once). The hub gets 300 ms; no hub = allow. A tl_* call that names a film (MCP or the
+//    CLI through the shell) also tells the hub this session works on that film (server/nudge.js).
+//  - Stop / UserPromptSubmit / PostToolUse: notes the user sent from TakeLoop while no tl_wait listens are told to the
+//    session that owns the film (Stop: block once with "call tl_wait"; otherwise added context). Each is told once.
 // Silent otherwise: prints nothing, always exits 0, never starts the hub. No dependencies; never imports server code.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -160,13 +163,61 @@ export async function checkStop(payload, { env = process.env, fetchFn = fetch, t
   } catch { return null; }   // no hub or too slow: never block
 }
 
+// ---------- notes waiting for this session (server/nudge.js)
+// the film a tl_* call names: an MCP call's project, or `… cli.js tl_x "{\"project\":…}"` through the shell
+const TL_MCP = /^mcp__takeloop__tl_\w+$/;
+export function boundFilm(payload) {
+  const name = String(payload?.tool_name || ''), input = payload?.tool_input || {};
+  if (TL_MCP.test(name)) return typeof input.project === 'string' && input.project.trim() ? input.project.trim() : null;
+  if (!/^(Bash|PowerShell)$/.test(name) || typeof input.command !== 'string' || !/cli\.js["']?\s+tl_\w+/.test(input.command)) return null;
+  const m = /project\\*["']?\s*:\s*\\*["']((?:(?!\\*["']).)+)/.exec(input.command);
+  return m ? m[1].replace(/\\\\/g, '\\') : null;
+}
+export async function bindFilm(payload, { env = process.env, fetchFn = fetch, timeoutMs = 300 } = {}) {
+  const project = boundFilm(payload), session = typeof payload?.session_id === 'string' ? payload.session_id : '';
+  if (!project || !session) return false;
+  try {
+    const r = await fetchFn(`http://127.0.0.1:${settings(env).port}/api/agent/bind`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, project, cwd: typeof payload.cwd === 'string' ? payload.cwd : null }), signal: AbortSignal.timeout(timeoutMs) });
+    return r.ok;
+  } catch { return false; }
+}
+// the hub lists the sessions it has something to tell in <data>/agent-inbox.json: not listed = no request at all
+export function inboxMaybe(session, env = process.env, install = INSTALL) {
+  let j = null; try { j = JSON.parse(fs.readFileSync(path.join(env.TAKELOOP_DATA_DIR || path.join(install, 'data'), 'agent-inbox.json'), 'utf8')); } catch { return false; }
+  return Array.isArray(j?.sessions) && j.sessions.includes(session);
+}
+// the hook answer for this event, or null. Stop: block the end of the turn once (never again while Claude Code is already
+// continuing because of a Stop hook); the others add context the agent reads.
+export function nudgeOutput(event, text) {
+  if (!text) return null;
+  if (event === 'Stop') return { decision: 'block', reason: text };
+  if (event === 'UserPromptSubmit' || event === 'PostToolUse') return { hookSpecificOutput: { hookEventName: event, additionalContext: text } };
+  return null;
+}
+export async function checkInbox(payload, { env = process.env, fetchFn = fetch, timeoutMs = 400 } = {}) {
+  const event = payload?.hook_event_name, session = typeof payload?.session_id === 'string' ? payload.session_id : '';
+  if (!session || !['Stop', 'UserPromptSubmit', 'PostToolUse'].includes(event)) return null;
+  if (event === 'Stop' && payload.stop_hook_active) return null;
+  if (!inboxMaybe(session, env)) return null;
+  try {
+    const r = await fetchFn(`http://127.0.0.1:${settings(env).port}/api/agent/inbox/take`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, event }), signal: AbortSignal.timeout(timeoutMs) });
+    const j = r.ok ? await r.json().catch(() => null) : null;
+    return nudgeOutput(event, j?.text || null);
+  } catch { return null; }
+}
+
 export async function main({ write = s => new Promise(r => process.stdout.write(s, r)) } = {}) {
   try {
     const text = await readStdin(); let payload = null; try { payload = JSON.parse(text); } catch { return; }
+    const event = payload?.hook_event_name;
+    if (event === 'Stop' || event === 'UserPromptSubmit') { const out = await checkInbox(payload); if (out) await write(JSON.stringify(out)); return; }
     // Claude Code names the event in every hook input; a payload without it and without a tool result is a PreToolUse
-    if (payload?.hook_event_name === 'PreToolUse' || (payload && !payload.hook_event_name && !('tool_response' in payload))) { const out = await checkStop(payload); if (out) await write(JSON.stringify(out)); return; }
-    const found = detect(payload); if (!found) return;
-    await notify(found, payload);
+    if (event === 'PreToolUse' || (payload && !event && !('tool_response' in payload))) {
+      const out = await checkStop(payload); if (out) { await write(JSON.stringify(out)); return; }
+      await bindFilm(payload); return;
+    }
+    const found = detect(payload); if (found) await notify(found, payload);
+    const out = await checkInbox(payload); if (out) await write(JSON.stringify(out));
   } catch { }
 }
 

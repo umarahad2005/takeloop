@@ -49,6 +49,7 @@ import { createDictation } from './dictate.js';
 import { createVoice } from './voice/index.js';
 import * as autoOpen from './autoopen.js';
 import * as stopApi from './stop.js';
+import * as nudgeApi from './nudge.js';
 import { createUpdates, gitRunner, launchSelfUpdate } from './updates.js';
 import * as brands from './brands.js';
 import * as templates from './templates.js';
@@ -568,8 +569,21 @@ channel.routes(route, readBody, { project, fileFor: p => live.liveCapable(p) ? '
 // a note being written turn the jump into a "New video ready" toast
 autoOpen.routes(route, readBody, { show: async (hash, info) => (await showPage(hash, { auto: { film: String(info?.film || '').slice(0, 200) } })).how });
 // the Stop button (server/stop.js): kept until the agent's next tool call; an open tl_wait returns at once
-stopApi.routes(route, readBody, { index, interrupt: channel.interrupt, markerFile: path.join(DATA_DIR, 'agent-stop.json'), onStop: r => broadcast('agent-stop', { session: r.session, project: r.project }) });
-channel.onChannel(ev => { broadcast('channel', ev); if (ev.what === 'wait' && clients.size) refreshActivity().catch(() => { }); });
+const stopStore = stopApi.routes(route, readBody, { index, interrupt: channel.interrupt, markerFile: path.join(DATA_DIR, 'agent-stop.json'), onStop: r => { broadcast('agent-stop', { session: r.session, project: r.project }); nudge.mark(); } });
+// notes sent while no tl_wait listens: the Claude Code hook tells the session that owns the film (server/nudge.js)
+const stoppedLately = st => st.state === 'pending' || (st.state === 'stopped' && Date.now() - (st.deliveredAt || 0) < stopApi.STOP_TTL_MS);
+const activityOn = () => config().agentActivity !== false;
+const nudge = nudgeApi.createNudge({
+  file: path.join(DATA_DIR, 'agent-bindings.json'), markerFile: path.join(DATA_DIR, 'agent-inbox.json'),
+  films: () => (index().projects || []).filter(p => !p.group && p.path),
+  pendingOf: p => { const u = channel.undelivered(p); return { count: u.length, seq: u.reduce((m, i) => Math.max(m, +i.id || 0), 0) }; },
+  activityFilm: s => activityOn() ? activity.sessions().find(x => x.id === s && x.film)?.film.id || null : null,
+  activitySessions: () => activityOn() ? activity.sessions().filter(x => x.film && x.agent === 'claude').map(x => x.id) : [],
+  stopped: (session, film) => stoppedLately(stopStore.status({ session })) || stoppedLately(stopStore.status({ project: film })),
+  waiting: id => !!channel.waitingOn(id),
+});
+nudgeApi.routes(route, readBody, { index, nudge, cli: `node "${path.join(HUB_DIR, 'server', 'cli.js').replace(/\\/g, '/')}"` });
+channel.onChannel(ev => { broadcast('channel', ev); if (ev.what === 'inbox' || ev.what === 'wait') nudge.mark(); if (ev.what === 'wait' && clients.size) refreshActivity().catch(() => { }); });
 setTimeout(() => { try { notesApi.resumePending(index().projects); } catch (e) { console.error('[notes] resume:', e.message); } }, 8000);
 
 // the narration's text with timings (timeline row, captions)

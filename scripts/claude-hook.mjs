@@ -9,7 +9,8 @@ import path from 'node:path';
 import os from 'node:os';
 
 export const HOOK_MATCHER = 'Bash|PowerShell|Write|Edit|MultiEdit';   // PowerShell: Claude Code's Windows shell tool
-export const HOOK_EVENTS = [{ event: 'PreToolUse', matcher: '*' }, { event: 'PostToolUse', matcher: HOOK_MATCHER }];
+// Stop / UserPromptSubmit (no matcher): notes sent from TakeLoop while no tl_wait listens are told to the session (server/nudge.js)
+export const HOOK_EVENTS = [{ event: 'PreToolUse', matcher: '*' }, { event: 'PostToolUse', matcher: HOOK_MATCHER }, { event: 'Stop' }, { event: 'UserPromptSubmit' }];
 export const HOOK_TIMEOUT = 5;   // seconds; the hook itself gives up after about 2
 export const hookScript = hub => path.join(hub, 'hooks', 'claude-video-hook.mjs');
 export const hookCommand = hub => `node "${hookScript(hub).replace(/\\/g, '/')}"`;
@@ -79,7 +80,7 @@ export function claudeHook({ action = 'setup', hub, home = os.homedir(), autoOpe
   let r; try { r = editSettings(text, hub, op); } catch (e) { throw new Error(`${file} is ${e.message}`); }
   if (r.other && op === 'add') say('leave the Claude Code hook of another TakeLoop install unchanged');
   if (r.text == null) return { changed: false };
-  say(`${op === 'remove' ? 'remove' : op === 'refresh' ? 'refresh' : 'add'} TakeLoop's Claude Code hook (auto-open + Stop) in ${file}`);
+  say(`${op === 'remove' ? 'remove' : op === 'refresh' ? 'refresh' : 'add'} TakeLoop's Claude Code hook (auto-open, Stop button, waiting notes) in ${file}`);
   if (!dryRun) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     if (fs.existsSync(file)) fs.copyFileSync(file, file + '.takeloop-backup');

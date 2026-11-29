@@ -267,7 +267,7 @@ export function createNotesPanel(ctx) {
     const typed = !!msg.text().trim();
     quick.hidden = !waiting; msg.refresh();
     const kids = waiting ? [h('span', { class: 'live' }, icon('dot'), `${who} is waiting: notes and messages go straight to it.`)]
-      : queued.length ? [h('span', {}, `${queued.length} sent, waiting for ${agentName()} to pick ${queued.length === 1 ? 'it' : 'them'} up · `), copy(queued.map(n => n.id))]
+      : queued.length ? [h('span', { title: 'Claude Code is told about them at its next step, when it finishes its turn or when you type in its terminal (TakeLoop’s Claude Code hook). Copy as message delivers them now.' }, `${queued.length} sent · ${agentName()} reads ${queued.length === 1 ? 'it' : 'them'} at its next step or when you type in its terminal · `), copy(queued.map(n => n.id))]
       : unsent.length ? [h('span', {}, `${agentName()} gets them the next time it checks TakeLoop · `), copy(unsent.map(n => n.id))]
       : typed ? [h('span', {}, keptHint(agentName()) + ' · '), copy([])]
       : [];

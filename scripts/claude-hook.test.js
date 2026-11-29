@@ -64,7 +64,7 @@ test('claudeHook in a fake home: dry-run writes nothing, setup writes and backs 
   fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '{\n  "theme": "dark"\n}\n');
   assert.equal(claudeHook({ action: 'setup', hub: HUB, home, autoOpen: true, say }).changed, true);
   assert.equal(fs.readFileSync(file + '.takeloop-backup', 'utf8'), '{\n  "theme": "dark"\n}\n');
-  const j = JSON.parse(fs.readFileSync(file, 'utf8')); assert.equal(j.theme, 'dark'); assert.deepEqual(Object.keys(j.hooks).sort(), ['PostToolUse', 'PreToolUse']);
+  const j = JSON.parse(fs.readFileSync(file, 'utf8')); assert.equal(j.theme, 'dark'); assert.deepEqual(Object.keys(j.hooks).sort(), ['PostToolUse', 'PreToolUse', 'Stop', 'UserPromptSubmit']);
   assert.equal(claudeHook({ action: 'setup', hub: HUB, home, autoOpen: null, say }).changed, false);
   assert.equal(claudeHook({ action: 'refresh', hub: HUB, home, say }).changed, false);
   assert.equal(claudeHook({ action: 'uninstall', hub: HUB, home, say }).changed, true);
