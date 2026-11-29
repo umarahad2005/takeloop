@@ -26,6 +26,10 @@ export function newClip(r, { kind = null, t = 0, lane } = {}) {
 export function createSoundEditor({ projectId, timeline, dur, time, seek, fps = () => 60, applyQueue, status, onSelect, onPush, onClips }) {
   const el = h('div', { class: 'tl2-layers se-row' });
   let info = null, clips = [], sel = null, saveTimer = 0, saving = false, pending = false, lastSaved = '[]', disabled = '';
+  // the clip list as the hub last had it (read or saved here): sent with each save, so the hub merges clips it wrote
+  // since (tl_sound autosfx / place) instead of this save overwriting them
+  let base = [];
+  const copy = (x) => JSON.parse(JSON.stringify(x || []));
   const byId = (id) => clips.find((c) => c.id === id);
   const history = createHistory({
     snapshot: () => JSON.stringify(clips),
@@ -134,8 +138,15 @@ export function createSoundEditor({ projectId, timeline, dur, time, seek, fps = 
     if (want === lastSaved) { pending = false; paint(); return; }
     saving = true; pending = false; paint();
     try {
-      await api(`/api/project/${projectId}/tweaks`, { method: 'PATCH', body: { audio: { clips } } });
+      const r = await api(`/api/project/${projectId}/tweaks`, { method: 'PATCH', body: { audio: { clips }, audioBase: { clips: base } } });
       lastSaved = want;
+      // the base moves to the hub's list only together with the clips: a merged list taken as base while the editor still
+      // shows its own would make the next save treat the clips the hub added as deleted here
+      // a merged save whose list is not shown yet: the base is the list this save sent (a clip the hub added stays, a clip
+      // added in that save and deleted since stays deleted, a cue the hub replaced stays gone)
+      if (Array.isArray(r?.audio?.clips)) base = r.merged ? JSON.parse(want) : copy(r.audio.clips);
+      // the hub kept clips it wrote meanwhile (or dropped cues it replaced): show its list, unless another edit waits
+      if (r?.merged && !saveTimer && JSON.stringify(clips) === want) { clips = copy(r.audio.clips); base = copy(r.audio.clips); lastSaved = JSON.stringify(clips); if (sel && !byId(sel)) sel = null; timeline.setClips(clips, hooks); timeline.selectClip(sel); onClips?.(true); }
       applyQueue?.request('clips');
     } catch (e) { toast('Could not save sound: ' + e.message, true); lastSaved = want; }
     saving = false; paint();
@@ -216,10 +227,23 @@ export function createSoundEditor({ projectId, timeline, dur, time, seek, fps = 
       if (!info || info.mode === 'none') { disabled = 'Cannot add sound: ' + (info?.reason || 'film audio not found'); paint(); return; }
       const tw = await api(`/api/project/${projectId}/tweaks`).catch(() => ({}));
       clips = Array.isArray(tw.audio?.clips) ? tw.audio.clips : [];
-      lastSaved = JSON.stringify(clips);
+      lastSaved = JSON.stringify(clips); base = copy(clips);
       timeline.setClips(clips, hooks); timeline.setClipOps?.(ops); paint(); onClips?.(true);
     },
     refresh: () => paint(),
+    // the clips changed on the hub (tl_sound autosfx / place): read them again, unless an edit here is still unsaved
+    // (that save sends the list it started from; the hub merges both and the editor shows the merged list)
+    async reload() {
+      if (pending || saving || saveTimer) return false;
+      const tw = await api(`/api/project/${projectId}/tweaks`).catch(() => null);
+      if (!tw || pending || saving || saveTimer) return false;
+      if (disabled) { disabled = null; info = await api(`/api/project/${projectId}/sound-info`).catch(() => info); if (!info || info.mode === 'none') { disabled = 'Cannot add sound: ' + (info?.reason || 'film audio not found'); paint(); return false; } timeline.setClipOps?.(ops); }
+      clips = Array.isArray(tw.audio?.clips) ? tw.audio.clips : [];
+      lastSaved = JSON.stringify(clips); base = copy(clips);
+      if (sel && !byId(sel)) sel = null;
+      timeline.setClips(clips, hooks); timeline.selectClip(sel); paint(); onClips?.(true);
+      return true;
+    },
     dropAdd, pickFile: () => { const fi = h('input', { type: 'file', multiple: true, accept: 'audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac', onchange: () => dropAdd({ files: [...fi.files], t: time() }) }); fi.click(); },
     undo: () => history.undo(),
     redo: () => history.redo(),

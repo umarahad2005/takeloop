@@ -9,6 +9,7 @@ import { BRAND } from './brand.js';
 import { ENCODERS } from './encoders.js';
 import { dictationSettings, DEFAULTS as DICTATION } from './dictate.js';
 import { voiceSettings, DEFAULTS as VOICE } from './voice/settings.js';
+import { soundSettings, SOUND_DEFAULTS, okSoundFolder } from './sound-settings.js';
 
 const FILE = path.join(DATA_DIR, 'config.json');
 
@@ -99,6 +100,9 @@ export const DEFAULTS = (base = baseDir()) => ({
   autoCleanPrompt: true,
   autoCleanMinMB: 500,
   chunkDays: 7,
+  // sound (server/sound-sources.js, autosfx.js, soundmix.js): the local sound folders the Sounds page searches, whether
+  // NC/ND licences may show (a non-commercial project), the default sound preset (a brand's sound.preset comes first)
+  sound: { ...SOUND_DEFAULTS, localFolders: [] },
 });
 function firstRoots() {
   const films = defaultFilmsDir();
@@ -136,6 +140,7 @@ function normalise(c, port) {
   c.hyperframes = { ...hf, runtimeDir: typeof hf.runtimeDir === 'string' && hf.runtimeDir.trim() ? hf.runtimeDir.trim() : null };
   c.dictation = dictationSettings(c.dictation);
   c.voice = voiceSettings(c.voice);
+  c.sound = soundSettings(c.sound);
   c.autoCleanPrompt = c.autoCleanPrompt !== false;
   const u = c.updates && typeof c.updates === 'object' && !Array.isArray(c.updates) ? c.updates : {};
   c.updates = { check: u.check !== false, auto: u.auto === true };   // server/updates.js
@@ -151,5 +156,11 @@ export function saveConfig(patch) {
   if (patch.dictation && typeof patch.dictation === 'object') patch = { ...patch, dictation: { ...prev.dictation, ...patch.dictation } };
   if (patch.updates && typeof patch.updates === 'object') patch = { ...patch, updates: { ...prev.updates, ...patch.updates } };
   if (patch.voice && typeof patch.voice === 'object') patch = { ...patch, voice: { ...prev.voice, ...patch.voice, voices: patch.voice.voices && typeof patch.voice.voices === 'object' ? { ...prev.voice.voices, ...patch.voice.voices } : prev.voice.voices } };
+  if (patch.sound && typeof patch.sound === 'object') {
+    // a folder Settings → Sound cannot keep is refused out loud (the stored list would silently drop it)
+    const bad = (Array.isArray(patch.sound.localFolders) ? patch.sound.localFolders : []).filter(f => !okSoundFolder(f));
+    if (bad.length) throw Object.assign(new Error(`Not a full folder path: ${bad.slice(0, 3).map(f => JSON.stringify(String(f).slice(0, 80))).join(', ')} (give an absolute path such as C:\\Sounds or /home/me/sounds)`), { code: 400 });
+    patch = { ...patch, sound: { ...prev.sound, ...patch.sound } };
+  }
   cfg = normalise({ ...prev, ...patch }, prev.port); writeJson(FILE, cfg); return cfg;
 }

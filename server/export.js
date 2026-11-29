@@ -266,8 +266,13 @@ export function creditsMd(title, sources) {
   const lines = [`# Credits: ${title}`, ''];
   for (const s of list) {
     if (!s || typeof s !== 'object') continue;
-    const t = s.title || s.name || s.file || 'Untitled', by = s.creator || s.author || s.artist || null, url = s.url || s.link || null, lic = s.licence || s.license || null;
-    lines.push(`- ${url ? `[${t}](${url})` : t}${by ? ` by ${by}` : ''}${lic ? ` (${lic}${s.licenceUrl || s.licenseUrl ? `: ${s.licenceUrl || s.licenseUrl}` : ''})` : ''}${s.synthetic ? ' (synthetic voice)' : ''}`);
+    // text from online sources (sound titles, creators) is data: one line, Markdown link syntax escaped
+    const md = v => v == null ? null : String(v).replace(/[\r\n\u0000-\u001f]+/g, ' ').replace(/([\\[\]()*_`<>])/g, '\\$1').slice(0, 300);
+    // a link is written only when it is a plain http(s) URL with no Markdown characters in it (else it is left out)
+    const okLink = v => (/^https?:\/\/[^\s()<>[\]`*\\]+$/.test(String(v || '')) ? String(v) : null);
+    const t = md(s.title || s.name || s.file || 'Untitled'), by = md(s.creator || s.author || s.artist || null), url = okLink(s.url || s.link), lic = md(s.licence || s.license || null), licUrl = okLink(s.licenceUrl || s.licenseUrl);
+    lines.push(`- ${url ? `[${t}](${url})` : t}${by ? ` by ${by}` : ''}${lic ? ` (${lic}${licUrl ? `: ${licUrl}` : ''})` : ''}${s.synthetic ? ' (synthetic voice)' : ''}`);
+    if (s.attribution && s.kind === 'sound') lines.push(`  Credit: ${md(s.attribution)}`);
   }
   return lines.join('\n') + '\n';
 }

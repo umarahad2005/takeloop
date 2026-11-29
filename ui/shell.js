@@ -26,10 +26,11 @@ const NAV = [
   ['skills', '#/skills', 'book', 'Skills', 'The skills your agents use: their files and the films that used them'],
   ['templates', '#/templates', 'layout', 'Templates', 'Start a film from a template: fill in the fields, pick a brand and formats'],
   ['brands', '#/brands', 'palette', 'Brands', 'Brand kits: colours, fonts, logo and rules your films use'],
+  ['sounds', '#/sounds', 'music', 'Sounds', 'Free sounds for your films: Openverse, your sound folders, licences kept'],
   ['renders', '#/renders', 'renders', 'Renders', 'Render queue and recent outputs'],
   ['disk', '#/disk', 'broom', 'Cleanup', 'Disk space and render leftovers'],
 ];
-const PAGE_TITLE = { projects: 'Films', now: 'Now', skills: 'Skills', templates: 'Templates', batches: 'Batches', brands: 'Brands', renders: 'Renders', outputs: 'Recent renders', disk: 'Cleanup', settings: 'Settings' };
+const PAGE_TITLE = { projects: 'Films', now: 'Now', skills: 'Skills', templates: 'Templates', batches: 'Batches', brands: 'Brands', sounds: 'Sounds', renders: 'Renders', outputs: 'Recent renders', disk: 'Cleanup', settings: 'Settings' };
 
 let banner = null, railFilm = null, railSep = null, tbLeft = null, tbTabs = null, tbFilmLinks = null, tbActions = null, film = null, agentPill = null, activity = null;
 // the open film's agent channel (GET /api/project/:id/channel: plan, questions, tl_wait) and who listens to it

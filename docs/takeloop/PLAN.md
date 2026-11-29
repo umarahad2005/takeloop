@@ -23,7 +23,7 @@ Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not st
 | 0 | Import upstream, first commit, baseline tests | ✅ | commit `3f87dca`, tag `upstream-2026-11-21`; baseline 367/369 (2 upstream failures) |
 | 0b | HyperFrames spike | ✅ PASS with conditions | commit `a1e6975`; [spike-hyperframes/REPORT.md](spike-hyperframes/REPORT.md) |
 | 1 | Rebrand → TakeLoop, VideoHub compat, CI/CONTRIBUTING/SECURITY | ✅ | commit `7fce80d`; 382/382 tests; 3 review rounds, 12 issues fixed |
-| 2 | Real install into Claude Code | ✅ installed from `86cb86f`; first real film test pending | a separate clean clone; MCP `takeloop` (user scope) connected; skill copied; workspace `Documents\TakeLoop`; no global rule / startup / shortcut |
+| 2 | Real install into Claude Code | ✅ installed from `86cb86f`; first real film test pending | clean install copy in a separate folder; MCP `takeloop` (user scope) connected; skill copied; workspace in the default location; no global rule / startup / shortcut |
 | 3 | HyperFrames as a first-class film type | ✅ | Phase 3 commit; 466/466 tests; 3 review rounds (48 issues) + 8 small fixes |
 | 4 | Review quality: safe zones, `tl_check`, version compare | ✅ | Phase 4 commit; 506 tests; 2 review rounds, 14 issues fixed; checklist chip on the Review tab |
 | 5 | Export pack + multi-format | ✅ | Phase 5 commit; 538 tests; 2 review rounds (25 issues fixed) |
@@ -41,11 +41,11 @@ Legend: ✅ done · 🔄 in progress · ⏸ waiting for a decision · ⬜ not st
 | 7 | Batch from CSV / Sheets | ✅ merged (`47c5422`) | Batches page (from Templates), `tl_batch`, queue job groups, stale rows + re-render affected; PROJECT-CONTRACT §10 |
 | 7a | Films stay with the project + live dictation | ✅ (`bed88d4`, `235fcb5`) | New films from an agent session go in `<repo>/videos` (renders and exports there too); dictation shows words while you speak; hold Space in a note box; the hook ignores `.test-tmp` |
 | 8 | Voice + captions (edge-tts / Piper / whisper, RTL Urdu) | ✅ merged (`0ecab97`) | `tl_voice` (speak / align / check / captions), page-drawn RTL captions (`window.__captions`, `engine-hooks/captions.js`), Captions timeline row, Settings → Voice, `.srt` from the same lines; PROJECT-CONTRACT §11; dictation live text reads only the last ~25 s |
-| 9 | Sound: Openverse CC0, local SFX folders, Earshot, auto-SFX, beats | ⬜ | — |
+| 9 | Sound: Openverse CC0, local SFX folders, Earshot, auto-SFX, beats | ✅ merged (`bf01961`) | `tl_sound` (sources / search / fetch / place / autosfx / beats / mix), Sounds page, Settings → Sound, beat ticks + Snap cuts to beats, mastered `sound/mix.wav` (ducked, −14 LUFS) used by preview, render and export; PROJECT-CONTRACT §12 |
 | 10 | Assets, team review pages, style memory, stats | ⬜ | — |
 | → | **v0.2 release** | ⬜ | — |
 
-Roughly **25 % of the roadmap** is done (by estimated working days).
+Roughly **60–70 % of the roadmap** is done by estimated working days: phases 0–8 add up to about 29.5 days, against about 41.5 days for all rows in section 5 (about 70 %) or the 44–52 day total that includes slack (about 60 %). Left: the v0.1 release, Phase 9, Phase 10 and the v0.2 release.
 
 ### Phase 3 detail
 - [x] Foundation: `server/hyperframes.js` (runtime locator, root attrs), scan + live injection, `engine-hooks/hf-bridge.js`, Optional parts in Settings

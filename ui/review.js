@@ -1031,6 +1031,27 @@ export async function reviewPage(page, id, relArg = '') {
   // P4: the sound library at the top of the Sounds tab (▶ listen, + at the playhead, drag onto the timeline)
   const library = createLibrary({ onAdd: item => soundEd?.dropAdd({ item, t: nowT() }), onFile: () => soundEd?.pickFile() });
   soundsHost.prepend(library.el);
+  // Phase 9: the music's beats (tl_sound beats → <film>/sound/beats.json) as ticks on the ruler, and "Snap cuts to
+  // beats", which sends the beat list to the agent as a note; cues the agent placed (autosfx) appear without a reload
+  const beatsInfo = h('span', { class: 'dim', style: { fontSize: '12px' } });
+  const snapBtn = h('button', { class: 'ghost sm', hidden: true, title: 'Send the beat times to the agent as a note: it moves the scene cuts onto the beats', onclick: async () => {
+    snapBtn.disabled = true;
+    try { await api(`/api/project/${id}/sound/snap`, { method: 'POST', body: {} }); toast('The beat list is a note for the agent now (send it with your other notes)'); } catch (e) { toast('Could not make the note: ' + e.message, true); }
+    snapBtn.disabled = false;
+  } }, 'Snap cuts to beats');
+  const beatsRow = h('div', { class: 'row', style: { gap: '8px', alignItems: 'center', margin: '4px 0 8px' }, hidden: true }, beatsInfo, snapBtn);
+  soundsHost.prepend(beatsRow);
+  async function loadBeats() {
+    const b = await api(`/api/project/${id}/sound/beats`).catch(() => null);
+    const end = +b?.filmDuration || Infinity;   // only the beats inside the film
+    const list = (b?.beats || []).map(t => +(t + (+b.offset || 0)).toFixed(3)).filter(t => t >= 0 && t <= end + 0.01);
+    timeline.setBeats?.(list);
+    beatsRow.hidden = snapBtn.hidden = !list.length;
+    beatsInfo.textContent = list.length ? `Beats: ${b.bpm} BPM · ${list.length} ticks on the ruler (${b.file})` : '';
+  }
+  setTimeout(loadBeats, 1300);
+  const offBeats = onHubEvent('sound-beats', ev => { if (ev?.project === id) loadBeats(); });
+  const offClips = onHubEvent('sound-clips', ev => { if (ev?.project === id) soundEd?.reload?.().catch(() => { }); });
   // files dragged from your file manager and dropped anywhere but the timeline would make the window open the file
   const dropGuard = e => { if (![...(e.dataTransfer?.types || [])].includes('Files') || e.target?.closest?.('.tl2-body')) return; e.preventDefault(); if (e.type === 'dragover') e.dataTransfer.dropEffect = 'none'; else toast('Drop the sound file onto the timeline'); };
   document.addEventListener('dragover', dropGuard); document.addEventListener('drop', dropGuard);
@@ -1177,7 +1198,7 @@ export async function reviewPage(page, id, relArg = '') {
     shuttle.stop({ pause: false }); transport.destroy();
     ro2.disconnect(); cancelAnimationFrame(clampRaf); topFit.destroy(); dockSplit.destroy(); sideSplit.destroy(); styleMenu?.close(); side.destroy();
     appEl?.classList.remove('app-editor', 'side-peek'); mainEl?.classList.remove('main-editor');
-    fsBar.stop(); offTips(); offChan(); offHold(); dictation.destroy(); safeZones.destroy(); checklist.destroy(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); offCaptions(); captionsRow?.destroy(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
+    fsBar.stop(); offTips(); offChan(); offHold(); dictation.destroy(); safeZones.destroy(); checklist.destroy(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offBeats(); offClips(); offNote(); offCaptions(); captionsRow?.destroy(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
     videoA.pause(); videoA.removeAttribute('src'); videoA.load(); videoB.pause(); videoB.removeAttribute('src'); videoB.load();
     page.classList.remove('page-wide', 'page-editor');
   };

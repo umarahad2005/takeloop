@@ -16,6 +16,7 @@ import { brandTools } from './tools-brand.js';
 import { templateTools } from './tools-template.js';
 import { batchTools } from './tools-batch.js';
 import { voiceTools } from './tools-voice.js';
+import { soundTools } from './tools-sound.js';
 import { NOTE_STATUSES, NOTE_STATUS_ALIASES, PROJECT_STATUSES, PROJECT_STATUS_ALIASES, noteStatus, projectStatus, isOpenNote, normalizeNote } from '../ui/values.js';
 
 // renders and versions made through these tools are labelled "Claude"; the tools never look at which chat called them
@@ -467,8 +468,9 @@ export const TOOLS = {
     },
   },
 };
-// brand kits, templates, batches and voice-overs live in their own files (server/tools-brand.js, tools-template.js, tools-batch.js, tools-voice.js)
+// brand kits, templates, batches, voice-overs and sound live in their own files (server/tools-brand.js, tools-template.js, tools-batch.js, tools-voice.js, tools-sound.js)
 Object.assign(TOOLS, brandTools({ call, z }), templateTools({ call, resolve, z, sessionFilms }), batchTools({ call, z, sessionFilms }),
-  voiceTools({ call, resolve, z, takeStop, STOP_TEXT, waitSec: () => waitDefault() - 10 }));
+  voiceTools({ call, resolve, z, takeStop, STOP_TEXT, waitSec: () => waitDefault() - 10 }),
+  soundTools({ call, resolve, z, takeStop, STOP_TEXT, waitSec: () => waitDefault() - 10 }));
 // the Stop button (server/tools-stop.js): a pending stop answers STOPPED instead of acting
 guardTools(TOOLS, call);

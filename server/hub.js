@@ -50,6 +50,7 @@ import { createVoice } from './voice/index.js';
 import * as autoOpen from './autoopen.js';
 import * as stopApi from './stop.js';
 import * as nudgeApi from './nudge.js';
+import { createSoundHub } from './sound-hub.js';
 import { createUpdates, gitRunner, launchSelfUpdate } from './updates.js';
 import * as brands from './brands.js';
 import * as templates from './templates.js';
@@ -242,9 +243,17 @@ route('PATCH', '/api/project/:id/tweaks', async (req, url, { id }) => {
   const keys = ['shots', 'cuts', 'items2d', 'actors2d', 'audio', 'sound', 'soundOps'].filter((k) => k in b);
   const f = path.join(p.path, 'tweaks.json');
   const body = Object.fromEntries(keys.map((k) => [k, b[k]]));
-  const out = tweaksApi.mergeTweaks(tweaksApi.readTweaksStrict(f), body, TWEAK_CLEANERS);
+  const old = tweaksApi.readTweaksStrict(f);
+  // the timeline's sound clips: merged with clips the hub wrote since the editor last read them (tl_sound autosfx /
+  // place), never a stale list written over them (soundEdit.mergeClips)
+  let merged = false;
+  if (body.audio && Array.isArray(body.audio.clips) && b.audioBase && Array.isArray(b.audioBase.clips)) {
+    const m = soundEdit.mergeClips(soundEdit.cleanAudio(b.audioBase).clips, soundEdit.cleanAudio(body.audio).clips, Array.isArray(old.audio?.clips) ? old.audio.clips : []);
+    body.audio = { ...body.audio, clips: m.clips }; merged = m.changed;
+  }
+  const out = tweaksApi.mergeTweaks(old, body, TWEAK_CLEANERS);
   tweaksApi.writeTweaks(f, out);
-  return { ok: true, keys, sound: out.sound || [], ...(out.audio ? { audio: out.audio } : {}) };
+  return { ok: true, keys, sound: out.sound || [], ...(out.audio ? { audio: out.audio, merged } : {}) };
 });
 route('POST', '/api/project/:id/live-thumb', async (req, url, { id }) => {
   const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 });
@@ -558,6 +567,12 @@ layersApi.routes(route);
 scenesApi.routes(route, readBody);
 edit2d.routes(route, readBody);
 soundEdit.routes(route, readBody);
+// Phase 9 sound: sources (Openverse, local folders, library, Earshot), tl_sound jobs, the mastered mix (sound-hub.js)
+const soundHub = createSoundHub({ project, config, baseDir, dataDir: DATA_DIR, brandsDir: () => brands.brandsDir(), tools: TOOLS, broadcast, sfxDir: path.join(DATA_DIR, 'sfx-lib'),
+  addNote: async (p, text) => { const n = await notesApi.add(p, { t: 0, kind: 'sound', text, file: 'sound/beats.json' }); notesApi.noteChanged(p, n); return n; } });
+soundHub.routes(route, readBody);
+sound.setMasterBuilder(p => soundHub.ensureFresh(p));
+jobs.setSoundMaster(p => soundHub.ensureFresh(p));
 jobs.routes(route, readBody);
 media.routes(route, allowedFile);
 media.onProxy(ev => broadcast('proxy', ev));

@@ -45,6 +45,7 @@ export function createTimeline(ctx) {
 
   // ---- state
   let strip = null, stripImg = null, waveImg = null, tr = null, layers = [], cues = null, scenes = [], selScene = -1, caps = null, capDir = 'ltr', selCap = -1;
+  let beats = [];   // the music's beats in film seconds (tl_sound beats)
   let mixer = null, clips = null, clipSel = null, clipHooks = {}, clipOps = null, clipDrag = null, clipHover = null, dragging = null, hoverX = null, hoverRow = null;
   let bands = [], bandOps = null, bandDrag = null, dropAt = null;   // P4: music-level bands on the Music row; a drop's target
   const layerImg = {}, peaks = new Map(), waveCache = new Map(), asked = new Set();
@@ -138,6 +139,8 @@ export function createTimeline(ctx) {
     // render chunks: short marks at the bottom
     const cs = ctx.chunkSec();
     if (cs && cs * p > 7) { rg.fillStyle = 'rgba(140,200,255,.55)'; for (let t = Math.ceil(a / cs) * cs; t <= b; t += cs) rg.fillRect(tx(t), RULER - 7, 1, 7); }
+    // beats (<film>/sound/beats.json): short green ticks from the top, every 4th longer; only when 3 px apart or more
+    if (beats.length > 1 && (beats[1] - beats[0]) * p >= 3) { rg.fillStyle = 'rgba(90,220,140,.8)'; beats.forEach((t, i) => { if (t >= a && t <= b) rg.fillRect(Math.round(tx(t)), 0, 1, i % 4 === 0 ? 7 : 4); }); }
     for (const k of K) diamond(rg, k.x, KY);
     if (hoverRow === 'ruler' && hoverX != null && !dragging) { rg.fillStyle = 'rgba(255,255,255,.35)'; rg.fillRect(hoverX, 0, 1, RULER); }
     // playhead flag
@@ -721,6 +724,7 @@ export function createTimeline(ctx) {
     // the corner shows this element (sound build state / 💾) in place of the zoom readout; null = the readout again
     setStatus(node) { cornerStat.replaceChildren(...(node ? [node] : [])); cornerStat.hidden = !node; cornerTxt.hidden = !!node; },
     selectClip(id) { clipSel = id; draw(); },
+    setBeats(list) { beats = Array.isArray(list) ? list.filter(Number.isFinite).sort((x, y) => x - y).slice(0, 20000) : []; draw(); },
     setScenes(list) { scenes = Array.isArray(list) ? list.filter(x => x && x.t1 > x.t0) : []; selScene = -1; relayout(); },
     scenes: () => scenes,
     // the scene around a time (for "next/previous scene" keys)

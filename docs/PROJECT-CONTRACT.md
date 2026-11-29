@@ -798,3 +798,76 @@ languages still get their own `.srt`.
 different one while it runs is 409), `GET /api/project/<id>/voice/job?wait=N`, `POST /api/project/<id>/voice/cancel`
 (ends the running step), `GET /api/project/<id>/voice`, `GET` / `PUT /api/project/<id>/captions` (`{lines}` or `{reset:true}`;
 the hub broadcasts `captions`).
+
+## 12. Sound
+
+A film's sound effects, music, beats and final mix (Phase 9). The agent tool is `tl_sound`; every file is plain JSON or
+audio, so a film can bring its own.
+
+**Files**
+
+| File | Written by | Shape |
+|---|---|---|
+| `<workspace>/sounds/downloads/<source>-<title>-<id>.<ext>` | `tl_sound` fetch, the Sounds page | a downloaded sound, kept once for every film |
+| `<workspace>/sounds/licences.json` | fetch | `{ "version": 1, "items": { "downloads/<file>": { source, id, title, url, fileUrl, creator, creatorUrl, licence, licenceVersion, licenceUrl, provider, attribution, tags, kind, duration, sha1, downloadedAt } } }` |
+| `<local folder>/library.json` (optional) | you | `[entry…]` or `{ "sounds": [entry…] }`; entry `{ file, name, tags, kind, license, creator, url, attribution, duration }`, `file` relative to the folder |
+| `vhaudio/<file>` | place, autosfx, the timeline | the copy of a sound the film uses |
+| `tweaks.json` `audio.clips` | place, autosfx, the timeline | the sound layers: `{ id, name, src, kind: "sfx" or "music", t, gain, fin, fout, trim, len, loop, mute, dur, lane, auto? }`; `auto` = the rule that placed a cue (`cut`, `keyword`, `cta`, `button`, `logo`); a new autosfx run replaces only clips with `auto` |
+| `.takeloop/sources.json` | place, autosfx | one entry per sound with a licence (`{ file, title, creator, url, license, licenseUrl, attribution, source, kind: "sound" }`): CREDITS.md lists them |
+| `sound/beats.json` | `tl_sound` beats (music placed in the film only) | `{ version, file, bpm, confidence, duration, offset, beats: [seconds in the file], at }`; film time = `offset + beat` (`offset` = the music clip's start minus its trim) |
+| `sound/mix.wav` | `tl_sound` mix, rebuilt by the timeline and the render queue | the final mix, 48 kHz stereo 24-bit; `project.json` `live.audio` points at it |
+| `.takeloop/soundmix.json` | mix | the stamp: `{ base, prevLiveAudio, preset, key, written, result: { measured: { lufs, truePeak }, ducked, speech: [[s, e]…], counts, notes } }` |
+
+**Sources.** Openverse audio (`api.openverse.org/v1/audio/`, no key): only the search words, the licence list and the
+page size are sent, with a generic User-Agent; the kind (effect or music) is filtered on our side from the category, tags,
+title and length. Licences: `cc0` (default), `pd` (+ Public Domain Mark), `by` (+ CC BY, CC BY-SA, credit needed),
+`any`; NC, ND and Sampling+ only when Settings → Sound → non-commercial project is on. The filter is applied again to
+every answer. At most one request per 1.5 s; answers are cached for a week and a download is never repeated. Text from
+online sources is data (control characters removed, cut short, quoted in tool output).
+
+**Automatic sound design** (`autosfx`). Moments: scene cuts (`.takeloop/scenes.json` from the live preview,
+`data/shots.json`, else a HyperFrames composition's top-level clips), caption words (Phase 8 captions), and markers in
+`project.json` `"sound": { "cta": [s], "buttons": [s], "logo": [s], "keywords": ["…"] }`. Without markers, a scene named
+like a call to action, button, logo or end card counts, and so does the first CTA word in the captions (book, order, buy,
+subscribe, follow…). Keywords: the list given, else words with a digit, words in capitals and words ending in "!" (one
+pop per caption line, 0.5 s apart). Cues: a whoosh centred on a cut (at most 0.4 s early), a riser ending at the CTA, a
+hit on a button (else at the CTA), a soft impact on the logo, a pop on a keyword; a cut with a hit or impact on it gets
+no whoosh. Sounds are picked from this computer by tag and name; a missing kind is reported and skipped. Gain: the clip
+is set so the sound's own peak lands at the preset's level (clip gain at most ×4).
+
+**Presets** (`server/sound-settings.js`): `punchy-social` (whoosh −9, pop −12, riser −10, hit −9, impact −11 dBFS;
+music −7; duck 5 dB, attack 30 ms, release 300 ms; −14 LUFS, true peak −1.5 dBTP) and `calm`. The preset: asked for,
+else the brand's `sound.preset`, else Settings → Sound.
+
+**Final mix.** Speech: the current `tl_voice` take at its offset (in a HyperFrames film, the composition's `<audio>` of
+that take, with its own timing). Bed: the film's own sound (a HyperFrames film's other clips; another film's sound file
+as it was before mastering), music clips (left out when the brand has `"music": false`) and effect clips. The bed is
+multiplied by a gain curve made from the speech stem's level in 10 ms steps (speech frames: above −45 dBFS and within
+30 dB of the loudest; gaps under 200 ms filled), down by the preset's dB with one-pole attack and release. Loudness: a
+loudnorm measurement (pass 1), then the difference applied as one gain (pass 2: what linear loudnorm does, without its fallback to the dynamic mode that would undo the ducking), with a 4× oversampled limiter only when the gain would push the true peak over the ceiling;
+measured again with ebur128 and corrected (more than 0.3 LU off, or the true peak over the ceiling) up to three times. A preset asked for with `mix {preset}` stays the film's for later rebuilds. Once `.takeloop/soundmix.json` exists,
+the timeline's sound editor and the render queue rebuild the mix when any input changed (clips, files, voice, preset);
+`tl_sound mix {off:true}` gives the film its previous sound back, and puts back the sound editor's `.takeloop/sound.json`
+as it was before mastering (kept in the stamp as `prevSoundRec`), so a later timeline edit still mixes onto the untouched
+original. A mix with nothing readable in it (no voice-over, no clips, a film sound that cannot be read, or only silence)
+is refused: no silent `sound/mix.wav`, `live.audio` unchanged, the film not mastered. A film longer than 30 minutes is
+refused too (a wrong duration). Per-shot sound levels from the scene editor are not applied to a mastered mix.
+
+**Licences of files.** A licence written in a `library.json` is read the way people write it (`CC BY-NC 4.0`,
+`Attribution-NonCommercial`, `CC0 1.0`): the version goes to `licenceVersion` and the long names map to the codes above.
+A licence text TakeLoop does not recognise counts only in a non-commercial project; no licence at all means the user's
+own sound. The same rule applies however a sound is named (search id, a path, the timeline's library, autosfx's pick),
+so a sound downloaded while "non-commercial project" was on is not used after it is switched off.
+
+**Downloads.** https only (every redirect hop too), each host resolved first and refused when any address is local,
+private, link-local, CGNAT or an IPv4 address inside IPv6; a non-audio content type, a body without an audio signature
+(ID3 / MPEG frame, RIFF WAVE, Ogg, FLAC, MP4) or more than 60 MB (counted while reading) is refused. Openverse ids must
+be UUID-like. `TAKELOOP_OPENVERSE=cache-only` (test hubs) answers searches from the cache and never downloads; `off`
+switches Openverse off.
+
+**Beats** are saved to `sound/beats.json` only for a music clip placed in the film (`tl_sound beats` without `file`, or
+with the file of that clip). Any other file is analysed as a preview: its beats are listed, cut at the film's length,
+and never saved, so the ruler's ticks always belong to the film's music.
+
+**Timeline saves** send the clip list the editor started from (`audioBase`); the hub merges by clip id with what
+`tweaks.json` has now, so cues `autosfx` or `place` wrote meanwhile are kept and cues they replaced stay gone.

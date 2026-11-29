@@ -7,13 +7,14 @@ import { ENCODERS } from './encoders.js';
 import { BRAND } from './brand.js';
 import { dictationSettings, DEFAULTS as DICTATION } from './dictate.js';
 import { voiceSettings, DEFAULTS as VOICE } from './voice/settings.js';
+import { soundSettings, SOUND_DEFAULTS, okSoundFolder } from './sound-settings.js';
 const fixture = (...parts) => path.resolve('.test-tmp', 'config-fixture', ...parts);
 
 // config.js with in-memory files: never writes data/config.json
 function load(saved = { port: 7810, roots: [{ path: fixture('films'), type: 'container', enabled: true }] }, env = { TAKELOOP_BASE_DIR: fixture('base') }) {
   const code = fs.readFileSync(new URL('./config.js', import.meta.url), 'utf8').replace(/^import .+;\r?$/gm, '').replace(/\bexport /g, '');
   const written = [];
-  const ctx = { fs: { existsSync: () => false, readdirSync: () => [], mkdirSync() { } }, path, norm: p => path.resolve(p), DATA_DIR: fixture('data'), DESKTOP: fixture('desk'), DOCUMENTS: fixture('docs'), ENCODERS, BRAND, BRAND, dictationSettings, DICTATION, voiceSettings, VOICE,
+  const ctx = { fs: { existsSync: () => false, readdirSync: () => [], mkdirSync() { } }, path, norm: p => path.resolve(p), DATA_DIR: fixture('data'), DESKTOP: fixture('desk'), DOCUMENTS: fixture('docs'), ENCODERS, BRAND, BRAND, dictationSettings, DICTATION, voiceSettings, VOICE, soundSettings, SOUND_DEFAULTS, okSoundFolder,
     process: { env }, readJson: () => saved && JSON.parse(JSON.stringify(saved)), writeJson: (f, d) => written.push(JSON.parse(JSON.stringify(d))) };
   vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.api = { config, saveConfig, baseDir, defaultFilmsDir };', ctx);
   return { ...ctx.api, written };
@@ -94,4 +95,18 @@ test('updates settings: check on and auto off by default; saving one keeps the o
   assert.deepEqual({ ...c.saveConfig({ updates: { auto: true } }).updates }, { check: true, auto: true });
   assert.deepEqual({ ...c.saveConfig({ updates: { check: false } }).updates }, { check: false, auto: true });
   assert.deepEqual({ ...c.saveConfig({ updates: { auto: 'yes' } }).updates }, { check: false, auto: false });
+});
+
+test('sound settings: defaults, a partial save keeps the rest, a relative folder refused out loud', () => {
+  const c = load();
+  assert.deepEqual(JSON.parse(JSON.stringify(c.config().sound)), { localFolders: [], nonCommercial: false, preset: 'punchy-social' });
+  let r = c.saveConfig({ sound: { nonCommercial: true } });
+  assert.equal(r.sound.nonCommercial, true); assert.equal(r.sound.preset, 'punchy-social');
+  // a relative folder is not dropped silently (the UI said "added" while the list lost it): the save is refused
+  assert.throws(() => c.saveConfig({ sound: { localFolders: [fixture('sfx'), 'sounds-rel'], preset: 'calm' } }), e => e.code === 400 && /sounds-rel/.test(e.message));
+  assert.deepEqual(JSON.parse(JSON.stringify(c.config().sound.localFolders)), [], 'nothing saved');
+  r = c.saveConfig({ sound: { localFolders: [fixture('sfx')], preset: 'calm' } });
+  assert.deepEqual(JSON.parse(JSON.stringify(r.sound)), { localFolders: [fixture('sfx')], nonCommercial: true, preset: 'calm' });
+  // a stored list read back still drops what it cannot keep (soundSettings never throws on load)
+  assert.deepEqual(soundSettings({ localFolders: [fixture('x'), 'rel', 5] }).localFolders, [fixture('x')]);
 });

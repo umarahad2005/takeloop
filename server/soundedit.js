@@ -19,6 +19,33 @@ const SFX_DIR = path.join(DATA_DIR, 'sfx-lib');
 const num = (v, d, lo, hi) => { const n = +v; return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 const SRC_RE = /^vhaudio\/[^\\/:*?"<>|]{1,140}\.(wav|mp3|m4a|ogg|flac|aac)$/i;
 
+// the clips of a save from the timeline merged with what is in tweaks.json now (three-way, by clip id): base = the
+// list the editor last read or saved, mine = the editor's list, theirs = the file's list. A clip the hub added since
+// (tl_sound autosfx / place) stays; a clip the hub removed since (autosfx replacing its cues) stays removed unless the
+// user changed it (an automatic cue the user changed is still dropped when the hub put a new cue of the same rule near
+// it: autosfx ran again, and the old copy would play a second whoosh on the same cut); a clip the user deleted stays
+// deleted; every other clip is the editor's. → { clips, changed } (changed: the result differs from mine, so the editor
+// reads it back)
+const REPLACED_WITHIN = 1.5;   // s: a new automatic cue this close to an old one of the same rule replaces it
+export function mergeClips(base, mine, theirs) {
+  const key = (c) => JSON.stringify(c, Object.keys(c || {}).sort());
+  const B = new Map((base || []).filter((c) => c && c.id).map((c) => [c.id, c])), T = new Map((theirs || []).filter((c) => c && c.id).map((c) => [c.id, c]));
+  const M = new Set((mine || []).filter((c) => c && c.id).map((c) => c.id));
+  let changed = false;
+  const out = [];
+  // the automatic cues the hub added since the editor's base (a new autosfx run)
+  const fresh = (theirs || []).filter((c) => c && c.id && c.auto && !B.has(c.id) && !M.has(c.id));
+  const near = (a, b) => Number.isFinite(+a) && Number.isFinite(+b) && Math.abs(+a - +b) <= REPLACED_WITHIN;
+  const replaced = (c, was) => c.auto && fresh.some((n) => n.auto === c.auto && (near(n.t, c.t) || near(n.t, was.t)));
+  for (const c of mine || []) {
+    if (!c || !c.id) { out.push(c); continue; }
+    if (B.has(c.id) && !T.has(c.id) && (key(B.get(c.id)) === key(c) || replaced(c, B.get(c.id)))) { changed = true; continue; }   // removed on the hub, untouched here (or replaced by a new cue)
+    out.push(c);
+  }
+  for (const c of theirs || []) if (c && c.id && !M.has(c.id) && !B.has(c.id)) { out.push(c); changed = true; }   // added on the hub
+  return { clips: out, changed };
+}
+
 export function cleanAudio(a) {
   const out = { clips: [] };
   if (!a || typeof a !== 'object') return out;
@@ -34,12 +61,24 @@ export function cleanAudio(a) {
       t: num(c.t, 0, 0, 1e5), gain: num(c.gain, 1, 0, 4), fin: num(c.fin, 0, 0, 30), fout: num(c.fout, 0, 0, 30), trim: num(c.trim, 0, 0, 1e5),
       len: c.len == null || c.len === '' ? null : num(c.len, null, 0.01, 1e5), loop: !!c.loop, mute: !!c.mute, dur: num(c.dur, 0, 0, 1e5),
       // the timeline lane (0–7) the user put it on; existing clips never change lane by themselves
-      ...(Number.isInteger(c.lane) && c.lane >= 0 && c.lane < 8 ? { lane: c.lane } : {}) });
+      ...(Number.isInteger(c.lane) && c.lane >= 0 && c.lane < 8 ? { lane: c.lane } : {}),
+      // a cue the automatic sound design placed (server/autosfx.js: cut | keyword | cta | button | logo): a new run
+      // replaces these, never the user's own clips
+      ...(typeof c.auto === 'string' && /^[a-z]{1,16}$/.test(c.auto) ? { auto: c.auto } : {}) });
   }
   return out;
 }
 
 const libDir = () => config().soundLibDir || path.join(baseDir(), 'sounds');
+// more folders whose sounds may be copied into a film and played in the picker: downloads and the local sound folders
+// (server/sound-hub.js sets this; a function, so a Settings change applies at once)
+let extraOk = () => false;
+export function setExtraSoundRoots(fn) { extraOk = typeof fn === 'function' ? fn : () => false; }
+// the licence rule (server/sound-sources.js fileUsable, set by the hub): a download whose licence the film may not use
+// now (an NC sound after "non-commercial project" was switched off) is neither listed nor copied into a film
+let gateOk = () => true;
+export function setSoundGate(fn) { gateOk = typeof fn === 'function' ? fn : () => true; }
+const allowedFile = (f) => isInside(f, SFX_DIR) || isInside(f, libDir()) || !!extraOk(f);
 // the optional engine whose synth makes the ready-made effects (config.studioDir = a 3D studio folder with engine/audio/synth.js)
 const synthPath = () => [config().studioDir].filter(Boolean).map((d) => path.join(d, 'engine', 'audio', 'synth.js')).find((f) => fs.existsSync(f)) || null;
 function walk(dir, base, out, depth = 0) {
@@ -55,7 +94,7 @@ export function library() {
   const sfx = [], user = [];
   walk(SFX_DIR, SFX_DIR, sfx);
   walk(libDir(), libDir(), user);
-  return { sfx: sfx.map((x) => ({ ...x, group: 'Ready-made effects' })), user: user.map((x) => ({ ...x, group: x.folder || path.basename(libDir()) })), libDir: libDir(), libExists: fs.existsSync(libDir()), sfxReady: sfx.length > 0, sfxAvailable: !!synthPath(), building: !!building };
+  return { sfx: sfx.map((x) => ({ ...x, group: 'Ready-made effects' })), user: user.filter((x) => gateOk(x.file)).map((x) => ({ ...x, group: x.folder || path.basename(libDir()) })), libDir: libDir(), libExists: fs.existsSync(libDir()), sfxReady: sfx.length > 0, sfxAvailable: !!synthPath(), building: !!building };
 }
 
 // the ready-made effects, made once with the studio's synth (a few seconds); one run at a time
@@ -96,8 +135,9 @@ function findSame(p, name, size) {
   return null;
 }
 export async function addFromLibrary(p, file) {
-  const lib = library(), known = [...lib.sfx, ...lib.user].some((x) => norm(x.file) === norm(String(file || '')));
-  if (!known || !(isInside(file, SFX_DIR) || isInside(file, libDir()))) throw Object.assign(new Error('This sound is not in the library'), { code: 403 });
+  const lib = library(), known = [...lib.sfx, ...lib.user].some((x) => norm(x.file) === norm(String(file || ''))) || (AUDIO_RE.test(String(file || '')) && !!extraOk(String(file || '')));
+  if (!known || !allowedFile(file) || !fs.existsSync(file)) throw Object.assign(new Error('This sound is not in the library'), { code: 403 });
+  if (!gateOk(file)) throw Object.assign(new Error('The licence of this sound is not allowed for this film (Settings → Sound "non-commercial project")'), { code: 403 });
   // the same file was added before: reuse the copy
   const same = findSame(p, path.basename(file), fs.statSync(file).size);
   const t = same || target(p, path.basename(file), path.extname(file).toLowerCase());
@@ -147,7 +187,7 @@ export function routes(route, readBody) {
   // play a library sound in the browser before adding it
   route('GET', '/api/sound-library/play', (req, url, _, res) => {
     const f = url.searchParams.get('f') || '';
-    if (!AUDIO_RE.test(f) || !(isInside(f, SFX_DIR) || isInside(f, libDir())) || !fs.existsSync(f)) { res.writeHead(403); return res.end(); }
+    if (!AUDIO_RE.test(f) || !allowedFile(f) || !fs.existsSync(f)) { res.writeHead(403); return res.end(); }
     const type = { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.flac': 'audio/flac', '.aac': 'audio/aac' }[path.extname(f).toLowerCase()] || 'application/octet-stream';
     res.writeHead(200, { 'Content-Type': type, 'Content-Length': fs.statSync(f).size, 'Cache-Control': 'no-store' });
     fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);

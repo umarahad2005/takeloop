@@ -238,14 +238,18 @@ export async function collectTracks(filmDir, { page = 'index.html', readFile = f
 }
 
 // ---------- ffmpeg
-export function runProcess(cmd, args) {
+// { timeout } (ms): the child is killed and the call answers at once with code -1 (resolved from the timer itself: on
+// Windows a grandchild can keep the pipes open, so 'close' may never come)
+export function runProcess(cmd, args, { timeout = 0 } = {}) {
   return new Promise(resolve => {
-    let stdout = '', stderr = '';
-    let child; try { child = spawn(cmd, args, { windowsHide: true }); } catch (e) { return resolve({ code: -1, stdout, stderr: e.message }); }
+    let stdout = '', stderr = '', done = false, timer = null;
+    const finish = r => { if (done) return; done = true; if (timer) clearTimeout(timer); resolve(r); };
+    let child; try { child = spawn(cmd, args, { windowsHide: true }); } catch (e) { return finish({ code: -1, stdout, stderr: e.message }); }
+    if (timeout > 0) timer = setTimeout(() => { try { child.kill(); } catch { } finish({ code: -1, stdout, stderr: stderr + `\ntimed out after ${timeout} ms`, timedOut: true }); }, timeout);
     child.stdout.on('data', d => { stdout = (stdout + d).slice(-65536); });
     child.stderr.on('data', d => { stderr = (stderr + d).slice(-65536); });
     child.on('error', e => { stderr += e.message; });
-    child.on('close', code => resolve({ code, stdout, stderr }));
+    child.on('close', code => finish({ code, stdout, stderr }));
   });
 }
 // { hasAudio, duration } of a media file

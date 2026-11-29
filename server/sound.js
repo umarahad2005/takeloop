@@ -14,8 +14,12 @@ import { audioOf, quietFile } from './live.js';
 import { readJson, writeJson } from './util.js';
 import { readTweaksStrict } from './tweaks.js';
 import { filmMetaDir } from './compat.js';
+import { isMastered, MIX_REL as MASTER_REL } from './soundmix.js';
 
 const vh = (p) => filmMetaDir(p.path);
+// the builder of a mastered film's mix (server/sound-hub.js ensureFresh), set by the hub
+let masterBuild = null;
+export function setMasterBuilder(fn) { masterBuild = typeof fn === 'function' ? fn : null; }
 export function soundInfo(p) {
   if (p.studio) {
     // stale: the engine's last mix was built with other levels / clips than tweaks.json has now (its .vh key, make.mjs)
@@ -24,6 +28,9 @@ export function soundInfo(p) {
     try { const tw = readTweaksStrict(path.join(p.path, 'tweaks.json')); stale = fs.existsSync(target) && (fs.existsSync(target + '.vh') ? fs.readFileSync(target + '.vh', 'utf8') : '[]') !== mixKey(tw.sound || [], clipsOf(tw)); } catch { }
     return { mode: 'studio', channels: ['music', 'sfx', 'vo', 'all'], target, stale };
   }
+  // a mastered film (tl_sound mix, server/soundmix.js): its sound/mix.wav is rebuilt from the voice, the film's own sound
+  // and the clips, ducked and loudness-normalised; never mixed on top of itself
+  if (p.path && isMastered(p.path)) return { mode: 'all', master: true, channels: ['all'], target: path.join(p.path, MASTER_REL) };
   const target = audioOf(p, readJson(path.join(vh(p), 'project.json'), {}));
   if (!target || !/\.wav$/i.test(target)) return { mode: 'none', channels: [], reason: target ? 'the film audio is not a WAV file' : 'the film has no audio file' };
   // stems next to the mix: spotlight music/sfx.wav, paper-hands st_bed/st_sfx.wav
@@ -56,6 +63,12 @@ function startSound(p) {
     await new Promise((r) => setImmediate(r));
     const info = soundInfo(p), t0 = Date.now();
     if (info.mode === 'none') throw Object.assign(new Error(info.reason), { code: 400 });
+    if (info.master) {
+      if (!masterBuild) throw Object.assign(new Error('The mastered mix needs the hub'), { code: 500 });
+      const r = await masterBuild(p);
+      if (r && r.ok === false) throw new Error('could not rebuild the mix: ' + r.error);
+      return { ok: true, mode: 'all', master: true, ms: Date.now() - t0, note: r?.fresh ? 'the mix is up to date' : `mixed, ducked and normalised${r?.measured?.lufs != null ? ` (${r.measured.lufs} LUFS)` : ''}` };
+    }
     if (info.mode === 'studio') {
       // the engine's own audio build reads the levels (engine/audio/vhsound.mjs); one at a time, hidden
       await new Promise((ok, no) => {

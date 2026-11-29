@@ -264,8 +264,38 @@ page draws, in the live preview and in the render alike (no ffmpeg burn-in), rig
 - **Settings → Voice:** the default provider, a default voice per language, the word-timing model, the ElevenLabs key
   (sent once, never shown again) and what this computer has. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §11.
 
+### Sound
+Free sounds with their licences kept, automatic sound effects, music beats and a finished mix, all on this computer
+apart from the Openverse search.
+- **Sounds page** (rail → Sounds): one search over Openverse (online, no key; **CC0 by default**, CC BY allowed with an
+  attribution record, NC/ND hidden unless Settings → Sound → *non-commercial project* is on; only the search words are
+  sent, with a generic User-Agent, rate-limited and cached), your **local sound folders** (Settings → Sound; a
+  `library.json` index is read when a folder has one, else its audio files), your own sound folder and earlier
+  downloads, and **Earshot** when it is installed (detected only; TakeLoop never installs it). A download goes once to
+  `<workspace>/sounds/downloads/` with a licence record in `<workspace>/sounds/licences.json` (source, url, creator,
+  licence, credit line, downloaded at); a film that uses it lists it in its export pack's `CREDITS.md`. Downloads are
+  https only, checked to be audio and at most 60 MB. An NC/ND sound (or a licence TakeLoop does not recognise) is never
+  used in a commercial film, however it is named, also when it was downloaded while the switch was on.
+
+  ![The Sounds page: a search for "whoosh" over Openverse, a local sound folder and earlier downloads, each result with its licence badge (CC0, CC BY, CC BY-SA) and the credit line of a downloaded CC BY sound](docs/screenshots/sounds-page.png)
+- **With your agent:** `tl_sound`: `search` → `fetch` → `autosfx` → `beats` → `mix` → `tl_live`. *autosfx* puts a
+  whoosh on every scene cut, a pop on keyword captions (numbers, words in capitals, "!" words, or a keyword list), a riser
+  into the call to action, a hit when a button appears and a soft impact on the logo, at the preset's levels. The cues
+  land on the timeline's **Added effects** row, where you nudge or delete them like any clip; a new run replaces only
+  the automatic ones.
+- **Presets:** *Punchy social* (whoosh −9, pop −12, riser −10 dBFS, music −7, duck 5 dB under speech with 30/300 ms,
+  final −14 LUFS) and *Calm*. A brand's `"sound": {"preset": "…"}` picks the default, else Settings → Sound.
+- **Beats:** the music's tempo and beats are found locally (ffmpeg + an onset detector in Node); for the music placed
+  in the film they are saved to `<film>/sound/beats.json` (another file is only previewed) and drawn as green ticks on the ruler; **Snap cuts to beats** (Sounds tab) sends the beat list
+  to the agent as a note. A brand with `"music": false` gets no music, and the tools say so.
+
+  ![The review timeline: an automatic whoosh on the cut into scene 2 in the Added effects row, two music clips and the music's beats as green ticks on the ruler; the Sounds tab shows the tempo and Snap cuts to beats](docs/screenshots/sound-timeline.png)
+- **Final mix:** `<film>/sound/mix.wav`: the voice-over on top, music and effects ducked under it, loudness to the
+  preset's target with the true peak held under −1 dBTP. The live preview plays it, renders and exports use it, and
+  every timeline edit rebuilds it. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §12.
+
 ### Agent tools (MCP)
-`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_batch`, `tl_voice` (voice-overs, word timings, the mispronunciation check and captions), `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
+`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_batch`, `tl_voice` (voice-overs, word timings, the mispronunciation check and captions), `tl_sound` (sound search with licence records, automatic sound effects, beats, the final mix), `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
 
 ## Agent integrations
 Setup detects the installed agents. Select any of them with `--agents claude,codex,opencode` on every platform; legacy Windows `-Agents` spelling remains accepted. Each selected agent receives its own local MCP registration, the shared skill and, if you answer yes (recommended; `--global-rule yes|no`, a rerun keeps your answer), the marked review rule: every video the agent makes or changes is shown in TakeLoop for review. With Claude Code, setup also asks `--auto-open yes|no` (recommended yes) for TakeLoop's Claude Code hook (see [Every video opens in TakeLoop](#every-video-opens-in-takeloop)). Restart the selected agent after setup.

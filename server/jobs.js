@@ -429,6 +429,9 @@ function baseOf(p) {
   // (a film named brand-square keeps brand-square_vN.mp4)
   return f && f.format ? stripFormat(formatsOf(p).filter(x => x.id === f.format), b) : b;
 }
+// a mastered film's mix rebuilt when stale (server/sound-hub.js ensureFresh; set by the hub)
+let soundMaster = null;
+export function setSoundMaster(fn) { soundMaster = typeof fn === 'function' ? fn : null; }
 // audio: the project's own mux recipe if it has one, otherwise the previous final's audio track as is
 async function withAudio(p, video, out, rc = {}, job) {
   if (p.studio) {   // the studio's own sound (audio.wav, loudness normalisation) exactly as a full make.mjs render adds it
@@ -436,6 +439,13 @@ async function withAudio(p, video, out, rc = {}, job) {
     assertActive(job);
     if (r.code !== 0 || !fs.existsSync(out)) throw new Error('Adding the sound (make.mjs --mux) failed: ' + (r.stderr || r.stdout).slice(-300));
     return out;
+  }
+  // a mastered film (tl_sound mix): its sound/mix.wav is brought up to date first (voice, clips and the film's own sound
+  // ducked and normalised), then muxed below like any live.audio file
+  if (soundMaster && !(job?.env?.FILMLANG === 'en' || job?.env?.LANG === 'en')) {
+    const r = await soundMaster(p);
+    assertActive(job);
+    if (r && r.ok === false) throw new Error('The film\'s mix (sound/mix.wav) could not be rebuilt: ' + r.error);
   }
   const meta = readJson(path.join(vhDir(p), 'project.json'), {});
   if (Array.isArray(meta.render?.mux) && meta.render.mux.length) {
