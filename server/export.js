@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { filmMetaDir, FILM_DIRS } from './compat.js';
 import { parse as parseTranscript } from './transcript.js';
+import { readCaptions, captionCuesOf, VOICE_DIR } from './captions.js';
 import { parseFormats, formatOfName, storedFormat } from './formats.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -246,6 +247,18 @@ export async function wordFiles(dir, defaultLang = null) {
   return [...found.values()].sort((a, b) => a.lang.localeCompare(b.lang));
 }
 
+// the caption style of the film's brand kit (line length for captions grouped from words), null without one
+async function brandCaptionStyle(p, meta) {
+  try {
+    let ws = null; try { const { baseDir } = await import('./config.js'); ws = path.join(baseDir(), 'brands'); } catch { }
+    const name = typeof meta?.brand === 'string' ? meta.brand.trim().toLowerCase() : '';
+    if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(name)) return null;
+    const dirs = [ws, process.env.TAKELOOP_BRANDS_DIR, ...[1, 2, 3].map(n => path.resolve(p.path, ...Array(n).fill('..'), 'brands'))].filter(Boolean);
+    for (const d of dirs) { let b = null; try { b = JSON.parse(fs.readFileSync(path.join(d, name, 'brand.json'), 'utf8').replace(/^﻿/, '')); } catch { } if (b) return b.captionStyle || null; }
+  } catch { }
+  return null;
+}
+
 // ---------- text files
 export function creditsMd(title, sources) {
   const list = Array.isArray(sources) ? sources : Array.isArray(sources?.sources) ? sources.sources : null;
@@ -403,7 +416,23 @@ async function runExport(p, st, presets, opts) {
   // captions
   st.step = 'captions'; emit(st);
   const offset = +meta.transcript?.offset || 0;
+  // the film's captions (server/captions.js: voice/captions.json as edited on the Captions row, else lines grouped from
+  // voice/words.json): the same lines the page draws; they replace the word file of their folder and language
+  let cap = null;
+  try { const mdir = filmMetaDir(p.path); cap = readCaptions(p.path, { meta, metaDir: mdir, brandStyle: await brandCaptionStyle(p, meta) }); } catch { cap = null; }
+  if (cap?.ok && !String(cap.source || '').startsWith(VOICE_DIR + '/')) cap = null;   // a film's own root word file: the word-file path below (its offset, its names)
+  if (cap?.ok) {
+    const name = cap.lang ? `captions.${cap.lang}.srt` : 'captions.srt', cues = captionCuesOf(cap.lines);
+    if (cues.length) {
+      await fsp.writeFile(path.join(dir, name), srtText(cues), 'utf8');
+      st.files.push(name);
+      manifest.captions.push({ lang: cap.lang || null, file: name, from: cap.source, cues: cues.length, ...(cap.edited ? { edited: true } : {}) });
+      manifest.narration = cues.map(c => c[2]).join(' ');
+    }
+  }
+  const voiceDir = path.resolve(p.path, VOICE_DIR);
   for (const wf of await wordFiles(p.path, meta.lang || null)) {
+    if (cap?.ok && (path.dirname(path.resolve(wf.file)) === voiceDir || (wf.lang || null) === (cap.lang || null) || (!wf.lang && path.resolve(wf.file) === path.resolve(cap.file || '')))) continue;
     try {
       const { items, kind } = parseTranscript(wf.file);
       const cues = captionCues(items, kind, offset);
@@ -421,11 +450,14 @@ async function runExport(p, st, presets, opts) {
   await fsp.writeFile(path.join(dir, 'caption.md'), captionMd(p.title || p.name, { narration, presets: manifest.presets, dur }), 'utf8');
   st.files.push('caption.md');
   const srcFile = ['sources.json', 'assets/sources.json'].map(f => path.join(p.path, f)).find(f => fs.existsSync(f));
-  const sources = srcFile ? readJ(srcFile) : null;
+  let sources = srcFile ? readJ(srcFile) : null;
   if (srcFile && !sources) warn('credits: sources.json is not valid JSON, CREDITS.md is a stub');
+  // a synthetic voice-over (tl_voice speak) is recorded in the film's .takeloop/sources.json: listed too
+  const own = readJ(path.join(filmMetaDir(p.path), 'sources.json')), ownList = Array.isArray(own) ? own : Array.isArray(own?.sources) ? own.sources : [];
+  if (ownList.length) { const base = Array.isArray(sources) ? sources : Array.isArray(sources?.sources) ? sources.sources : []; sources = [...base, ...ownList.filter(x => !base.some(b => b?.file && b.file === x?.file))]; }
   await fsp.writeFile(path.join(dir, 'CREDITS.md'), creditsMd(p.title || p.name, sources), 'utf8');
   st.files.push('CREDITS.md');
-  manifest.credits = { file: 'CREDITS.md', from: sources ? path.relative(p.path, srcFile).replace(/\\/g, '/') : null };
+  manifest.credits = { file: 'CREDITS.md', from: srcFile && sources ? path.relative(p.path, srcFile).replace(/\\/g, '/') : ownList.length ? path.relative(p.path, path.join(filmMetaDir(p.path), 'sources.json')).replace(/\\/g, '/') : null };
   manifest.files = [...st.files, 'export.json'];
   await fsp.writeFile(path.join(dir, 'export.json'), JSON.stringify(manifest, null, 1), 'utf8');
   st.files.push('export.json');

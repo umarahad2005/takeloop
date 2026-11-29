@@ -15,6 +15,7 @@ import { guardTools, takeStop, STOP_TEXT } from './tools-stop.js';
 import { brandTools } from './tools-brand.js';
 import { templateTools } from './tools-template.js';
 import { batchTools } from './tools-batch.js';
+import { voiceTools } from './tools-voice.js';
 import { NOTE_STATUSES, NOTE_STATUS_ALIASES, PROJECT_STATUSES, PROJECT_STATUS_ALIASES, noteStatus, projectStatus, isOpenNote, normalizeNote } from '../ui/values.js';
 
 // renders and versions made through these tools are labelled "Claude"; the tools never look at which chat called them
@@ -224,7 +225,7 @@ export const TOOLS = {
     },
   },
   tl_export: {
-    description: 'Export pack of a finished film, never a render: writes <outputs>/<date>/<film title>/ with one MP4 per platform preset (H.264 High + AAC 48 kHz, +faststart; letterboxed, never cropped, unless the film has a render of that format), cover.jpg (frame t), one .srt per words*.json language, caption.md (a template YOU fill in afterwards), CREDITS.md (from the film\'s sources.json) and export.json. Only when the user asks for an export / posting files. Runs one export at a time and waits while a render runs; if the call ends first, call tl_export again with the same arguments: it joins the running export (or returns its result); different arguments while one runs are refused (409): wait, then export again.',
+    description: 'Export pack of a finished film, never a render: writes <outputs>/<date>/<film title>/ with one MP4 per platform preset (H.264 High + AAC 48 kHz, +faststart; letterboxed, never cropped, unless the film has a render of that format), cover.jpg (frame t), one .srt per caption language (the film\'s captions: voice/captions.json as edited, else voice/words.json; other words_<lang>.json files too), caption.md (a template YOU fill in afterwards), CREDITS.md (from the film\'s sources.json and the synthetic voice-over in .takeloop/sources.json) and export.json. Only when the user asks for an export / posting files. Runs one export at a time and waits while a render runs; if the call ends first, call tl_export again with the same arguments: it joins the running export (or returns its result); different arguments while one runs are refused (409): wait, then export again.',
     schema: {
       project: z.string().optional().describe('Project folder, name or id. Default: the working folder.'),
       presets: z.array(z.string()).optional().describe('Any of ig-reels, tiktok, yt-shorts, yt-16x9, ig-feed-1x1, ig-feed-4x5, wa-status, master (server/export-presets.json). Default: ig-reels, yt-16x9, master, plus the preset matching each format shape (a 1:1 format adds ig-feed-1x1, a 4:5 one ig-feed-4x5).'),
@@ -466,7 +467,8 @@ export const TOOLS = {
     },
   },
 };
-// brand kits, templates and batches live in their own files (server/tools-brand.js, tools-template.js, tools-batch.js)
-Object.assign(TOOLS, brandTools({ call, z }), templateTools({ call, resolve, z, sessionFilms }), batchTools({ call, z, sessionFilms }));
+// brand kits, templates, batches and voice-overs live in their own files (server/tools-brand.js, tools-template.js, tools-batch.js, tools-voice.js)
+Object.assign(TOOLS, brandTools({ call, z }), templateTools({ call, resolve, z, sessionFilms }), batchTools({ call, z, sessionFilms }),
+  voiceTools({ call, resolve, z, takeStop, STOP_TEXT, waitSec: () => waitDefault() - 10 }));
 // the Stop button (server/tools-stop.js): a pending stop answers STOPPED instead of acting
 guardTools(TOOLS, call);

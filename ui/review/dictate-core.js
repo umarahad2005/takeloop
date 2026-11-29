@@ -62,3 +62,26 @@ export function levelOf(samples) {
 export const clock = sec => { const s = Math.max(0, Math.floor(sec)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
 // the hub's error answer as one line
 export const errorText = (body, status) => (body?.error || `Transcription failed (HTTP ${status})`) + (body?.hint ? ` · ${body.hint}` : '');
+
+// Live text from rough passes that each read only the trailing window of the recording (server/dictate.js
+// PARTIAL_WINDOW): the segments heard before the window's start stay as they were, the window's own replace the rest.
+// A segment that crosses the window's start keeps its share of words before the cut (by time, so a word at the seam
+// can be doubled or lost, never a whole segment) and from then on ends at the cut.
+// segs: what the page has ([{start, end, text}], seconds of the recording); r: the hub's answer ({ text, windowFrom,
+// segments }). An answer without segments (an older hub) is the whole text. → { segs, text }
+export function mergeLive(segs, r) {
+  if (!r || typeof r.text !== 'string') return { segs: segs || [], text: (segs || []).map(s => s.text).join(' ') };
+  if (!Array.isArray(r.segments)) return { segs: [{ start: 0, end: Infinity, text: r.text.trim() }], text: r.text.trim() };
+  const from = +r.windowFrom || 0, keep = [];
+  const heard = r.segments.filter(s => s && String(s.text || '').trim());
+  // a window pass that heard nothing (a pause, or whisper dropping a repeat) never erases what the window had
+  if (from > 0 && !heard.length && (segs || []).some(s => s.end > from && String(s.text || '').trim())) { const old = segs || []; return { segs: old, text: old.map(s => s.text).join(' ').replace(/\s+/g, ' ').trim() }; }
+  if (from > 0) for (const s of segs || []) {
+    if (!(s.start < from) || !Number.isFinite(s.end)) continue;
+    if (s.end <= from + 0.05) { keep.push(s); continue; }
+    const words = String(s.text || '').split(/\s+/).filter(Boolean), n = Math.round(words.length * (from - s.start) / Math.max(0.01, s.end - s.start));
+    if (n > 0) keep.push({ start: s.start, end: from, text: words.slice(0, n).join(' ') });
+  }
+  const next = [...keep, ...r.segments.filter(s => s && String(s.text || '').trim()).map(s => ({ start: +s.start, end: +s.end, text: String(s.text).trim() }))];
+  return { segs: next, text: next.map(s => s.text).join(' ').replace(/\s+/g, ' ').trim() };
+}

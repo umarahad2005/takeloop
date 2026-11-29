@@ -15,7 +15,7 @@
     "body": { "family": "Inter", "weights": [400, 600] }
   },
   "logo": { "file": "logo.svg", "darkFile": "logo-dark.svg" },
-  "captionStyle": { "font": "Inter", "size": 54, "color": "#ffffff", "highlight": "#ffc23d", "background": "rgba(15,18,34,0.72)", "position": "bottom" },
+  "captionStyle": { "font": "Inter", "size": 54, "color": "#ffffff", "highlight": "#ffc23d", "background": "rgba(15,18,34,0.72)", "position": "bottom", "box": "plate", "maxChars": 34, "highlightWord": true },
   "safeMargins": { "top": 0.08, "right": 0.06, "bottom": 0.14, "left": 0.06 },
   "pronounce": { "TakeLoop": "take loop" },
   "music": true,

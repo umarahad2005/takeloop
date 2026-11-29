@@ -4,7 +4,7 @@
 export const COLLAPSED_H = 14;
 export const MAX_LANES = 8;
 const STEMS = { vo: 1, music: 1, sfx: 1 };
-const ROW_COLOR = { pic: '#8f8f9a', mix: '#9aa0b0', scenes: '#5a78b0', notes: '#e6c14d', text: '#609cff', vo: '#46c480', music: '#5f8fe0', sfx: '#c9a86a', cues: '#f08a3c', st: '#a98ad8', 'add-music': '#3f6fc0', 'add-sfx': '#b08a50' };
+const ROW_COLOR = { pic: '#8f8f9a', mix: '#9aa0b0', scenes: '#5a78b0', notes: '#e6c14d', text: '#609cff', captions: '#d58cff', vo: '#46c480', music: '#5f8fe0', sfx: '#c9a86a', cues: '#f08a3c', st: '#a98ad8', 'add-music': '#3f6fc0', 'add-sfx': '#b08a50' };
 
 // a clip's length on the timeline (loop: to the end of the film)
 export function clipLen(c, filmDur = Infinity) {
@@ -32,7 +32,7 @@ export function laneCount(clips, kind) {
 }
 
 // rows top → bottom; collapsed rows are 14 px; header = which controls the row will carry (P3c), null = none
-export function buildRows({ live, strip, scenes, transcript, layers, cues, clips, canClips, collapsed }) {
+export function buildRows({ live, strip, scenes, transcript, captions, layers, cues, clips, canClips, collapsed }) {
   const C = collapsed instanceof Set ? collapsed : new Set(collapsed || []), rows = [];
   const add = (id, kind, label, h, color, header = null, extra = {}) => rows.push({ id, kind, label, h: C.has(id) ? COLLAPSED_H : h, full: h, collapsed: C.has(id), color, header, ...extra });
   if (!live && strip) add('pic', 'pic', 'Picture', 40, ROW_COLOR.pic);
@@ -40,6 +40,7 @@ export function buildRows({ live, strip, scenes, transcript, layers, cues, clips
   if (scenes && scenes.length) add('scenes', 'scenes', 'Scenes', 24, ROW_COLOR.scenes);
   add('notes', 'notes', 'Notes', 20, ROW_COLOR.notes);
   if (transcript) add('text', 'text', 'Text', 22, ROW_COLOR.text);
+  if (captions && captions.length) add('captions', 'captions', 'Captions', 24, ROW_COLOR.captions);
   const L = layers || [];
   for (const l of L) {
     if (STEMS[l.id]) add(l.id, 'layer', l.label, 30, ROW_COLOR[l.id], { mute: true, solo: true, level: true }, { layer: l, cues: l.id === 'sfx' && !!(cues && cues.length) });

@@ -8,6 +8,7 @@ import { DATA_DIR, DESKTOP, DOCUMENTS, norm, readJson, writeJson } from './util.
 import { BRAND } from './brand.js';
 import { ENCODERS } from './encoders.js';
 import { dictationSettings, DEFAULTS as DICTATION } from './dictate.js';
+import { voiceSettings, DEFAULTS as VOICE } from './voice/settings.js';
 
 const FILE = path.join(DATA_DIR, 'config.json');
 
@@ -82,6 +83,8 @@ export const DEFAULTS = (base = baseDir()) => ({
   agentActivity: true,
   // voice dictation of review notes (server/dictate.js): engine auto | local | browser | off, model, language, translate
   dictation: { ...DICTATION },
+  // voice-overs (server/voice): default provider, default voice per language, word-timing model (no secrets here)
+  voice: { ...VOICE, voices: {} },
   // where TakeLoop is shown (tl_live, open.cmd / open.sh, the shortcut): auto = its own desktop window when desktop/ has
   // Electron installed, else a browser app window; 'desktop' | 'browser' choose one (server/window.js)
   window: 'auto',
@@ -132,6 +135,7 @@ function normalise(c, port) {
   const hf = c.hyperframes && typeof c.hyperframes === 'object' && !Array.isArray(c.hyperframes) ? c.hyperframes : {};
   c.hyperframes = { ...hf, runtimeDir: typeof hf.runtimeDir === 'string' && hf.runtimeDir.trim() ? hf.runtimeDir.trim() : null };
   c.dictation = dictationSettings(c.dictation);
+  c.voice = voiceSettings(c.voice);
   c.autoCleanPrompt = c.autoCleanPrompt !== false;
   const u = c.updates && typeof c.updates === 'object' && !Array.isArray(c.updates) ? c.updates : {};
   c.updates = { check: u.check !== false, auto: u.auto === true };   // server/updates.js
@@ -146,5 +150,6 @@ export function saveConfig(patch) {
   if (patch.render && typeof patch.render === 'object') patch = { ...patch, render: { ...prev.render, ...patch.render } };
   if (patch.dictation && typeof patch.dictation === 'object') patch = { ...patch, dictation: { ...prev.dictation, ...patch.dictation } };
   if (patch.updates && typeof patch.updates === 'object') patch = { ...patch, updates: { ...prev.updates, ...patch.updates } };
+  if (patch.voice && typeof patch.voice === 'object') patch = { ...patch, voice: { ...prev.voice, ...patch.voice, voices: patch.voice.voices && typeof patch.voice.voices === 'object' ? { ...prev.voice.voices, ...patch.voice.voices } : prev.voice.voices } };
   cfg = normalise({ ...prev, ...patch }, prev.port); writeJson(FILE, cfg); return cfg;
 }

@@ -2,7 +2,8 @@
 // collapses the row, remembered in localStorage 'vh-tl-rows') and a canvas on the right, and an overview bar of the
 // whole film at the bottom (its window = the view: drag pans, drag an edge zooms). Rows (ui/review/tracks.js):
 // Picture (film strip) · Film audio · Scenes · Notes · Text · Voice / Music / Effects stems (+ extra stems, SFX cues)
-// · Added music / Added effects (clip lanes). Waveforms come from peaks (/api/media/peaks) and fall back to the PNGs.
+// · Captions (the lines the page draws: click = jump there, double-click = edit text and times) · Added music / Added
+// effects (clip lanes). Waveforms come from peaks (/api/media/peaks) and fall back to the PNGs.
 // Ruler: ticks, render chunks, changed ranges, the I/O range (two diamonds; click = jump to that frame), playhead;
 // press/drag there pauses and scrubs. Notes are picked only in their own row (close notes merge into one marker with a
 // count; clicking it again steps through them), so scrubbing never lands on a note by accident.
@@ -43,7 +44,7 @@ export function createTimeline(ctx) {
   tip.append(tipCv, tipTxt);
 
   // ---- state
-  let strip = null, stripImg = null, waveImg = null, tr = null, layers = [], cues = null, scenes = [], selScene = -1;
+  let strip = null, stripImg = null, waveImg = null, tr = null, layers = [], cues = null, scenes = [], selScene = -1, caps = null, capDir = 'ltr', selCap = -1;
   let mixer = null, clips = null, clipSel = null, clipHooks = {}, clipOps = null, clipDrag = null, clipHover = null, dragging = null, hoverX = null, hoverRow = null;
   let bands = [], bandOps = null, bandDrag = null, dropAt = null;   // P4: music-level bands on the Music row; a drop's target
   const layerImg = {}, peaks = new Map(), waveCache = new Map(), asked = new Set();
@@ -68,7 +69,7 @@ export function createTimeline(ctx) {
   function relayout(live = true) {   // live = false while being built: the caller's ctx (dur, time…) is not ready yet
     // an old clip without a lane gets one once (timestamp order); it is saved with it on the next real change
     if (clips) for (const c of clips.filter(q => !Number.isInteger(q.lane)).sort((p, q) => p.t - q.t)) c.lane = assignLane(clips, c, dur());
-    rows = buildRows({ live: !!ctx.live, strip, scenes, transcript: tr, layers, cues, clips, canClips: !!clips, collapsed });
+    rows = buildRows({ live: !!ctx.live, strip, scenes, transcript: tr, captions: caps, layers, cues, clips, canClips: !!clips, collapsed });
     H = Math.max(20, rows.reduce((s, r) => s + r.h, 0));
     heads.innerHTML = ''; headEls = new Map();
     for (const r of rows) {
@@ -153,7 +154,7 @@ export function createTimeline(ctx) {
       g.fillStyle = i % 2 ? '#14151a' : '#17181e'; g.fillRect(0, r.y, w, r.h);
       const dim = r.kind === 'layer' && !on(r.id);
       const he = headEls.get(r.id); if (he && he.off !== dim) { he.off = dim; he.el.classList.toggle('off', dim); }
-      ({ pic: drawPic, mix: drawMix, scenes: drawScenes, notes: drawNotes, text: drawText, layer: drawLayer, cues: drawLayer, clips: drawClips })[r.kind]?.(r, a, b, now, dim);
+      ({ pic: drawPic, mix: drawMix, scenes: drawScenes, notes: drawNotes, text: drawText, captions: drawCaptions, layer: drawLayer, cues: drawLayer, clips: drawClips })[r.kind]?.(r, a, b, now, dim);
       if (r.id === 'music' && bands.length) drawBands(r);
       g.restore();
       g.fillStyle = '#0d0e12'; g.fillRect(0, r.y + r.h - 1, w, 1);
@@ -248,6 +249,26 @@ export function createTimeline(ctx) {
       if (x1 - x0 > 14) { g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0 - 2, hh); g.clip(); g.fillStyle = cur ? '#ffffff' : '#b9bcc6'; g.fillText(txt, x0 + 3, y0 + hh / 2); g.restore(); }
     });
   }
+  // the caption lines (server/captions.js): one block per line; the current one bright, the selected one outlined
+  function drawCaptions(r, a, b, now) {
+    const w = W(), y0 = r.y, hh = r.h;
+    g.fillStyle = '#141219'; g.fillRect(0, y0, w, hh);
+    g.font = `${hh < 18 ? 9 : 11}px "Segoe UI", "Noto Nastaliq Urdu", "Noto Naskh Arabic", Tahoma, sans-serif`; g.textBaseline = 'middle';
+    (caps || []).forEach((l, i) => {
+      const x0 = tx(l.start), x1 = tx(l.end); if (x1 < 0 || x0 > w) return;
+      const cur = now >= l.start && now < l.end;
+      g.fillStyle = cur ? 'rgba(213,140,255,.42)' : i % 2 ? 'rgba(213,140,255,.13)' : 'rgba(213,140,255,.2)';
+      g.fillRect(x0, y0 + 2, Math.max(2, x1 - x0 - 1), hh - 4);
+      if (i === selCap) { g.strokeStyle = '#e6c14d'; g.lineWidth = 1.5; g.strokeRect(x0 + 0.5, y0 + 2.5, Math.max(1, x1 - x0 - 2), hh - 5); }
+      if (x1 - x0 > 14) {
+        g.save(); g.beginPath(); g.rect(x0, y0, x1 - x0 - 2, hh); g.clip(); g.fillStyle = cur ? '#ffffff' : '#d8cfe6';
+        if (capDir === 'rtl') { g.direction = 'rtl'; g.textAlign = 'right'; g.fillText(l.text, x1 - 4, y0 + hh / 2); g.direction = 'ltr'; g.textAlign = 'left'; }
+        else g.fillText(l.text, x0 + 3, y0 + hh / 2);
+        g.restore();
+      }
+    });
+  }
+  const capAt = (x, r) => r && r.kind === 'captions' && caps ? caps.findIndex(l => x >= tx(l.start) - 2 && x <= tx(l.end) + 2) : -1;
   function drawLayer(r, a, b, now, dim) {
     const w = W(), y0 = r.y, hh = r.h;
     g.globalAlpha = dim ? 0.28 : 1;
@@ -437,6 +458,8 @@ export function createTimeline(ctx) {
     if (r.kind === 'clips') { const ck = clipAt(x, y, r); if (ck) { tipTxt.textContent = `${ck.name || 'sound'} · ${tcs(ck.t)} · volume ${Math.round((ck.gain ?? 1) * 100)}% · drag: move · click: settings`; stripTip(ck.t); } else { tipTxt.textContent = `${r.label} · ${mmss(t)}`; stripTip(t); } return; }
     const sc = sceneAt(x, r);
     if (sc) { const i = scenes.indexOf(sc); tipTxt.textContent = `Scene ${i + 1}: ${sc.name}${sc.set ? ' (' + sc.set + ')' : ''} · ${mmss(sc.t0)}–${mmss(sc.t1)} (${(sc.t1 - sc.t0).toFixed(1)} s) · click: jump to start · Shift+click: set range`; stripTip(sc.t0); return; }
+    const ci = capAt(x, r);
+    if (ci >= 0) { const l = caps[ci]; tipTxt.textContent = `Caption ${ci + 1} · ${tcs(l.start)}–${tcs(l.end)} · «${l.text}» · click: jump here · double-click: edit`; tipCv.hidden = true; return; }
     const said = tr && r.kind === 'text' ? tr.phrases.find(([s, e]) => t >= s - 0.05 && t <= e + 0.05) : null;
     if (said) { tipTxt.textContent = `${mmss(said[0])} · «${said[2]}» · click: jump here`; tipCv.hidden = true; return; }
     const gr = groupAt(x, r);
@@ -493,6 +516,11 @@ export function createTimeline(ctx) {
     if (r.kind === 'text' && tr) {   // jump to the start of the word / sentence under the pointer (else the next one)
       const items = textItems(), hit = items.find(([s, e2]) => t >= s && t <= e2) || items.find(([s]) => s >= t);
       if (hit) { ctx.seek(hit[0] + 0.001); return; }
+      return scrub(t);
+    }
+    if (r.kind === 'captions') {   // a caption line: jump to its start (double-click edits it)
+      const ci = capAt(x, r);
+      if (ci >= 0) { selCap = ci; ctx.seek(caps[ci].start + 0.001); ctx.onCaptionSelect?.(ci); draw(); return; }
       return scrub(t);
     }
     if (r.id === 'music' && bandOps) {   // a duck band: select it; its edges drag
@@ -594,7 +622,7 @@ export function createTimeline(ctx) {
     const hit = !clipDrag && !dragging && r?.kind === 'clips' ? clipHit(x, y, r) : null;
     clipHover = hit ? { id: hit.c.id, part: hit.part } : null;
     const bh = !clipDrag && !dragging && r?.id === 'music' && bandOps ? bandHit(x) : null;
-    cv.style.cursor = bh ? (bh.part === 'body' ? 'pointer' : 'ew-resize') : clipDrag ? (clipDrag.mode === 'move' ? 'grabbing' : CURSOR[clipDrag.mode]) : hit ? CURSOR[hit.part] :dragging ? 'ew-resize' : groupAt(x, r) || sceneAt(x, r) || cueNear(x, r) || r?.kind === 'text' ? 'pointer' : 'ew-resize';
+    cv.style.cursor = bh ? (bh.part === 'body' ? 'pointer' : 'ew-resize') : clipDrag ? (clipDrag.mode === 'move' ? 'grabbing' : CURSOR[clipDrag.mode]) : hit ? CURSOR[hit.part] :dragging ? 'ew-resize' : groupAt(x, r) || sceneAt(x, r) || cueNear(x, r) || r?.kind === 'text' || capAt(x, r) >= 0 ? 'pointer' : 'ew-resize';
     showTip(cv, x, r ? r.y : 0, r ? r.y + r.h : H, () => { if (clipDrag?.moved) { tipTxt.textContent = clipDrag.info || ''; stripTip(clipDrag.ghost?.t ?? xt(x)); } else fillRowTip(x, y, r); }); draw();
   });
   cv.addEventListener('pointerup', () => {
@@ -633,6 +661,7 @@ export function createTimeline(ctx) {
   // double-click: a fade square → no fade; a clip → nothing; elsewhere → the whole film
   cv.addEventListener('dblclick', e => {
     const x = xOf(e), y = yOf(e), r = rowAt(y), hit = r?.kind === 'clips' ? clipHit(x, y, r) : null;
+    if (r?.kind === 'captions') { const ci = capAt(x, r); if (ci >= 0 && ctx.onCaptionEdit) { selCap = ci; tip.hidden = true; draw(); ctx.onCaptionEdit(ci, { x: e.clientX, y: e.clientY }); } return; }
     if (hit) { if ((hit.part === 'fin' || hit.part === 'fout') && clipOps) { clipOps.begin?.(); clipOps.move?.(hit.c.id, { [hit.part]: 0 }); clipOps.end?.(); } return; }
     V.fit();
   });
@@ -680,6 +709,9 @@ export function createTimeline(ctx) {
     setStrip(meta) { strip = meta; relayout(); const img = new Image(); img.onload = () => { stripImg = img; draw(); }; img.src = meta.url; },
     setWave(url) { const img = new Image(); img.onload = () => { waveImg = img; draw(); }; img.src = url; },
     setTranscript(t) { tr = t && t.ok ? t : null; relayout(); },
+    // the film's caption lines ([{ text, start, end }]) and their direction; null = no Captions row
+    setCaptions(lines, dir = 'ltr') { const had = !!(caps && caps.length); caps = Array.isArray(lines) && lines.length ? lines : null; capDir = dir === 'rtl' ? 'rtl' : 'ltr'; if (selCap >= (caps?.length || 0)) selCap = -1; if (had !== !!caps) relayout(); else draw(); },
+    selectCaption(i) { selCap = Number.isInteger(i) ? i : -1; draw(); },
     // clips: the live list (the editor changes it in place); hooks: { select(id), moving(clip), moved(clip) }
     setClips(list, hooks) { clips = Array.isArray(list) ? list : null; if (hooks) clipHooks = hooks; relayout(); },
     // P3b: { begin(), move(id, patch), end(), remove(id), duplicate(id) → newId }; a gesture commits once through these

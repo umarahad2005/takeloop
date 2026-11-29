@@ -14,6 +14,7 @@ import { filesPage } from './files.js';
 import { openFinishDialog, openFinishAll } from './finish.js';
 import { skillsPage } from './skills.js';
 import { dictationSection } from './dictate-settings.js';
+import { voiceSection } from './voice-settings.js';
 import { typingIn, navigationHeld, navigateDecision } from './nav-hold.js';
 import { brandsPage } from './brands.js';
 import { templatesPage } from './templates.js';
@@ -915,6 +916,7 @@ async function settingsPage(page) {
     okRow('HyperFrames', I.hyperframes?.ok, I.hyperframes?.ok ? `${I.hyperframes.version || 'found'} · ${I.hyperframes.path}` : I.hyperframes?.why || 'not found'),
     okRow('Desktop window', I.desktop?.ok, I.desktop?.ok ? `installed${I.desktop.use === 'desktop' ? ' · in use' : ' · not in use (Window: browser)'}` : I.desktop?.why || 'not installed')));
   page.append(...dictationSection(c));   // Settings → Dictation (ui/dictate-settings.js)
+  page.append(...voiceSection(c));       // Settings → Voice (ui/voice-settings.js)
 
   page.append(h('h2', {}, 'Workspace'), h('div', { class: 'sub' }, 'The folder chosen in setup: the default home of every folder below (films, outputs, sounds, archive). Each folder can still be changed on its own here.'),
     h('div', { class: 'row', style: { marginTop: '6px' } }, h('span', { class: 'mono' }, c.workspace || '—')),

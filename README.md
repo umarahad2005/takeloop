@@ -244,8 +244,28 @@ versions like any film), rendered one at a time through the queue.
 - An example CSV for the built-in promo template: [templates/gallery/promo-offer/batch-example.csv](templates/gallery/promo-offer/batch-example.csv).
   Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §10.
 
+### Voice-over and captions
+A script becomes a voice-over, the voice-over becomes word timings, and the words become captions that the film's own
+page draws, in the live preview and in the render alike (no ffmpeg burn-in), right to left for Urdu and Arabic.
+- **Voices:** edge-tts (Microsoft Edge's neural voices, Urdu `ur-PK-UzmaNeural` / `ur-PK-AsadNeural`, English and many
+  more; free, but an *online, unofficial Microsoft service*: the script is sent to Microsoft), Piper and Kokoro (local,
+  offline), ElevenLabs (your own API key, kept only in TakeLoop's data folder). TakeLoop detects what is installed and
+  never installs anything: `pip install edge-tts` for edge-tts, `pip install faster-whisper` for the word timings.
+- **With your agent:** "add an Urdu voice-over: …" → `tl_voice({action:"speak", text})` applies the brand's
+  pronunciation list (`brand.json` `"pronounce": {"word": "how it is said"}`), keeps the speed within 0..+5 %, writes
+  `<film>/voice/voiceover.mp3` and lists it as a synthetic voice in the credits. `tl_voice({action:"check"})` times
+  every word on this computer (faster-whisper, the same worker as dictation) into `voice/words.json`, hears the voice back
+  and flags missing or changed words with their time (`tl_check` shows it as the *pronunciation* item).
+- **Captions:** the page gets `window.__captions` (lines, word times, the brand's caption style, the platform safe
+  area) and TakeLoop's caption runtime; the current word is highlighted. On the review timeline the **Captions** row
+  lists the lines: click one to jump there, double-click to edit its text, start and end; the preview reloads and the
+  export pack's `.srt` uses the same lines. Fonts: `Noto Nastaliq Urdu` for Urdu (loaded from Google Fonts, with
+  `Jameel Noori Nastaleeq`, `Urdu Typesetting` and `Noto Naskh Arabic` as fallbacks), `Noto Naskh Arabic` for Arabic.
+- **Settings → Voice:** the default provider, a default voice per language, the word-timing model, the ElevenLabs key
+  (sent once, never shown again) and what this computer has. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §11.
+
 ### Agent tools (MCP)
-`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_batch`, `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
+`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_batch`, `tl_voice` (voice-overs, word timings, the mispronunciation check and captions), `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
 
 ## Agent integrations
 Setup detects the installed agents. Select any of them with `--agents claude,codex,opencode` on every platform; legacy Windows `-Agents` spelling remains accepted. Each selected agent receives its own local MCP registration, the shared skill and, if you answer yes (recommended; `--global-rule yes|no`, a rerun keeps your answer), the marked review rule: every video the agent makes or changes is shown in TakeLoop for review. With Claude Code, setup also asks `--auto-open yes|no` (recommended yes) for TakeLoop's Claude Code hook (see [Every video opens in TakeLoop](#every-video-opens-in-takeloop)). Restart the selected agent after setup.

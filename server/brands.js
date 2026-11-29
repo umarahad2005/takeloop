@@ -57,12 +57,23 @@ export function validateBrand(b, dir = null) {
   // captionStyle
   if (b.captionStyle != null) {
     const c = b.captionStyle;
-    if (!isObj(c)) E('captionStyle', 'must be an object: { font, size, color, highlight, background, position }');
+    if (!isObj(c)) E('captionStyle', 'must be an object: { font, size, color, highlight, background, position, box, maxChars, wordsPerLine, highlightWord }');
     else {
       if (c.font != null && (typeof c.font !== 'string' || !FONT_FAMILY_RE.test(c.font.trim()))) E('captionStyle.font', 'a Google Fonts family name');
       if (c.size != null && (typeof c.size !== 'number' || c.size < 8 || c.size > 400)) E('captionStyle.size', 'a number of pixels (8-400) at 1080 px frame width');
       for (const k of ['color', 'highlight', 'background']) if (c[k] != null && (typeof c[k] !== 'string' || !COLOR_RE.test(c[k].trim()))) E('captionStyle.' + k, `"${c[k]}" is not a colour`);
       if (c.position != null && !CAPTION_POSITIONS.includes(c.position)) E('captionStyle.position', 'one of ' + CAPTION_POSITIONS.join(', '));
+      // captions drawn by the page (server/captions.js, engine-hooks/captions.js)
+      if (c.box != null && !['plate', 'line', 'none'].includes(c.box)) E('captionStyle.box', 'one of plate (one box behind the caption), line (a box per row), none');
+      const range = (k, lo, hi, int, what) => { if (c[k] != null && (typeof c[k] !== 'number' || !Number.isFinite(c[k]) || c[k] < lo || c[k] > hi || (int && !Number.isInteger(c[k])))) E('captionStyle.' + k, what); };
+      range('maxChars', 8, 120, true, 'characters per caption line, 8-120');
+      range('wordsPerLine', 0, 30, true, 'words per caption line, 0-30 (0 = by characters only)');
+      range('weight', 100, 900, true, 'a font weight 100-900');
+      range('outline', 0, 20, false, 'an outline width in pixels at 1080 px, 0-20');
+      range('lineHeight', 0.8, 4, false, 'a line height as a multiple of the size, 0.8-4');
+      range('maxWidth', 0.3, 1, false, 'the widest a caption gets, as a fraction of the safe area (0.3-1)');
+      if (c.highlightWord != null && typeof c.highlightWord !== 'boolean') E('captionStyle.highlightWord', 'true or false (colour the word being spoken)');
+      if (c.fallback != null && (!Array.isArray(c.fallback) || c.fallback.some(f => typeof f !== 'string' || !FONT_FAMILY_RE.test(f.trim())))) E('captionStyle.fallback', 'a list of font family names tried after font, e.g. ["Noto Nastaliq Urdu"]');
     }
   }
   // safeMargins: fractions of the frame (0-0.4)

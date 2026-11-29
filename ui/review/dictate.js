@@ -5,7 +5,7 @@
 // speech recognition when Settings allows it. Pure logic: ui/review/dictate-core.js.
 import { h, toast, confirmBox } from '../app.js';
 import { icon } from '../icons.js';
-import { HOLD_MS, MAX_SEC, KEY, PARTIAL_MS, pressKind, pickMime, chooseEngine, noEngineText, speechLang, levelOf, clock, errorText, appendText } from './dictate-core.js';
+import { HOLD_MS, MAX_SEC, KEY, PARTIAL_MS, pressKind, pickMime, chooseEngine, noEngineText, speechLang, levelOf, clock, errorText, appendText, mergeLive } from './dictate-core.js';
 
 // ctx: begin() → the draft to write into (pauses, pins the note to the frame), insert(draft, text), host() → where the
 // recording strip goes (the video area), setText(draft, fullText, final) → shows the note text as it is heard (optional)
@@ -15,7 +15,7 @@ export function createDictation(ctx) {
   let status = null, statusAt = 0, statusP = null;
   let state = 'idle', mode = 'hold', pressAt = 0, pressing = false, stopWhenReady = false, cancelled = false, session = 0;
   let draft = null, stream = null, rec = null, chunks = [], sr = null, srText = '', srInterim = '', audio = null, raf = 0, t0 = 0, tick = 0;
-  let base = '', liveText = '', liveShown = false, partialTimer = 0, partialBusy = false, partialSize = 0;
+  let base = '', liveText = '', liveShown = false, partialTimer = 0, partialBusy = false, partialSize = 0, liveSegs = [];
   // the words heard so far, written into the note box after what it already held
   const showLive = text => { liveText = String(text || '').trim(); if (!draft || !ctx.setText) return; ctx.setText(draft, appendText(base, liveText), false); liveShown = true; };
   const restoreBase = d => { if (liveShown && d && ctx.setText) ctx.setText(d, base, false); liveShown = false; };
@@ -111,7 +111,7 @@ export function createDictation(ctx) {
   // live text: the recording so far, again and again while it grows (one request at a time; the hub answers busy while a
   // note is being transcribed)
   function partials(my) {
-    clearTimeout(partialTimer); partialSize = 0;
+    clearTimeout(partialTimer); partialSize = 0; liveSegs = [];
     const loop = () => { partialTimer = setTimeout(async () => {
       if (my !== session || cancelled || state !== 'recording') return;
       const size = chunks.reduce((n, c) => n + c.size, 0);
@@ -121,7 +121,7 @@ export function createDictation(ctx) {
         try {
           const r = await fetch('/api/dictate?partial=1', { method: 'POST', headers: { 'Content-Type': blob.type || 'application/octet-stream' }, body: blob });
           const b = await r.json().catch(() => ({}));
-          if (my === session && !cancelled && state === 'recording' && r.ok && typeof b.text === 'string' && b.text.trim()) { showLive(b.text); draw(); }
+          if (my === session && !cancelled && state === 'recording' && r.ok && typeof b.text === 'string') { const m = mergeLive(liveSegs, b); liveSegs = m.segs; if (m.text) { showLive(m.text); draw(); } }
           if (b.unsupported) return;
         } catch { }
         partialBusy = false;
@@ -256,6 +256,8 @@ export function createDictation(ctx) {
     const plain = e => e.key === ' ' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing;
     const typeSpace = () => { try { el.setRangeText(' ', el.selectionStart, el.selectionEnd, 'end'); el.dispatchEvent(new Event('input', { bubbles: true })); } catch { } };
     el.addEventListener('keydown', e => {
+      // fast typing: the next letter goes down before Space comes up → that was a tap, so the space goes in first
+      if (!plain(e) && e.key !== ' ' && down && timer) { clearTimeout(timer); timer = 0; down = false; if (!onTap || onTap() === false) typeSpace(); return; }
       if (!plain(e)) return;
       if (down || started) { e.preventDefault(); e.stopImmediatePropagation(); return; }
       if (state !== 'idle' || e.repeat) return;

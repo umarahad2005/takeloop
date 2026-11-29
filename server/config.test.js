@@ -6,13 +6,14 @@ import vm from 'node:vm';
 import { ENCODERS } from './encoders.js';
 import { BRAND } from './brand.js';
 import { dictationSettings, DEFAULTS as DICTATION } from './dictate.js';
+import { voiceSettings, DEFAULTS as VOICE } from './voice/settings.js';
 const fixture = (...parts) => path.resolve('.test-tmp', 'config-fixture', ...parts);
 
 // config.js with in-memory files: never writes data/config.json
 function load(saved = { port: 7810, roots: [{ path: fixture('films'), type: 'container', enabled: true }] }, env = { TAKELOOP_BASE_DIR: fixture('base') }) {
   const code = fs.readFileSync(new URL('./config.js', import.meta.url), 'utf8').replace(/^import .+;\r?$/gm, '').replace(/\bexport /g, '');
   const written = [];
-  const ctx = { fs: { existsSync: () => false, readdirSync: () => [], mkdirSync() { } }, path, norm: p => path.resolve(p), DATA_DIR: fixture('data'), DESKTOP: fixture('desk'), DOCUMENTS: fixture('docs'), ENCODERS, BRAND, BRAND, dictationSettings, DICTATION,
+  const ctx = { fs: { existsSync: () => false, readdirSync: () => [], mkdirSync() { } }, path, norm: p => path.resolve(p), DATA_DIR: fixture('data'), DESKTOP: fixture('desk'), DOCUMENTS: fixture('docs'), ENCODERS, BRAND, BRAND, dictationSettings, DICTATION, voiceSettings, VOICE,
     process: { env }, readJson: () => saved && JSON.parse(JSON.stringify(saved)), writeJson: (f, d) => written.push(JSON.parse(JSON.stringify(d))) };
   vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.api = { config, saveConfig, baseDir, defaultFilmsDir };', ctx);
   return { ...ctx.api, written };

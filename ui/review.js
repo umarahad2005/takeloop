@@ -25,6 +25,7 @@ import { createSafeZones } from './review/safezones.js';
 import { createChecklist } from './review/checklist.js';
 import { createFormatSwitcher, notesOfFormat, savedFormat, savedAllNotes, sameFormat } from './review/formats.js';
 import { createDictation } from './review/dictate.js';
+import { createCaptions } from './review/captions.js';
 import { appendText } from './review/dictate-core.js';
 import { holdNavigation } from './nav-hold.js';
 import { icon, ic } from './icons.js';
@@ -315,7 +316,9 @@ export async function reviewPage(page, id, relArg = '') {
 
   // timeline (built before the transport: the transport's zoom controls drive the timeline's view)
   let layerLabels = [], soundEd = null;   // sound layer names (set once loaded), added sounds
-  const timeline = createTimeline({ overlayHost: () => rv2, live: !!liveSrc, pause: () => { if (shuttle.speed()) shuttle.stop(); else { videoA.pause(); videoB.pause(); } }, needPeaks: src => loadWave(src, p.path + '/' + src, false), layerOn: lid => mixer ? mixer.audible(lid) : true, dur: () => dur(), time: () => liveSrc?.displayedTime ?? videoA.currentTime, fps, chunkSec, notes: () => shownNotes(), selected: () => S.selected, range: () => S.range, loopOn: () => S.loopOn, setRange: (a, b) => setRange(a, b), changed: () => versionInfo()?.changedRanges, seek: t => seek(t), selectNote: nid => selectNote(nid), onDrop: d => soundEd?.dropAdd(d) });
+  const timeline = createTimeline({ overlayHost: () => rv2, live: !!liveSrc, pause: () => { if (shuttle.speed()) shuttle.stop(); else { videoA.pause(); videoB.pause(); } }, needPeaks: src => loadWave(src, p.path + '/' + src, false), layerOn: lid => mixer ? mixer.audible(lid) : true, dur: () => dur(), time: () => liveSrc?.displayedTime ?? videoA.currentTime, fps, chunkSec, notes: () => shownNotes(), selected: () => S.selected, range: () => S.range, loopOn: () => S.loopOn, setRange: (a, b) => setRange(a, b), changed: () => versionInfo()?.changedRanges, seek: t => seek(t), selectNote: nid => selectNote(nid), onDrop: d => soundEd?.dropAdd(d), onCaptionEdit: (i, at) => captionsRow?.open(i, at) });
+  // the Captions row: the lines the page draws (ui/review/captions.js); double-click a line to edit it
+  let captionsRow = null;
 
   // transport: one row (ui/review/transport.js); nothing in this ctx is called while it is built
   let trData = null, ccOn = false; try { ccOn = localStorage.getItem('vh-cc') === '1'; } catch { }
@@ -906,6 +909,8 @@ export async function reviewPage(page, id, relArg = '') {
     else { proxyPill.className = 'pill approved'; proxyPill.textContent = st.fps != null && st.state === 'playing' ? `live · ${st.fps} fps` : 'live · ready'; }
   }
   // ---------- narration text: timeline row + captions under the video
+  captionsRow = createCaptions({ id, timeline, time: () => noteTime(), seek: t => seek(t) });
+  const offCaptions = onHubEvent('captions', ev => { if (ev?.project === id) captionsRow?.load(); });
   api(`/api/project/${id}/transcript`).then(tr => { if (!tr?.ok) return; trData = tr; timeline.setTranscript(tr); transport.update(shownT()); updCaptions(); }).catch(() => { });
   function toggleCaptions() { if (!trData) return; ccOn = !ccOn; try { localStorage.setItem('vh-cc', ccOn ? '1' : '0'); } catch { } updCaptions(); transport.update(shownT()); }
   function updCaptions() {
@@ -976,7 +981,7 @@ export async function reviewPage(page, id, relArg = '') {
     else notes.push(n);
     notesPanel.render(); timeline.draw(); redraw();
   });
-  const offLive = onHubEvent('live-changed', ev => { if (liveSrc && ev?.project === id) { api(liveUrl()).then(fresh => {
+  const offLive = onHubEvent('live-changed', ev => { if (ev?.project === id && ev.files?.some(f => /(^|\/)(voice\/|words\.json$)/.test(f))) captionsRow?.load(); if (liveSrc && ev?.project === id) { api(liveUrl()).then(fresh => {
         if (fresh.ok) { liveRev = fresh.revision ?? liveRev; checklist.redraw(); liveSrc.reload(fresh); if (fresh.audioPath && !wavePath) { wavePath = fresh.audioPath; loadWave('mix', wavePath); } }   // a sound file that appeared meanwhile (a HyperFrames mix)
       }).catch(e => toast('Could not reload code: ' + e.message, true)); toast('Code changed, preview reloaded' + (ev.files?.length ? ': ' + ev.files.slice(0, 3).join(', ') : '')); } });
   // a HyperFrames film's mix rebuilt after a sound edit in its composition (server/live.js startLiveMix): new sound, same page
@@ -1172,7 +1177,7 @@ export async function reviewPage(page, id, relArg = '') {
     shuttle.stop({ pause: false }); transport.destroy();
     ro2.disconnect(); cancelAnimationFrame(clampRaf); topFit.destroy(); dockSplit.destroy(); sideSplit.destroy(); styleMenu?.close(); side.destroy();
     appEl?.classList.remove('app-editor', 'side-peek'); mainEl?.classList.remove('main-editor');
-    fsBar.stop(); offTips(); offChan(); offHold(); dictation.destroy(); safeZones.destroy(); checklist.destroy(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
+    fsBar.stop(); offTips(); offChan(); offHold(); dictation.destroy(); safeZones.destroy(); checklist.destroy(); notesPanel.destroy(); ro.disconnect(); timeline.destroy(); clearInterval(diffTimer); offProxy(); offLive(); offLiveAudio(); offNote(); offCaptions(); captionsRow?.destroy(); renderBtn?.destroy(); sceneEd?.destroy(); scanner?.destroy(); mixer?.destroy(); mixer = null; soundEd?.destroy(); soundEd = null; edit2d?.destroy(); liveCover?.destroy(); liveSrc?.destroy();
     videoA.pause(); videoA.removeAttribute('src'); videoA.load(); videoB.pause(); videoB.removeAttribute('src'); videoB.load();
     page.classList.remove('page-wide', 'page-editor');
   };

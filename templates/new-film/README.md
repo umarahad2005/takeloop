@@ -25,6 +25,7 @@ queue passes `TAKELOOP_DIR`), finds Edge or Chrome by itself (`CHROME` env overr
 
 Speed without quality loss: when the page is one `VW`×`VH` canvas with nothing over it (like this template), frames
 are read straight from the canvas (lossless); otherwise they are PNG screenshots (lossless too, slower). Keep the whole
-picture on the canvas — draw captions on it, not as HTML over it. The encoder is `TAKELOOP_ENCODER` = `auto` (graphics
+picture on the canvas — draw captions on it, not as HTML over it (TakeLoop's own captions from a voice-over,
+`voice/words.json`, are drawn on the canvas for you: `window.__captions`, see PROJECT-CONTRACT.md §11). The encoder is `TAKELOOP_ENCODER` = `auto` (graphics
 card when it can, else x264) | `nvenc` | `amf` | `qsv` | `x264`. Every frame must depend only on `t`: two browser copies
 render different chunks at the same time. Details: `docs/RENDER-SPEED.md` in the TakeLoop folder.

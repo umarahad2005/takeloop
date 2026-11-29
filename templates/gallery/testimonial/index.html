@@ -12,7 +12,10 @@
 <!-- TakeLoop starter template (docs/PROJECT-CONTRACT.md "Templates"). The fields come from window.__vars (the film's
      vars.json; defaults: data-composition-variables above), the look from window.__brand and the --brand-* CSS variables
      TakeLoop adds (a brand kit, "Brand kits"), the size from window.__format ("Formats"). Without TakeLoop it plays with
-     the defaults below. The fonts are the defaults' Google Fonts; a brand's own fonts are linked by TakeLoop. -->
+     the defaults below. The fonts are the defaults' Google Fonts; a brand's own fonts are linked by TakeLoop.
+     Captions: when the film has a voice-over with word timings (voice/words.json, tl_voice), TakeLoop's caption runtime
+     shows them over the composition (#tl-captions, the brand's captionStyle, inside the platform safe area, right to left
+     for Urdu / Arabic); the page sets only where they go (window.TL_CAPTIONS_STYLE below: under the quote). -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Space+Grotesk:wght@500;700&display=block">
 <!-- GSAP is not open source (GreenSock standard licence): loaded from its CDN at an exact version, never copied. -->
 <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
@@ -41,6 +44,8 @@
     // a font size that shrinks with long text: base px at ref characters or fewer
     var fit = function (text, base, ref) { var n = String(text || '').length; return Math.round(base * Math.min(1, Math.sqrt(ref / Math.max(1, n)))); };
     window.TPL = { vars: vars, brand: brand, w: f.w, h: f.h, logo: logo, fit: fit };
+    // voice-over captions (window.__captions) sit at the bottom of the safe area, under the quote card
+    window.TL_CAPTIONS_STYLE = { position: 'bottom' };
   })();
 </script>
 <style>

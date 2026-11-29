@@ -461,6 +461,21 @@ export function lengthItem(dur, durFrom, platform) {
 }
 
 // ---------- the check
+// The pronunciation item: the last tl_voice check of the film's voice-over (.takeloop/voice-check.json). null for a film
+// without a voice-over made with tl_voice. A voice-over changed after its check = warn (run the check again).
+export function pronunciationItem(filmDir) {
+  const meta = filmMetaDir(filmDir), rj = f => { try { return JSON.parse(fs.readFileSync(path.join(meta, f), 'utf8')); } catch { return null; } };
+  const vm = rj('voice.json'); if (!vm?.takes || !Object.keys(vm.takes).length) return null;
+  const take = vm.takes[vm.current] || Object.values(vm.takes).pop(), res = rj('voice-check.json');
+  if (!res) return item('pronunciation', 'warn', `the voice-over (${take?.file || 'voice'}) was never checked: run tl_voice({action:"check"}) (it hears the voice back and compares it with the script)`);
+  let mt = null; try { mt = Math.round(fs.statSync(path.join(filmDir, res.audio || take.file)).mtimeMs); } catch { }
+  if ((res.audio && take?.file && res.audio !== take.file) || (take?.at && res.at && Date.parse(take.at) > Date.parse(res.at)) || (mt != null && res.audioMtime && Math.abs(mt - res.audioMtime) > 1000)) return item('pronunciation', 'warn', `the voice-over changed after its last check: run tl_voice({action:"check"}) again`);
+  const flags = Array.isArray(res.flags) ? res.flags : [];
+  if (!flags.length) return item('pronunciation', 'pass', `voice-over heard back as written: ${res.matched}/${res.words} words${res.lang ? ` (${res.lang})` : ''}`);
+  const fmt = f => `${f.type} «${f.word || f.heard}»${f.heard && f.word && f.heard !== f.word ? ` (heard «${f.heard}»)` : ''} at ${(+f.t || 0).toFixed(2)} s`;
+  return item('pronunciation', 'warn', `${flags.length} word${flags.length === 1 ? '' : 's'} of the voice-over may be mispronounced: ${flags.slice(0, 8).map(fmt).join('; ')}${flags.length > 8 ? ' …' : ''}. Listen at those times; fix with brand.json "pronounce" ({"word": "spelling"}) and speak again.`, { flags: flags.slice(0, 50) });
+}
+
 export function summarize(items, title, platformId) {
   const n = s => items.filter(i => i.status === s).length;
   const bad = items.filter(i => i.status === 'fail').map(i => i.id), warn = items.filter(i => i.status === 'warn').map(i => i.id);
@@ -509,6 +524,8 @@ async function runCheck0(p, { platform = null, format = null, onRebuilt = null }
   items.push(lengthItem(+info.dur || 0, info.durFrom, zctx.platform));
   // brand rules (forbiddenTags, requiresPlate) of the film's brand kit: a heuristic over its files, only for a film with a brand
   try { const meta = readMeta(path.join(filmMetaDir(p.path), 'project.json'), {}); items.push(...brandCheckItems(p, meta, { brandsDir: path.join(baseDir(), 'brands') })); const rs = renderScriptItem(p, meta); if (rs) items.push(rs); } catch (e) { items.push(item('brand', 'skip', 'brand rules not checked: ' + (e?.message || e))); }
+  // the voice-over's mispronunciation check (tl_voice check): its saved result, never a new speech-to-text pass here
+  try { const pr = pronunciationItem(p.path); if (pr) items.push(pr); } catch (e) { items.push(item('pronunciation', 'skip', 'voice-over check not read: ' + (e?.message || e))); }
   const pid = zctx.platform?.id || null;
   const result = { version: 1, project: p.id, title: p.title || p.name, at: D().now().toISOString(), platform: pid, ...(info.format ? { format: info.format } : {}),
     film: { type, w: info.w, h: info.h, dur: info.dur, fps: info.fps, revision: info.revision ?? null },

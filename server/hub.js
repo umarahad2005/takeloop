@@ -46,6 +46,7 @@ import { nowRenders } from '../ui/render-status.js';
 import { filmMetaDir } from './compat.js';
 import { hyperframesStatus, clearRuntimeCache } from './hyperframes.js';
 import { createDictation } from './dictate.js';
+import { createVoice } from './voice/index.js';
 import * as autoOpen from './autoopen.js';
 import * as stopApi from './stop.js';
 import { createUpdates, gitRunner, launchSelfUpdate } from './updates.js';
@@ -546,6 +547,9 @@ route('GET', '/api/encoders', async (req, url) => ({ ...(await detectEncoders({ 
 notesApi.routes(route, readBody);
 const dictate = createDictation({ settings: () => config().dictation, dataDir: DATA_DIR, ffmpeg: TOOLS.ffmpeg, log: m => console.log('TakeLoop: ' + m) });
 dictate.routes(route);   // POST /api/dictate (a recording → its text), GET /api/dictate/status
+// voice-overs and captions (server/voice, server/captions.js): word timings share the dictation worker and its queue
+const voice = createVoice({ settings: () => config().voice, dataDir: DATA_DIR, dictate, brandsDir: () => brands.brandsDir(), roots: () => [baseDir()], log: m => console.log('TakeLoop: ' + m) });
+voice.routes(route, readBody, { project, onCaptions: pid => broadcast('captions', { project: pid }) });
 sound.routes(route, project);
 outputsApi.routes(route, readBody);
 ciktilar.routes(route);
@@ -734,7 +738,7 @@ async function alwaysOn() {
 }
 setInterval(async () => {
   const g = guardState();
-  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || hfshot.busy() || check.busy() || exportPack.busy() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
+  if (clients.size || channel.waitCount() || jobs.busy() || cleanStatus()?.state === 'running' || notesApi.busyPictures() || hfshot.busy() || check.busy() || exportPack.busy() || voice.busy() || dictate.busy() || media.makingCopies() || index().scanning || (!GUARD_OFF && g.running && (g.renders || []).length)) { lastUse = Date.now(); return; }
   if (Date.now() - lastUse < IDLE_MS || await alwaysOn()) return;
   console.log('TakeLoop: not in use, closing together with the render protection.');
   if (!GUARD_OFF) await quitGuard().catch(() => { });

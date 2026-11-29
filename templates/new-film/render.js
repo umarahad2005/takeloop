@@ -158,13 +158,14 @@ const u=new Uint32Array(m.buf);for(let i=0;i<u.length;i++)if((u[i]>>>24)!==255){
   return null;
 }
 
-// ---------- the film's brand kit and template fields (docs/PROJECT-CONTRACT.md "Brand kits", "Templates"): TakeLoop's
+// ---------- the film's brand kit, template fields and captions (docs/PROJECT-CONTRACT.md "Brand kits", "Templates",
+// "Voice-over and captions"): TakeLoop's
 // server/filmdata.js reads them (the brand from TAKELOOP_BRANDS_DIR, which the queue sets, or a brands folder above the
 // film); the page opens from file://, so the logo URLs are file URLs. Without TakeLoop: none.
 let DATA = null;
 async function filmData() {
   if (DATA) return DATA;
-  DATA = { brand: null, vars: null };
+  DATA = { brand: null, vars: null, captions: null, captionsJs: null };
   const tl = [process.env.TAKELOOP_DIR, process.env.TAKELOOP_HOME].find(d => d && fs.existsSync(path.join(d, 'server', 'filmdata.js')));
   if (!tl) return DATA;
   try {
@@ -172,7 +173,7 @@ async function filmData() {
     let meta = {}; try { meta = JSON.parse(fs.readFileSync(path.join(compat.filmMetaDir(process.cwd()), 'project.json'), 'utf8')); } catch (e) { }
     const name = fd.filmBrandName(meta), dir = name ? fd.findBrandDir(process.cwd(), name) : null;
     const d = fd.filmData(process.cwd(), meta, { logoBase: dir ? pathToFileURL(dir).href + '/' : '/__brand/' });
-    DATA = { brand: d.brand, vars: d.vars };
+    DATA = { brand: d.brand, vars: d.vars, captions: d.captions, captionsJs: d.captions ? fs.readFileSync(path.join(tl, 'engine-hooks', 'captions.js'), 'utf8') : null };
   } catch (e) { console.error('brand / template fields not read: ' + e.message); }
   return DATA;
 }
@@ -184,7 +185,8 @@ async function openPage(br, sockets, id) {
   await p.setViewport({ width: VW, height: VH, deviceScaleFactor: 1 });
   if (FORMAT) await p.evaluateOnNewDocument(f => { window.__format = f; }, FORMAT);   // before any script of the page
   const data = await filmData();   // a brand kit and template fields (window.__brand, window.__vars), as in the live preview
-  if (data.brand || data.vars) await p.evaluateOnNewDocument(d => { if (d.brand) window.__brand = d.brand; if (d.vars) window.__vars = d.vars; }, data);
+  if (data.brand || data.vars || data.captions) await p.evaluateOnNewDocument(d => { if (d.brand) window.__brand = d.brand; if (d.vars) window.__vars = d.vars; if (d.captions) window.__captions = d.captions; }, data);
+  if (data.captionsJs) await p.evaluateOnNewDocument(data.captionsJs);   // captions (engine-hooks/captions.js): drawn by the page on its canvas
   await p.goto(pathToFileURL(path.resolve(PAGE)).href);
   await p.waitForFunction('window.READY === true', { timeout: 120000 });
   const cdp = await p.target().createCDPSession();

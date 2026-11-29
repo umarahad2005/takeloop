@@ -26,7 +26,7 @@ async function settings({ platform = 'linux', roots = ['/home/me/film'], failSav
       calls.push(JSON.parse(JSON.stringify(options.body)));
       if (failSave) throw new Error('disk is unavailable');
       return { ...config, ...options.body, agentName: String(options.body.agentName || '').trim() || 'Claude' };
-    }, renderSpeedControl: () => element('span'), dictationSection: () => [element('h2', {}, 'Dictation')],  updateSettings: () => element('div'),
+    }, renderSpeedControl: () => element('span'), dictationSection: () => [element('h2', {}, 'Dictation')], voiceSection: () => [element('h2', {}, 'Voice')],  updateSettings: () => element('div'),
     folderButton: (start, pick, title, label) => { const el = element('button', {}, label); pickers.push({ start, pick, title, el }); return el; } };
   vm.createContext(ctx); vm.runInContext(settingsCode, ctx);
   const page = element('div'); await ctx.settingsPage(page);

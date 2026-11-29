@@ -15,5 +15,5 @@ export const BRAND = Object.freeze({
   desktopUserData: 'TakeLoop Desktop',      // Electron's own files (window place, cache)
   launchAgent: 'com.takeloop.hub',          // macOS login item
 });
-export const TOOL_NAMES = Object.freeze(['plan', 'ask', 'wait', 'live', 'notes', 'note_update', 'render', 'job', 'project', 'workspace', 'register_version', 'cleanup', 'finish', 'check', 'export', 'open', 'brand', 'template', 'batch'].map(n => BRAND.toolPrefix + n));
+export const TOOL_NAMES = Object.freeze(['plan', 'ask', 'wait', 'live', 'notes', 'note_update', 'render', 'job', 'project', 'workspace', 'register_version', 'cleanup', 'finish', 'check', 'export', 'open', 'brand', 'template', 'batch', 'voice'].map(n => BRAND.toolPrefix + n));
 export const envName = key => BRAND.envPrefix + key;   // envName('PORT') → 'TAKELOOP_PORT'

@@ -133,3 +133,12 @@ test("the page address of a file with ( ) ! ' * passes /api/show's check; the sh
   assert.equal(h.shows[0], `#/review/${idOf(film)}/cut%20%28v2%29.mp4`);
   assert.deepEqual(h.showInfo[0], { film: 'promo two' });
 });
+
+test('a real install never watches a developer scratch folder; a test hub (scratch data folder) may', () => {
+  const root = path.parse(process.cwd()).root;
+  const film = path.join(root, 'dev', 'repo', '.claude', 'worktrees', 'x', '.test-tmp', 'e2e', 'films', 'f');
+  const o = { home: path.join(root, 'home', 'me'), hubDir: path.join(root, 'apps', 'takeloop'), tmp: path.join(root, 'tmp') };
+  assert.match(refuseRoot(film, { ...o, dataDir: path.join(root, 'apps', 'takeloop', 'data') }), /scratch/);
+  assert.equal(refuseRoot(film, { ...o, dataDir: path.join(root, 'dev', 'repo', '.test-tmp', 'data') }), null);
+  assert.equal(refuseRoot(path.join(root, 'work', 'app', 'videos'), { ...o, dataDir: path.join(root, 'apps', 'takeloop', 'data') }), null);
+});

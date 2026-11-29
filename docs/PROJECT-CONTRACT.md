@@ -496,7 +496,7 @@ The validator (`validateBrand`; the form, `PUT /api/brands/<name>` and the list 
 `hsla()`; a font is a Google Fonts family name or `{family, weights}` (100-900 in steps of 100); `logo.file` (for light
 backgrounds) and the optional `logo.darkFile` (for dark backgrounds) are `.svg` / `.png` / `.webp` / `.jpg` files inside
 the brand folder; `captionStyle.size` is pixels at a 1080 px wide frame and `position` is `top`, `center` or `bottom`;
-`safeMargins` are fractions of the frame (0-0.4); `pronounce` maps a word to how it is said; `music: false` means voice
+`safeMargins` are fractions of the frame (0-0.4); `pronounce` maps a word to how it is said (applied before TTS, §11); `music: false` means voice
 only; `sound.preset` is a name for later sound tools. Other keys are kept and only warned about. A brand.json with
 problems is listed with them and is not saved.
 
@@ -671,3 +671,130 @@ is now) → `ok` "ready" (film made, not rendered from its current state).
 **Batch folders.** A folder in a films root is a batch only when its `batch.json` parses as one (`{ v, rows: [] }`) and
 `_template/` is next to it (`server/batch-shape.js`); a film that keeps its own `batch.json` stays a film. A batch's
 folder name follows the batch name rules (lower-case letters, digits, `-`, at most 48 characters, with `-2`, `-3` …).
+
+## 11. Voice-over and captions
+
+A film's voice-over and its captions (Phase 8). The agent tool is `tl_voice`; the files are plain, so a film can also
+bring its own.
+
+**Files of a film**
+
+| File | Written by | Shape |
+|---|---|---|
+| `voice/<name>.mp3` / `.wav` | `tl_voice` speak | the voice-over (edge-tts and ElevenLabs: mp3; Piper and Kokoro: wav) |
+| `voice/words.json` | `tl_voice` align / check | `[{ "w": "آج", "start": 0, "end": 0.48, "p": 0.81 }, …]`: word, film seconds, speech-to-text probability |
+| `voice/captions.json` | the Captions row, `tl_voice` captions set | `{ "version": 1, "lang": "ur", "edited": true, "lines": [{ "text", "start", "end", "words": [{ "w", "start", "end" }] }] }` |
+| `.takeloop/voice.json` | `tl_voice` speak / align | `{ "current": "<name>", "takes": { "<name>": { file, provider, voice, rate, lang, script, spoken, pronounced, at, aligned, alignLang, alignModel, offset } } }` |
+| `.takeloop/voice-check.json` | `tl_voice` check | the last mispronunciation report: `{ at, take, audio, audioMtime, words, heard, matched, score, flags: [{ type, word, heard, t, end, p, suggest }] }` |
+| `.takeloop/sources.json` | `tl_voice` speak | the voice-over as a source: `{ title, file, creator, synthetic: true, provider, voice, rate, at }` (CREDITS.md lists it with sources.json of the film folder) |
+
+`words.json` keeps the shape older word files had (`transcript.js`, the timeline's Text row and the export read it).
+A film's own `words.json` at its root is drawn as captions only when `project.json` opts in with `"captions": true`
+(older films with a root word file keep their look, and their export keeps its offset and `captions.srt` name).
+
+**Speak.** The script (`text`, or a `.txt` / `.md` `scriptFile` inside the film folder or the workspace; at most 5000 characters;
+a `.txt` is said as written, a `.md` loses headings, comments, list markers and emphasis / blockquote / code marks, never words) gets the brand's `pronounce`
+list first: whole words of any script, case-insensitive, the longest entry first. The rate is a percentage
+(`3`, `"+3%"`), default +0 %, kept within 0..+5 % unless `allowAnyRate` (−50..+100). No denoise is ever applied. The voice:
+the one asked for, else Settings → Voice for the language, else the provider's first voice for it. The language: the
+voice's (`ur-PK-…` → `ur`), else Settings, `project.json` `lang`, the script's letters.
+
+**Providers** (`server/voice/providers.js`; detected, never installed): `edge-tts` (`python -m edge_tts`, else the
+`edge-tts` CLI; online, unofficial Microsoft service; text passed in a file, `--rate=+N%`), `piper` (`piper` on PATH or
+`PIPER_BIN`, `.onnx` voices in `PIPER_VOICES`, `<data>/voices/piper` or a `voices` folder beside it; text on stdin,
+`--length_scale`), `kokoro` (the `kokoro` Python package through `server/voice/kokoro-speak.py`; no Urdu voice),
+`elevenlabs` (the user's key in `<data>/voice-secrets.json`, never in `config.json`, never in a route's answer; voice
+`speed` 0.7-1.2). Default: Settings → Voice, else edge-tts when available, else a local one. ElevenLabs is never picked by
+itself: only when chosen in Settings or asked for with `provider`.
+
+**Word timings.** faster-whisper with `word_timestamps` through the dictation worker (`server/dictate.js` `align`, the
+same queue as dictated notes: one heavy job at a time, a live-text pass answers busy meanwhile). The model: Settings →
+Voice (`alignModel`), else the dictation model. The language is always given when known (Urdu left to detection can
+come back as Hindi in Devanagari): asked for, else the take's, else (a check with `script`) the script's letters, else
+Settings and `project.json` `lang`. `offset` = the film second where the voice-over starts. At most 15 minutes of audio
+(longer is refused: split it into takes). A model loaded only for alignment is dropped by the worker after it answers;
+the worker is never closed for idleness while an answer is pending. `wordsOf` in `voice.json` names the audio the words
+came from and its language; captions grouped from `voice/words.json` take that audio's language.
+
+**Mispronunciation check.** The spoken script against the words heard back: both normalised (Unicode NFKC, case,
+punctuation, Arabic-script diacritics, tatweel, ZWNJ/bidi marks, letter variants ي/ی ك/ک ه/ہ/ھ أ/إ/آ → ا, Eastern Arabic
+digits), aligned by edit distance (substitution cost = 1 − character similarity; one script word heard as two, or two
+as one, still match). Flags: `missing`, `changed` (similarity under 0.75), `close` (`low: true`; one letter off in a word of
+at most 5 letters, or heard with probability under 0.7), `unclear` (heard with probability under `lowP`, default 0.4),
+each with its film time and a suggestion for the brand's `pronounce` list (a flag inside a spelling the list put there
+names the list's word, only where speak substituted it: `pronounced[].at`). `voice/words.json` is reused only when `.takeloop/voice.json` `wordsOf` names the same audio and
+file time; otherwise the check aligns again. Audio not made with speak needs `script`. A Stop or cancel while a job
+speaks or listens leaves every file as it was, ends the provider's process or the word-timings request at once (the
+dictation queue is free again), and the next request starts a new job. Script words × heard words is capped (about 4 million): longer
+voice-overs are checked take by take. `tl_check` reports the saved result as the
+`pronunciation` item (warn when flagged, never checked, or when the voice-over changed after its check); it never runs
+speech-to-text itself.
+
+**Captions in the page.** The hub (live preview, note pictures, `tl_check` frames, the HyperFrames render) puts
+`window.__captions` and the caption runtime (`engine-hooks/captions.js`, inline) at the start of `<head>`; the canvas
+render script (`templates/new-film/render.js`) adds both with `evaluateOnNewDocument`. Off with `project.json`
+`"captions": false`.
+
+```js
+window.__captions = { version: 1, lang: 'ur', dir: 'rtl', source: 'voice/words.json',
+  lines: [{ text: 'آج موسم بہت اچھا ہے', start: 0, end: 1.6, words: [{ w: 'آج', start: 0, end: 0.48 }, …] }],
+  style: { size, weight, color, highlight, background, box, position, maxChars, wordsPerLine, highlightWord, outline,
+           lineHeight, maxWidth, families, fontFamily, googleFamilies },
+  fontsHref: 'https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;700&display=block',
+  safe: [{ shape: '9:16', aspect: 0.563, platform: 'ig-reels', top, right, bottom, left }, …] }   // fractions of the frame
+```
+
+- The runtime wraps every `window.renderOut(t)` (and `renderOutAsync`): a canvas film (`<canvas id="c">`, else the
+  largest canvas) gets the caption of second t drawn on its canvas after the film drew; an HTML / HyperFrames page gets a
+  `#tl-captions` overlay (`dir="rtl"` for RTL). Nothing reads a clock: a caption is a pure function of t. A classic
+  script's top-level `function renderOut(t)` (which replaces the wrapper) is wrapped once the page's scripts ran
+  (DOMContentLoaded, load, and whenever `READY` is read).
+- `window.READY` stays false until the caption font has loaded (at most 8 s, then the fallbacks are used).
+- Right-to-left lines are laid out word by word from the right edge on a canvas (each word shaped whole by the browser);
+  a run of Latin words (and digits after them) inside an RTL line keeps its own left-to-right order, and the mirror for
+  an RTL phrase in an LTR line; signs at the outer edge of such a Latin run (`TakeLoop۔`, `Loop،`) take the row's
+  direction, as the browser's bidi does. The overlay lets the browser break the lines. The direction comes from the caption
+  language (an edited `captions.json` `lang`; for lines from `voice/words.json` the language of the audio in `wordsOf`;
+  else the current take's in `voice.json`, else `project.json` `lang`, else the main script of the text).
+- A caption stays inside the safe area: a block taller than it, or a word wider than it, is drawn with a smaller font
+  (down to half the size); a word still too wide (a long URL) is cut into pieces (after `/`, `-`, `.`, else between
+  characters); then only the rows around the word being spoken are drawn (the overlay is cut to the area).
+- Lines grouped from words: a sentence broken only by its length never ends on an orphan (a last line under a second
+  or of one or two words joins the line before when both fit in `maxChars` plus a small margin, else takes words from it
+  until the two are balanced). A hand-written `voice/captions.json` is read in time order; a line that runs into the
+  next ends where the next starts.
+- `window.TL_CAPTIONS_MANUAL = true` turns the automatic drawing off: call `TLCaptions.draw(ctx, t, w, h)` (canvas) or
+  `TLCaptions.update(t)` (DOM) yourself. `window.TL_CAPTIONS_STYLE = {…}` overrides style keys for one page.
+  `TLCaptions.lineAt(t)`, `wordAt(line, t)`, `safeRect(w, h)` help a film place things around them.
+- **Safe area:** per frame shape, from the default platform's masks in `ui/safezones/zones.json` (Reels for 9:16, the
+  feed crops for 4:5 and 1:1, YouTube for 16:9; `project.json` `"captions": {"platform": "<id>"}` picks another of the
+  same shape) and the brand's `safeMargins`, whichever keeps more room, at least 4 % on each side. The page uses the entry
+  closest to its own frame.
+
+**Caption style** (`brand.json` `captionStyle`, all optional): `font` (a Google Fonts family; a Latin brand font falls
+through to the script's fonts for Urdu glyphs), `fallback` (more family names), `size` (px at a 1080 px short side,
+default 64), `weight` (100-900), `color`, `highlight` (the word being spoken), `background`, `box` (`plate`: one box
+behind the caption, `line`: a box per row, `none`), `position` (`top` / `center` / `bottom`), `maxChars` (per line,
+8-120, default 32), `wordsPerLine` (0 = by characters only), `highlightWord` (true), `outline` (px), `lineHeight`
+(× size; default 2.1 for Urdu Nastaliq, 1.7 for other RTL, 1.3), `maxWidth` (fraction of the safe area, 0.9).
+Font fallbacks per language: Urdu `Noto Nastaliq Urdu`, `Jameel Noori Nastaleeq`, `Urdu Typesetting`, `Noto Naskh
+Arabic`; Arabic `Noto Naskh Arabic`, `Amiri`, `Arabic Typesetting`; Persian `Vazirmatn`; Hebrew `Noto Sans Hebrew`;
+Hindi `Noto Sans Devanagari`. TakeLoop ships no font files: the page loads the first Google family.
+
+**Lines.** Without edits, lines are grouped from `voice/words.json`: a new line after a pause over 0.6 s, a sentence
+end (`.` `!` `?` `۔` `؟`), `maxChars` or `wordsPerLine`; a punctuation-only word sticks to the word before. An edit
+(Captions row: double-click a line; `tl_voice` captions set) writes `voice/captions.json` with every line; a line whose
+text is unchanged keeps its word times; in a changed one the words that stayed keep theirs and only the new words share
+the time between them by character count. Lines are kept in time order; a line whose edit would overlap another is
+refused with both lines named (never shortened silently), and an edited line may hold at most 4 × `maxChars`
+characters (80-300). `set:{reset:true}` (or *Reset all* in the editor) deletes `captions.json`.
+
+**Export.** The export pack writes `captions.<lang>.srt` from these same lines (`export.json` `captions[].from` names
+`voice/captions.json` or `voice/words.json`, `edited: true` for edited ones); other `words_<lang>.json` files of other
+languages still get their own `.srt`.
+
+**Routes.** `GET /api/voice/status`, `GET /api/voice/voices?provider&lang`, `POST /api/voice/key {provider, key|null}`
+(answers only `{set}`), `POST /api/project/<id>/voice/(speak|align|check)` (starts a job; the same request joins it, a
+different one while it runs is 409), `GET /api/project/<id>/voice/job?wait=N`, `POST /api/project/<id>/voice/cancel`
+(ends the running step), `GET /api/project/<id>/voice`, `GET` / `PUT /api/project/<id>/captions` (`{lines}` or `{reset:true}`;
+the hub broadcasts `captions`).

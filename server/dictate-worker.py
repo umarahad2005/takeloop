@@ -53,18 +53,36 @@ def main():
             if req.get("op") == "load":
                 answer({"id": rid, "ok": True, "loaded": loaded, "ms": int((time.time() - t0) * 1000)})
                 continue
+            words = bool(req.get("words"))       # word timings (voice-over alignment, server/voice): word_timestamps=True
             segments, info = model.transcribe(
                 load_wav(req["wav"]),
                 language=req.get("language") or None,
                 task="translate" if req.get("task") == "translate" else "transcribe",
                 beam_size=int(req.get("beam") or 5),
-                vad_filter=True,                    # silence gives no text instead of an invented "Thank you."
+                vad_filter=not words,               # silence gives no text instead of an invented "Thank you." (a voice-over keeps its real times)
                 condition_on_previous_text=False,
+                word_timestamps=words,
             )
-            text = " ".join(s.text.strip() for s in segments).strip()
-            answer({"id": rid, "ok": True, "text": text, "language": info.language,
-                    "probability": round(float(info.language_probability or 0), 3), "duration": round(float(info.duration or 0), 2),
-                    "loaded": loaded, "ms": int((time.time() - t0) * 1000)})
+            segs, ws = [], []
+            for s in segments:
+                segs.append({"start": round(float(s.start), 3), "end": round(float(s.end), 3), "text": s.text.strip()})
+                if words:
+                    for w in (s.words or []):
+                        ws.append({"w": w.word.strip(), "start": round(float(w.start), 3), "end": round(float(w.end), 3), "p": round(float(w.probability or 0), 3)})
+            text = " ".join(x["text"] for x in segs).strip()
+            out = {"id": rid, "ok": True, "text": text, "segments": segs, "language": info.language,
+                   "probability": round(float(info.language_probability or 0), 3), "duration": round(float(info.duration or 0), 2),
+                   "loaded": loaded, "ms": int((time.time() - t0) * 1000)}
+            if words:
+                out["words"] = [w for w in ws if w["w"]]
+            answer(out)
+            # a model loaded only for this request (a voice-over alignment with another model): dropped again, so it never
+            # stays in memory beside the note's model until the idle timeout
+            if loaded and req.get("keep") is False:
+                models.pop(key, None)
+                model = None
+                import gc
+                gc.collect()
         except Exception as e:  # noqa: BLE001 - every failure goes back to the hub as text
             answer({"id": rid, "ok": False, "error": (type(e).__name__ + ": " + str(e))[:600]})
 

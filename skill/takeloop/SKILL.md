@@ -32,10 +32,11 @@ unless the user asks for one (then use `tl_plan`, section 1).
 | `tl_job({id, wait:true})` | Wait for / check a render. |
 | `tl_register_version({file, format?, changedRanges?, note?})` | Register a video made outside the queue. |
 | `tl_cleanup()` | What can be cleaned up (the user approves it in TakeLoop; never delete yourself). |
-| `tl_export({project?, presets?, version?, cover?})` | Only when the user asks for posting files or an export: writes `<outputs>/<date>/<film>/` with one MP4 per platform (`ig-reels`, `tiktok`, `yt-shorts`, `yt-16x9`, `ig-feed-1x1`, `ig-feed-4x5`, `wa-status`, `master`; default ig-reels + yt-16x9 + master + the preset of each format's shape), `cover.jpg` (`cover:{t}` = second), `.srt` captions per `words*.json` language, `caption.md`, `CREDITS.md` and `export.json`. It never renders. Afterwards fill in `caption.md` (see "Export pack" below). |
+| `tl_export({project?, presets?, version?, cover?})` | Only when the user asks for posting files or an export: writes `<outputs>/<date>/<film>/` with one MP4 per platform (`ig-reels`, `tiktok`, `yt-shorts`, `yt-16x9`, `ig-feed-1x1`, `ig-feed-4x5`, `wa-status`, `master`; default ig-reels + yt-16x9 + master + the preset of each format's shape), `cover.jpg` (`cover:{t}` = second), `.srt` captions per language (the film's caption lines, as edited on the Captions row), `caption.md`, `CREDITS.md` and `export.json`. It never renders. Afterwards fill in `caption.md` (see "Export pack" below). |
 | `tl_brand({name?})` | Brand kits in `<workspace>/brands`: the list, or one in full (colours, Google Fonts, absolute logo paths, caption style, safe margins, pronunciation, music on/off, forbidden tags, plate rules). Read it before a branded film; never invent brand colours or fonts. |
 | `tl_batch({action, batch?, template?, csv?/csvPath?/csvUrl?, name?, mapping?, namePattern?, formats?, brand?, rows?, all?})` | `create`: one film per CSV row from a template (checks every row, does not render). `status`, `preview` (opens the batch page), `render` (`rows`: "all" or ids; one at a time as one queue group), `rerender_stale`, `set_rows`, `cancel`, `list`. See "Brands and templates". |
 | `tl_template({action, name?, vars?, brand?, formats?, title?, film?})` | `list`: the templates and their fields. `create`: a new film folder from template `name` with field `vars`, a `brand` and `formats`; it opens the live preview. `save_as`: turn the film folder `film` into the template `name`. See "Brands and templates". |
+| `tl_voice({action, project?, text?/scriptFile?, voice?, provider?, lang?, rate?, allowAnyRate?, name?, audio?, language?, model?, offset?, script?, realign?, lowP?, set?})` | Voice-over and captions. `providers`, `voices {lang}`, `speak` (script → `<film>/voice/<name>.mp3`; brand pronounce list applied, rate 0..+5 %), `align` (→ `voice/words.json`), `check` (hears the voice back, flags mispronounced words with their time; `script` for audio not made with speak), `captions` (list; `set:{lines:[{i,text?,start?,end?}]}` or `set:{reset:true}`). See "Voice-over and captions". |
 | `tl_finish({project?, dryRun?})` | When the film is finished: what "Finish film" would tidy (as text). `dryRun:false` opens the Finish film dialog in TakeLoop; the user reviews and confirms there. It never removes anything itself. |
 
 **Without the MCP tools** (the server is not loaded in this session) the same tools run from the command line:
@@ -239,6 +240,26 @@ retry joins the running export.
   `status` shows) ONCE, never each row film, then `tl_batch({action:"rerender_stale"})` re-makes and re-queues only
   the affected rows. A wrong value in one row: `tl_batch({action:"set_rows", rows:[{id, values}]})`.
 - Details: docs/PROJECT-CONTRACT.md "Brand kits", "Templates" and "Batches" in the TakeLoop folder.
+
+## Voice-over and captions
+When the film needs a voice-over (or the user asks for one), in this order:
+1. **Script.** Write it in the film's language (Urdu in Urdu script). Names TTS gets wrong go in the brand's
+   `pronounce` list (`{"word": "spelling"}`), not into the script.
+2. `tl_voice({action:"speak", text | scriptFile, voice?, name?})`: default provider edge-tts when installed (say once
+   that it is an online, unofficial Microsoft service), else a local voice. Rate stays +0 % unless the user asks;
+   never denoise a TTS voice. It writes `<film>/voice/<name>.mp3` and the synthetic-source record.
+3. Put the voice in the film's sound (e.g. its `audio/mix.wav`, or a HyperFrames `<audio>` clip) and keep the film's
+   length in step with it.
+4. `tl_voice({action:"check"})`: makes `voice/words.json` (word timings) and the mispronunciation report. Listen at
+   each flagged time (`close` flags are one-letter slips worth a listen); fix real ones with `pronounce` + speak + check
+   again. Speech-to-text slips are not voice errors. When the check says edited captions were kept, reset them
+   (`set:{reset:true}`) if they follow an earlier script.
+5. **Captions** appear by themselves: the page gets `window.__captions` and TakeLoop's caption runtime draws them on a
+   canvas film's canvas (after `renderOut`) or as an overlay on a HyperFrames page, inside the platform safe area, styled
+   by the brand's `captionStyle`. `tl_voice({action:"captions"})` lists them; fix a wrong line with `set`. To draw them
+   yourself, set `window.TL_CAPTIONS_MANUAL = true` and call `TLCaptions.draw(ctx, t, W, H)` in `renderOut`.
+6. `tl_check`, then `tl_live` and `tl_wait`. The user can edit any caption line on the timeline's Captions row.
+Details: docs/PROJECT-CONTRACT.md "Voice-over and captions" in the TakeLoop folder.
 
 ## What the user changes in TakeLoop without you
 A film's `tweaks.json` holds edits the user makes in TakeLoop: `sound` (levels, "Remove music", ducking),

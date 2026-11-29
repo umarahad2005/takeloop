@@ -48,8 +48,12 @@ const isInsideLex = (c, p) => { const a = lex(c), b = lex(p); return a === b || 
 // above it, the top-level user folders, a system folder, TakeLoop's own install / data / workspace, a folder holding a
 // watched folder, or a folder inside one the user switched off. On Linux/macOS only folders under the home folder, the
 // temp folder or the usual data mounts.
+// a developer's scratch folder (.test-tmp of any checkout or worktree) is only for a test hub (its own data folder is a
+// scratch folder too): a real install never watches one, whatever tool or agent asks
+const SCRATCH = /[\\/]\.test-tmp([\\/]|$)/i;
 export function refuseRoot(dir, { home = HOME, roots = [], hubDir = HUB_DIR, dataDir = DATA_DIR, workspace = null, win = IS_WIN, env = process.env, tmp = os.tmpdir() } = {}) {
   if (!dir || !path.isAbsolute(dir)) return 'not an absolute folder';
+  if (SCRATCH.test(path.resolve(dir)) && !SCRATCH.test(path.resolve(dataDir))) return "a developer's test scratch folder (.test-tmp)";
   const d = path.resolve(dir), inside = (c, p) => !!p && isInsideLex(c, p), same = (a, b) => !!b && sameLex(a, b);
   if (path.parse(d).root === d || path.dirname(d) === d) return 'a drive or filesystem root';
   if (inside(home, d)) return 'the home folder or a folder above it';

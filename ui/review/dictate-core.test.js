@@ -61,3 +61,38 @@ test('the dictation key is free on the review page and listed in the help', () =
   assert.equal((src.match(new RegExp(`lk === '${KEY}'`, 'g')) || []).length, 1, 'one handler for the key');
   assert.match(src, /\['D \(hold\)', 'dictate a note/);
 });
+
+test('live text from windowed passes keeps what was heard before the window', async () => {
+  const { mergeLive } = await import('./dictate-core.js');
+  let m = mergeLive([], { text: 'one two', windowFrom: 0, segments: [{ start: 0, end: 4, text: 'one' }, { start: 4, end: 9, text: 'two' }] });
+  assert.equal(m.text, 'one two');
+  m = mergeLive(m.segs, { text: 'twoo three', windowFrom: 5, segments: [{ start: 5.2, end: 9, text: 'twoo' }, { start: 9, end: 12, text: 'three' }] });
+  assert.equal(m.text, 'one twoo three', 'the part before the window stays; the window replaces the rest');
+  m = mergeLive(m.segs, { text: 'four', windowFrom: 10, segments: [{ start: 10, end: 13, text: 'four' }] });
+  assert.equal(m.text, 'one twoo four');
+  assert.equal(mergeLive(m.segs, { text: 'whole text' }).text, 'whole text', 'an answer without segments is the whole text');
+  assert.equal(mergeLive(m.segs, null).text, 'one twoo four');
+});
+
+test('live text: a segment that crosses the window start keeps its words before the cut, for good', async () => {
+  const { mergeLive } = await import('./dictate-core.js');
+  let m = mergeLive([], { text: '', windowFrom: 0, segments: [{ start: 0, end: 9, text: 'one two three four' }, { start: 9, end: 26, text: 'five six seven eight' }] });
+  m = mergeLive(m.segs, { text: '', windowFrom: 5, segments: [{ start: 5, end: 9, text: 'three four' }, { start: 9, end: 26, text: 'five six seven eight' }] });
+  assert.equal(m.text, 'one two three four five six seven eight', 'the first half of the crossing segment stays');
+  m = mergeLive(m.segs, { text: '', windowFrom: 10, segments: [{ start: 10, end: 26, text: 'five six seven eight' }, { start: 26, end: 30, text: 'nine' }] });
+  assert.equal(m.text, 'one two three four five six seven eight nine', 'words before the second cut are not lost');
+  m = mergeLive(m.segs, { text: '', windowFrom: 15, segments: [{ start: 15, end: 30, text: 'six seven eight nine' }] });
+  assert.equal(m.text, 'one two three four five six seven eight nine', 'what was kept once stays kept');
+});
+
+test('live text: a window pass that heard nothing never erases the words the window had', async () => {
+  const { mergeLive } = await import('./dictate-core.js');
+  // pass 1: the whole 24 s recording, one segment; pass 2: the 36 s recording read from 10 s, nothing heard
+  const one = mergeLive([], { text: 'Today, weather is very good and we are going to the park.', windowFrom: 0, segments: [{ start: 0, end: 24.22, text: 'Today, weather is very good and we are going to the park.' }] });
+  const two = mergeLive(one.segs, { text: '', windowFrom: 10, segments: [] });
+  assert.equal(two.text, one.text);
+  assert.deepEqual(two.segs, one.segs);
+  // a window that heard words still replaces the part after its start
+  const three = mergeLive(two.segs, { text: 'going to the park today', windowFrom: 10, segments: [{ start: 10, end: 36, text: 'going to the park today' }] });
+  assert.match(three.text, /going to the park today$/);
+});

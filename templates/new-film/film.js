@@ -5,6 +5,11 @@
 //   window.VH_SCENES     the film's scenes [{name, t0, t1}] — they show up on TakeLoop's timeline
 //   window.__format      set by TakeLoop when the film has formats (9:16, 1:1 …: "formats" in .takeloop/project.json):
 //                        { id, w, h }. Size the canvas from it and lay out in proportions of W / H, sizes times U.
+//   window.__captions    set by TakeLoop when the film has a voice-over with word timings (voice/words.json, made by
+//                        tl_voice): TakeLoop's caption runtime (window.TLCaptions) then draws the caption of second t on
+//                        this canvas right after renderOut(t), inside the platform's safe area, right to left for Urdu /
+//                        Arabic. Nothing to do here; to draw them yourself (under a logo, in your own plate) set
+//                        window.TL_CAPTIONS_MANUAL = true and call TLCaptions.draw(g, t, W, H) at the end of renderOut.
 //
 // Golden rule: the picture is a pure function of t (no Date.now(), no state carried from frame to frame, no unseeded
 // Math.random()). Then the live preview can jump anywhere, frame stepping works, and a partial re-render of one chunk

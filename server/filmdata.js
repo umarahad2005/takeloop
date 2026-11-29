@@ -9,8 +9,12 @@
 //    (--brand-<colour>, --brand-font-display, --brand-font-body) and the brand's Google Fonts as a <link>.
 //  - window.__vars: the film's vars.json (an object), also as window.__hfVariables, the top-level variable overrides
 //    the HyperFrames runtime reads (window.__hyperframes.getVariables() merges them over data-composition-variables).
+//  - window.__captions: the film's caption lines with word times and the caption style (server/captions.js), with the
+//    caption runtime (engine-hooks/captions.js) inlined after it: the page draws the captions itself.
 import fs from 'node:fs';
 import path from 'node:path';
+import { captionsForPage, runtimeSource } from './captions.js';
+import { filmMetaDir } from './compat.js';
 
 export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;            // brand and template names: folder names, never paths
 export const COLOR_KEY_RE = /^[a-zA-Z][a-zA-Z0-9]{0,31}$/;
@@ -81,14 +85,17 @@ const js = v => JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\
 // The page's HTML with the brand and the vars: an inline script at the very start of <head> (after a format tag when
 // there is one, before every script of the page), and the brand's CSS variables and font link just before </head> (after
 // the page's own styles, so they win over the page's defaults). brand: brandForPage's result or null; vars: an object
-// or null (no vars.json and no template = nothing set).
-export function dataHtml(html, { brand = null, vars = null } = {}) {
+// or null (no vars.json and no template = nothing set); captions: captionsForPage's result or null (with captions the
+// caption runtime follows the data, inline: engine-hooks/captions.js).
+export function dataHtml(html, { brand = null, vars = null, captions = null } = {}) {
   html = String(html ?? '');
-  if (!brand && !vars) return html;
+  if (!brand && !vars && !captions) return html;
   const parts = [];
   if (brand) parts.push(`window.__brand=${js(brand)};`);
   if (vars) parts.push(`window.__vars=${js(vars)};window.__hfVariables=window.__vars;`);
-  const tag = `<script data-takeloop="data">${parts.join('')}</script>`;
+  if (captions) parts.push(`window.__captions=${js(captions)};`);
+  const rt = captions ? runtimeSource().replace(/<\/(script)/gi, '<\\/$1') : '';
+  const tag = `<script data-takeloop="data">${parts.join('')}</script>` + (rt ? `<script data-takeloop="captions">${rt}</script>` : '');
   const fm = html.match(/<script data-takeloop="format">[\s\S]*?<\/script>/), hm = html.match(/<head\b[^>]*>/i);
   if (fm) html = html.slice(0, fm.index + fm[0].length) + tag + html.slice(fm.index + fm[0].length);
   else if (hm) html = html.slice(0, hm.index + hm[0].length) + tag + html.slice(hm.index + hm[0].length);
@@ -101,14 +108,16 @@ export function dataHtml(html, { brand = null, vars = null } = {}) {
   return html;
 }
 
-// Everything the page of a film gets: { brand, vars, brandDir }. filmDir: the film folder; meta: its project.json;
-// logoBase: where the brand's files are served. A film without a brand and without vars.json gets nulls.
+// Everything the page of a film gets: { brand, vars, captions, brandDir }. filmDir: the film folder; meta: its
+// project.json; logoBase: where the brand's files are served. A film without a brand, vars.json or captions gets nulls.
 export function filmData(filmDir, meta, { logoBase = '/__brand/', brandsDir = null, env = process.env } = {}) {
   const name = filmBrandName(meta);
   const brandDir = name ? findBrandDir(filmDir, name, brandsDir, env) : null;
   const raw = readBrandJson(brandDir);
   const hasVars = fs.existsSync(path.join(filmDir, VARS_FILE)) || !!meta?.template;
-  return { brand: raw ? brandForPage(raw, logoBase) : null, vars: hasVars ? readVars(filmDir) : null, brandDir: raw ? brandDir : null };
+  let captions = null;
+  try { captions = captionsForPage(filmDir, { meta: meta || {}, metaDir: filmMetaDir(filmDir), brand: raw }); } catch { }
+  return { brand: raw ? brandForPage(raw, logoBase) : null, vars: hasVars ? readVars(filmDir) : null, captions, brandDir: raw ? brandDir : null };
 }
 
 // A request for <base>/__brand/<file>: the file inside the brand folder (logo, fonts the brand ships), else null.

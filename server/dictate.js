@@ -18,6 +18,10 @@ export const ENGINES = ['auto', 'local', 'browser', 'off'];
 export const MODELS = ['tiny', 'tiny.en', 'base', 'base.en', 'small', 'small.en', 'medium', 'medium.en', 'large-v1', 'large-v2', 'large-v3', 'large-v3-turbo', 'turbo', 'distil-small.en', 'distil-medium.en', 'distil-large-v2', 'distil-large-v3'];
 export const DEFAULTS = { engine: 'auto', model: 'small', language: 'auto', translate: false };
 export const INSTALL_HINT = 'pip install faster-whisper';
+// live text while the user talks: each rough pass reads only the trailing window of the recording (its start moves in
+// HOP-second steps), never the whole recording again; the page keeps the text it already has for the part before it
+export const PARTIAL_WINDOW = 22, PARTIAL_HOP = 5;
+export const ALIGN_MAX_SEC = 15 * 60;       // a voice-over aligned to its words (server/voice): at most 15 minutes
 
 // ---------- settings (config.json "dictation"); anything unknown falls back to the default
 export function dictationSettings(raw) {
@@ -45,6 +49,32 @@ export function sniffAudio(buf) {
 export const ffmpegArgs = (input, output, demuxer, maxSec = MAX_SEC) =>
   ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', demuxer, '-i', input, '-t', String(maxSec + 1), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', output];
 export const wavSeconds = bytes => Math.max(0, (bytes - 44) / 32000);
+// where the samples of a WAV file are (ffmpeg may write a LIST chunk before "data"); null when it is not a plain WAV
+export function wavData(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 44 || buf.toString('latin1', 0, 4) !== 'RIFF' || buf.toString('latin1', 8, 12) !== 'WAVE') return null;
+  for (let i = 12; i + 8 <= buf.length;) {
+    const id = buf.toString('latin1', i, i + 4), len = buf.readUInt32LE(i + 4);
+    if (id === 'data') return { offset: i + 8, length: Math.min(len, buf.length - i - 8) };
+    i += 8 + len + (len & 1);
+  }
+  return null;
+}
+// the window start of a live-text pass over `sec` seconds of speech: 0 while it is short, else a HOP step that leaves
+// between WINDOW and WINDOW + HOP seconds
+export const partialWindowFrom = (sec, win = PARTIAL_WINDOW, hop = PARTIAL_HOP) => sec <= win + hop ? 0 : Math.floor((sec - win) / hop) * hop;
+// the 16 kHz mono 16-bit WAV from `fromSec` on (a new 44-byte header over the same samples)
+export function wavTail(buf, fromSec) {
+  const d = wavData(buf); if (!d) return null;
+  const skip = Math.min(d.length, Math.max(0, Math.floor(fromSec * 16000)) * 2), n = d.length - skip;
+  const h = Buffer.alloc(44);
+  h.write('RIFF', 0, 'latin1'); h.writeUInt32LE(36 + n, 4); h.write('WAVE', 8, 'latin1'); h.write('fmt ', 12, 'latin1');
+  h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(16000, 24); h.writeUInt32LE(32000, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34);
+  h.write('data', 36, 'latin1'); h.writeUInt32LE(n, 40);
+  return Buffer.concat([h, buf.subarray(d.offset + skip, d.offset + d.length)]);
+}
+// a voice-over file of the film (server/voice): its demuxer from the extension, never auto-detected
+export const AUDIO_DEMUXERS = { mp3: 'mp3', wav: 'wav', m4a: 'mov', mp4: 'mov', ogg: 'ogg', opus: 'ogg', flac: 'flac', webm: 'matroska' };
+export const audioDemuxer = file => AUDIO_DEMUXERS[String(path.extname(String(file || ''))).slice(1).toLowerCase()] || null;
 
 // ---------- engine arguments
 export function workerRequest(s, wav) {
@@ -143,15 +173,22 @@ export function createWorker({ python, script, spawn = cpSpawn, idleMs = IDLE_MS
     me.on('exit', code => gone('The dictation worker stopped (exit ' + code + ')'));
     me.stdin.on('error', () => { });
   }
-  function touch() { clearTimeout(idle); idle = setTimeout(stop, idleMs); idle.unref?.(); }
-  function request(msg, timeout = 5 * 60e3) {
+  // the idle timer never closes a worker that still owes an answer (a long voice-over alignment outlives idleMs)
+  function touch() { clearTimeout(idle); idle = setTimeout(() => (pending.size ? touch() : stop()), idleMs); idle.unref?.(); }
+  // signal: an AbortSignal; on abort the request is rejected (code 499) and the worker killed, so the machine is free at once
+  // (the next request starts a new worker)
+  function request(msg, timeout = 5 * 60e3, signal = null) {
+    if (signal?.aborted) return Promise.reject(Object.assign(new Error('Cancelled'), { code: 499 }));
     if (!child) start();
     touch();
     const id = ++seq, me = child;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { pending.delete(id); reject(new Error('The dictation worker did not answer in time')); kill(me); }, timeout);
+      const onAbort = () => { if (!pending.has(id)) return; clearTimeout(timer); pending.delete(id); reject(Object.assign(new Error('Cancelled'), { code: 499 })); if (child === me) child = null; kill(me); log('dictation worker stopped (cancelled)'); };
+      const done = () => signal?.removeEventListener?.('abort', onAbort);
+      const timer = setTimeout(() => { done(); pending.delete(id); reject(new Error('The dictation worker did not answer in time')); kill(me); }, timeout);
       timer.unref?.();
-      pending.set(id, { resolve: m => { if (m.ok && msg.model) info.model = msg.model; touch(); resolve(m); }, reject, timer });
+      pending.set(id, { resolve: m => { done(); if (m.ok && msg.model) info.model = msg.model; touch(); resolve(m); }, reject: e => { done(); reject(e); }, timer });
+      signal?.addEventListener?.('abort', onAbort, { once: true });
       try { me.stdin.write(JSON.stringify({ ...msg, id }) + '\n'); } catch (e) { pending.delete(id); clearTimeout(timer); reject(e); }
     });
   }
@@ -267,7 +304,7 @@ export function createDictation({
     if (partial && local.kind !== 'faster-whisper') return { text: null, partial: true, unsupported: true };
     await ensureTmp();
     const base = path.join(tmpDir, 'd-' + Date.now().toString(36) + '-' + crypto.randomBytes(6).toString('hex'));
-    const input = base + '.' + fmt.ext, wav = base + '.16k.wav', outDir = base + '-out';
+    const input = base + '.' + fmt.ext, wav = base + '.16k.wav', tailWav = base + '.tail.wav', outDir = base + '-out';
     try {
       await fsp.writeFile(input, buf);
       const c = await run(ffmpeg, ffmpegArgs(input, wav, fmt.demuxer), { timeout: 60e3, cwd: tmpDir });
@@ -276,13 +313,18 @@ export function createDictation({
       const sec = st ? wavSeconds(st.size) : 0;
       if (sec > MAX_SEC + 0.5 && !partial) throw httpError(413, `Dictation is limited to ${MAX_SEC / 60} minutes per note.`);
       if (sec < 0.15) return { text: '', language: null, ms: Date.now() - t0, engine: local.kind, model: s.model, audioSec: sec };
-      let text = '', language = s.language === 'auto' ? null : s.language, engineMs = 0, loaded = false;
+      let text = '', language = s.language === 'auto' ? null : s.language, engineMs = 0, loaded = false, segments = null;
+      // a live-text pass reads only the trailing window (the page keeps what it has for the part before windowFrom)
+      let from = 0;
+      if (partial && partialWindowFrom(sec) > 0) { const tail = wavTail(await readFile(wav), partialWindowFrom(sec)); if (tail) { await fsp.writeFile(tailWav, tail); from = partialWindowFrom(sec); } }
+      const src = from > 0 ? tailWav : wav;
       if (local.kind === 'faster-whisper') {
         const lm = liveModel(s.model), useLive = partial && lm !== s.model && liveFailed !== lm;
-        let m = await workerFor(local).request({ ...workerRequest(s, wav), ...(partial ? { beam: 1 } : {}), ...(useLive ? { model: lm } : {}) });
-        if (useLive && !m.ok) { liveFailed = lm; m = await workerFor(local).request({ ...workerRequest(s, wav), beam: 1 }); }
+        let m = await workerFor(local).request({ ...workerRequest(s, src), ...(partial ? { beam: 1 } : {}), ...(useLive ? { model: lm } : {}) });
+        if (useLive && !m.ok) { liveFailed = lm; m = await workerFor(local).request({ ...workerRequest(s, src), beam: 1 }); }
         if (!m.ok) throw httpError(500, 'Transcription failed: ' + (m.error || 'unknown error'));
         text = m.text || ''; language = m.language || language; engineMs = m.ms || 0; loaded = !!m.loaded;
+        if (partial && Array.isArray(m.segments)) segments = m.segments.map(g => ({ start: +(+g.start + from).toFixed(2), end: +(+g.end + from).toFixed(2), text: String(g.text || '').trim() })).filter(g => g.text);
       } else if (local.kind === 'whisper.cpp') {
         const r = await run(local.bin, whisperCppArgs({ model: local.model, wav, language: s.language, translate: s.translate }), { timeout: 5 * 60e3, cwd: tmpDir });
         if (r.code !== 0) throw httpError(500, 'whisper.cpp failed: ' + firstLine(r.stderr));
@@ -293,9 +335,9 @@ export function createDictation({
         if (r.code !== 0) throw httpError(500, 'whisper failed: ' + firstLine(r.stderr.split(/\r?\n/).filter(Boolean).pop()));
         text = await readFile(path.join(outDir, path.basename(wav, '.wav') + '.txt'), 'utf8').catch(() => '');
       }
-      return { text: text.replace(/\s+/g, ' ').trim(), ...(partial ? { partial: true } : {}), language, ms: Date.now() - t0, engineMs, loaded, engine: local.kind, model: s.model, translate: s.translate, audioSec: Math.round(sec * 100) / 100 };
+      return { text: text.replace(/\s+/g, ' ').trim(), ...(partial ? { partial: true, windowFrom: from, ...(segments ? { segments } : {}) } : {}), language, ms: Date.now() - t0, engineMs, loaded, engine: local.kind, model: s.model, translate: s.translate, audioSec: Math.round(sec * 100) / 100 };
     } finally {
-      for (const f of [input, wav]) await fsp.rm(f, { force: true }).catch(() => { });
+      for (const f of [input, wav, tailWav]) await fsp.rm(f, { force: true }).catch(() => { });
       await fsp.rm(outDir, { recursive: true, force: true }).catch(() => { });
     }
   }
@@ -314,6 +356,45 @@ export function createDictation({
     chain = p.catch(() => { }).finally(() => { queued--; });
     return p;
   }
+  // Heavy voice work (server/voice: a local TTS model, word timings) runs on the same queue as the notes, one at a time;
+  // a live-text pass meanwhile answers busy. fn() runs when the queue is free.
+  function exclusive(fn) {
+    queued++;
+    const p = chain.then(() => fn());
+    chain = p.catch(() => { }).finally(() => { queued--; });
+    return p;
+  }
+  // Word timings of an audio file (a voice-over of a film): faster-whisper's word_timestamps through the same worker.
+  // file: an audio file the hub chose (the film's voice folder); language: an ISO code or null (detected); model: a
+  // faster-whisper model name (default: the dictation model). -> { words: [{w, start, end, p}], segments, language, duration }
+  // signal: a cancel of the voice job (frees the queue and ends the worker's work at once). A model loaded only for this
+  // (neither the note's nor the live-text model) is dropped by the worker after it answered (keep: false): little RAM.
+  async function alignNow(file, { language = null, model = null, timeout = 15 * 60e3, signal = null } = {}) {
+    const cancelled = () => Object.assign(new Error('Cancelled'), { code: 499 });
+    if (signal?.aborted) throw cancelled();
+    const demuxer = audioDemuxer(file);
+    if (!demuxer) throw httpError(415, 'Not an audio file TakeLoop reads for word timings (mp3, wav, m4a, ogg, flac).');
+    const s = cfg(), local = await detect();
+    if (!local.ok) throw httpError(503, local.why || 'No speech-to-text engine found.', INSTALL_HINT);
+    if (local.kind !== 'faster-whisper') throw httpError(503, `Word timings need faster-whisper (this computer has ${local.label || local.kind}).`, INSTALL_HINT);
+    const lang = typeof language === 'string' && /^[a-z]{2,3}$/.test(language) ? language : null;
+    const mdl = MODELS.includes(model) ? model : s.model;
+    await ensureTmp();
+    const wav = path.join(tmpDir, 'd-align-' + Date.now().toString(36) + '-' + crypto.randomBytes(6).toString('hex') + '.16k.wav');
+    try {
+      // one second past the limit: a longer voice-over is refused, never cut off silently at 15:00
+      const c = await run(ffmpeg, ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', '-f', demuxer, '-i', file, '-t', String(ALIGN_MAX_SEC + 1), '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav', wav], { timeout: 120e3, cwd: tmpDir });
+      if (c.code !== 0) throw httpError(422, 'Could not read the audio: ' + (firstLine(c.stderr) || 'ffmpeg failed'));
+      const st = await fsp.stat(wav).catch(() => null);
+      if (st && wavSeconds(st.size) > ALIGN_MAX_SEC + 0.5) throw httpError(413, `Word timings are limited to ${ALIGN_MAX_SEC / 60} minutes of audio: split the voice-over into shorter takes (name).`);
+      if (signal?.aborted) throw cancelled();
+      const keep = mdl === s.model || mdl === liveModel(s.model);
+      const m = await workerFor(local).request({ op: 'transcribe', wav, model: mdl, language: lang, task: 'transcribe', device: 'cpu', compute_type: 'int8', beam: 5, words: true, ...(keep ? {} : { keep: false }) }, timeout, signal);
+      if (!m.ok) throw httpError(500, 'Word timings failed: ' + (m.error || 'unknown error'));
+      return { words: Array.isArray(m.words) ? m.words : [], segments: Array.isArray(m.segments) ? m.segments : [], language: m.language || lang, duration: m.duration || null, model: mdl, ms: m.ms || 0 };
+    } finally { await fsp.rm(wav, { force: true }).catch(() => { }); }
+  }
+  const align = (file, opts) => exclusive(() => alignNow(file, opts));
   // leftovers of a crash (a temp file older than an hour): removed when the hub starts using dictation
   async function sweep() {
     const names = await fsp.readdir(tmpDir).catch(() => []);
@@ -331,5 +412,5 @@ export function createDictation({
     });
     sweep().catch(() => { });
   }
-  return { detect, status, warm, transcribe, routes, sweep, stopWorker: () => worker?.stop(), worker: () => worker };
+  return { detect, status, warm, transcribe, align, exclusive, busy: () => queued > 0, routes, sweep, stopWorker: () => worker?.stop(), worker: () => worker };
 }

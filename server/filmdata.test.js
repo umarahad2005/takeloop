@@ -74,7 +74,7 @@ test('filmData: vars only for a film with vars.json or a template, the brand onl
   const root = tmp();
   try {
     const film = path.join(root, 'films', 'f'); fs.mkdirSync(film, { recursive: true });
-    assert.deepEqual(filmData(film, {}, { env: {} }), { brand: null, vars: null, brandDir: null });
+    assert.deepEqual(filmData(film, {}, { env: {} }), { brand: null, vars: null, captions: null, brandDir: null });
     assert.deepEqual(filmData(film, { template: 'promo-offer' }, { env: {} }).vars, {});
     fs.writeFileSync(path.join(film, 'vars.json'), '{"title":"A"}');
     fs.mkdirSync(path.join(root, 'brands', 'demo'), { recursive: true }); fs.copyFileSync(new URL('../brands/demo/brand.json', import.meta.url), path.join(root, 'brands', 'demo', 'brand.json'));
@@ -90,5 +90,6 @@ test('the render templates put the same data into the page as the live preview',
   assert.match(hf, /fd\.dataHtml\(page, DATA\)/);
   assert.match(hf, /rel\.startsWith\('\/__brand\/'\)/);
   const canvas = fs.readFileSync(new URL('../templates/new-film/render.js', import.meta.url), 'utf8');
-  assert.match(canvas, /window\.__brand = d\.brand; if \(d\.vars\) window\.__vars = d\.vars;/);
+  assert.match(canvas, /window\.__brand = d\.brand; if \(d\.vars\) window\.__vars = d\.vars; if \(d\.captions\) window\.__captions = d\.captions;/);
+  assert.match(canvas, /evaluateOnNewDocument\(data\.captionsJs\)/);
 });

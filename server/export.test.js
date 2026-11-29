@@ -204,3 +204,47 @@ test('noVersionMessage: versions are numbered per format, so the message names t
   assert.match(m, /default-format \(wide\) version v3/); assert.match(m, /has v1, v2\./);
   assert.equal(noVersionMessage({ version: 3, versions, outputs, formats: [] }), 'This film has no version v3.');
 });
+
+test('export: the .srt comes from the film\'s captions (edited lines win over the word timings); a synthetic voice is credited', async () => {
+  const film = path.join(TMP, 'voiced');
+  put('voiced/voiced_v1.mp4', 'v');
+  put('voiced/.takeloop/versions.json', JSON.stringify([{ v: 1, file: 'voiced_v1.mp4', kind: 'final' }]));
+  put('voiced/.takeloop/project.json', JSON.stringify({}));
+  put('voiced/.takeloop/voice.json', JSON.stringify({ current: 'voiceover', takes: { voiceover: { file: 'voice/voiceover.mp3', lang: 'ur' } } }));
+  put('voiced/.takeloop/sources.json', JSON.stringify([{ title: 'Voice-over "voiceover"', file: 'voice/voiceover.mp3', creator: 'edge-tts, voice ur-PK-UzmaNeural', synthetic: true }]));
+  put('voiced/voice/words.json', JSON.stringify([{ w: 'یہ', start: 0, end: 0.4 }, { w: 'جملہ', start: 0.4, end: 0.9 }, { w: 'ہے۔', start: 0.9, end: 1.2 }]));
+  put('voiced/voice/captions.json', JSON.stringify({ version: 1, lang: 'ur', edited: true, lines: [{ text: 'یہ نیا جملہ ہے', start: 0.1, end: 1.3 }] }));
+  configureExport({
+    tools: async () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }), outputsDir: async () => path.join(TMP, 'outputs-v'), metaDir: async p => path.join(p.path, '.takeloop'),
+    rendering: async () => null, hold: async () => { }, sleep: async () => { }, shootHf: async () => { throw new Error('not HF'); }, now: () => new Date(2026, 10, 29, 12),
+    run: async (cmd, args) => { if (cmd === 'ffprobe') return { code: 0, stdout: JSON.stringify({ streams: [{ codec_type: 'video', width: 1080, height: 1920, avg_frame_rate: '30/1', codec_name: 'h264', profile: 'High', pix_fmt: 'yuv420p' }, { codec_type: 'audio', codec_name: 'aac', sample_rate: '48000' }], format: { duration: '4' } }), stderr: '' }; fs.writeFileSync(args[args.length - 1], 'out'); return { code: 0, stdout: '', stderr: '' }; },
+  });
+  startExport({ id: 'voiced1', title: 'Voiced', name: 'voiced', path: film, outputs: [], latest: null }, { presets: ['master'] });
+  await settled();
+  const s = status('voiced1');
+  assert.equal(s.state, 'done', s.error);
+  assert.ok(s.files.includes('captions.ur.srt') && !s.files.includes('captions.srt'), 'one .srt, named by the captions\' language');
+  const srt = fs.readFileSync(path.join(s.dir, 'captions.ur.srt'), 'utf8');
+  assert.equal(srt, '1\n00:00:00,100 --> 00:00:01,300\nیہ نیا جملہ ہے\n');
+  const m = JSON.parse(fs.readFileSync(path.join(s.dir, 'export.json'), 'utf8'));
+  assert.deepEqual(m.captions, [{ lang: 'ur', file: 'captions.ur.srt', from: 'voice/captions.json', cues: 1, edited: true }]);
+  assert.match(fs.readFileSync(path.join(s.dir, 'CREDITS.md'), 'utf8'), /Voice-over "voiceover" by edge-tts, voice ur-PK-UzmaNeural \(synthetic voice\)/);
+});
+
+test('export: a film\'s own root words.json keeps the old path (transcript offset, captions.srt)', async () => {
+  const film = path.join(TMP, 'rootwords');
+  put('rootwords/rootwords_v1.mp4', 'v');
+  put('rootwords/.takeloop/versions.json', JSON.stringify([{ v: 1, file: 'rootwords_v1.mp4', kind: 'final' }]));
+  put('rootwords/.takeloop/project.json', JSON.stringify({ transcript: { offset: 2 } }));
+  put('rootwords/words.json', JSON.stringify([[0, 0.5, 'Hello'], [0.5, 1, 'world.']]));
+  configureExport({
+    tools: async () => ({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }), outputsDir: async () => path.join(TMP, 'outputs-r'), metaDir: async p => path.join(p.path, '.takeloop'),
+    rendering: async () => null, hold: async () => { }, sleep: async () => { }, shootHf: async () => { throw new Error('not HF'); }, now: () => new Date(2026, 10, 29, 13),
+    run: async (cmd, args) => { if (cmd === 'ffprobe') return { code: 0, stdout: JSON.stringify({ streams: [{ codec_type: 'video', width: 1920, height: 1080, avg_frame_rate: '30/1', codec_name: 'h264', profile: 'High', pix_fmt: 'yuv420p' }], format: { duration: '4' } }), stderr: '' }; fs.writeFileSync(args[args.length - 1], 'out'); return { code: 0, stdout: '', stderr: '' }; },
+  });
+  startExport({ id: 'rootwords1', title: 'Root', name: 'rootwords', path: film, outputs: [], latest: null }, { presets: ['master'] });
+  await settled();
+  const s = status('rootwords1');
+  assert.equal(s.state, 'done', s.error);
+  assert.equal(fs.readFileSync(path.join(s.dir, 'captions.srt'), 'utf8'), '1\n00:00:02,000 --> 00:00:03,000\nHello world.\n');
+});
