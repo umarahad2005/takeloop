@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildRows, assignLane, laneCount, tickSpec, fmtTick, findDragSnap, snapEdgeTime, edgeScrollStep, clipLen } from './tracks.js';
+import { buildRows, assignLane, laneCount, tickSpec, fmtTick, findDragSnap, snapEdgeTime, edgeScrollStep, clipLen, copyClip } from './tracks.js';
 
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 
@@ -55,4 +55,11 @@ test('snapping and edge scroll', () => {
   assert.equal(edgeScrollStep(0, 1000, 500, true), 0);
   assert.ok(near(edgeScrollStep(0, 1000, 20, true), -18 * 0.25));
   assert.ok(near(edgeScrollStep(0, 1000, 1000, true), 18));
+});
+
+test('a copied clip belongs to the user: no "auto" mark, a new id, the original untouched', () => {
+  const c = { id: 'a1', name: 'whoosh · cut', src: 'sound/w.wav', t: 2, lane: 1, auto: 'cut' };
+  const d = copyClip(c, 'zdup01', { t: 2.6 });
+  assert.equal(d.id, 'zdup01'); assert.equal(d.t, 2.6); assert.equal(d.lane, 1); assert.equal('auto' in d, false);
+  assert.equal(c.auto, 'cut'); assert.equal(c.id, 'a1');
 });

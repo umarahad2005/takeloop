@@ -24,6 +24,9 @@ function seenMap() { if (!seen) seen = readJson(SEEN, null); return seen; }
 function saveSeen() { writeJson(SEEN, seen); }
 
 const vOfName = (n) => { const m = /_v(\d+)(?:[_.]|$)/i.exec(n || ''); return m ? +m[1] : null; };
+const relKey = (r) => String(r || '').replaceAll('\\', '/').toLowerCase();
+// each file's newest versions.json entry (the last one for its path, whatever the slashes or case)
+export function newestByFile(vs) { const m = new Map(); for (const v of Array.isArray(vs) ? vs : []) if (v?.file) m.set(relKey(v.file), v); return [...m.values()]; }
 const iso = (x) => { const t = typeof x === 'number' ? x : Date.parse(x || ''); return Number.isFinite(t) && t > 0 ? new Date(t).toISOString() : null; };
 
 function collect() {
@@ -43,15 +46,18 @@ function collect() {
         session: j.session?.title || null, manual: !j.session, mode: j.mode, error: j.error || (j.state === 'cancelled' ? 'cancelled' : null), log: j.log || null, jobId: j.id });
     }
   }
-  // 2. versions registered by chats (and by the queue: merged by file)
+  // 2. versions registered by chats (and by the queue: merged by file). A file registered again stands for its newest
+  // entry, its path matched whatever the slashes or case (ui/review/compare.js versionEntry): that entry's number, time
+  // and session override what an older job of the same file set
   for (const p of projects) {
     let vs = []; try { vs = readJson(path.join(vhDir(p), 'versions.json'), []); } catch { }
-    for (const v of vs) {
-      if (!v?.file) continue;
-      const o = (p.outputs || []).find((x) => x.rel === v.file);
+    for (const v of newestByFile(vs)) {
+      const o = (p.outputs || []).find((x) => relKey(x.rel) === relKey(v.file));
       const f = o ? o.path : path.join(p.path, v.file);
-      put(keyOf(f), { source: v.job ? 'queue' : 'chat', state: 'done', file: f, rel: v.file, projectId: p.id, projectName: p.title || p.name, version: v.v ?? null, finishedAt: iso(v.created),
-        session: v.session?.title || null, manual: !v.session, mode: v.mode || v.kind || null, kind: v.kind || null });
+      const fresh = { source: v.job && v.job !== 'manual' ? 'queue' : 'chat', version: v.v ?? null, finishedAt: iso(v.created), session: v.session?.title || null, manual: !v.session, mode: v.mode || v.kind || null, kind: v.kind || null };
+      const it = Object.assign(put(keyOf(f), { state: 'done', file: f, rel: o ? o.rel : v.file, projectId: p.id, projectName: p.title || p.name, ...fresh }), fresh);
+      // an older queue job of the file: its log, run time and copy are not this version's
+      if (it.jobId && it.jobId !== v.job) Object.assign(it, { jobId: null, log: null, durationSec: null, copiedTo: null });
     }
   }
   // 3. films the scan found (renders nobody registered)

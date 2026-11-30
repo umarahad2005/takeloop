@@ -21,7 +21,7 @@ const SRC_RE = /^vhaudio\/[^\\/:*?"<>|]{1,140}\.(wav|mp3|m4a|ogg|flac|aac)$/i;
 
 // the clips of a save from the timeline merged with what is in tweaks.json now (three-way, by clip id): base = the
 // list the editor last read or saved, mine = the editor's list, theirs = the file's list. A clip the hub added since
-// (tl_sound autosfx / place) stays; a clip the hub removed since (autosfx replacing its cues) stays removed unless the
+// (tl_sound autosfx / place) stays; a clip the hub removed since (autosfx placing an untouched cue again) stays removed unless the
 // user changed it (an automatic cue the user changed is still dropped when the hub put a new cue of the same rule near
 // it: autosfx ran again, and the old copy would play a second whoosh on the same cut); a clip the user deleted stays
 // deleted; every other clip is the editor's. → { clips, changed } (changed: the result differs from mine, so the editor
@@ -63,7 +63,7 @@ export function cleanAudio(a) {
       // the timeline lane (0–7) the user put it on; existing clips never change lane by themselves
       ...(Number.isInteger(c.lane) && c.lane >= 0 && c.lane < 8 ? { lane: c.lane } : {}),
       // a cue the automatic sound design placed (server/autosfx.js: cut | keyword | cta | button | logo): a new run
-      // replaces these, never the user's own clips
+      // places the untouched ones again (never the user's own clips, nor a cue the user changed or deleted)
       ...(typeof c.auto === 'string' && /^[a-z]{1,16}$/.test(c.auto) ? { auto: c.auto } : {}) });
   }
   return out;

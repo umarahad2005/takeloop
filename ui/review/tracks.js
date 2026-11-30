@@ -6,6 +6,10 @@ export const MAX_LANES = 8;
 const STEMS = { vo: 1, music: 1, sfx: 1 };
 const ROW_COLOR = { pic: '#8f8f9a', mix: '#9aa0b0', scenes: '#5a78b0', notes: '#e6c14d', text: '#609cff', captions: '#d58cff', vo: '#46c480', music: '#5f8fe0', sfx: '#c9a86a', cues: '#f08a3c', st: '#a98ad8', 'add-music': '#3f6fc0', 'add-sfx': '#b08a50' };
 
+// a copy of a clip under a new id (Duplicate, Alt+drag, copy at the playhead): the copy is the user's own clip, so it
+// carries no "auto" mark (a later tl_sound autosfx run keeps it instead of treating it as one of its own cues)
+export function copyClip(c, id, patch = {}) { const d = { ...c, ...patch, id }; delete d.auto; return d; }
+
 // a clip's length on the timeline (loop: to the end of the film)
 export function clipLen(c, filmDur = Infinity) {
   return Math.max(0.05, c.len != null ? +c.len : c.loop ? filmDur - c.t : Math.max(0, (c.dur || 0.5) - (c.trim || 0)));

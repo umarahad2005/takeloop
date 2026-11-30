@@ -79,3 +79,13 @@ test('only the user\'s approval reaches the style memory; a bulk approval sends 
     assert.deepEqual(seen, [3, 4]);
   } finally { off(); }
 });
+
+test('versions: an old entry naming itself as its parent reads as having none', async () => {
+  const notes = await import('./notes.js');
+  fs.mkdirSync(path.join(dir, '.takeloop'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.takeloop', 'versions.json'), JSON.stringify([{ v: 1, file: 'a_v1.mp4', parent: null }, { v: 2, file: 'a_v2.mp4', parent: 'a_v2.mp4' }, { v: 3, file: 'a_v3.mp4', parent: 'a_v1.mp4' }]));
+  assert.deepEqual(notes.versions(p).map(v => v.parent), [null, null, 'a_v1.mp4']);
+  // named with other slashes or case it is still itself
+  fs.writeFileSync(path.join(dir, '.takeloop', 'versions.json'), JSON.stringify([{ v: 1, file: 'out\\a_v1.mp4', parent: 'OUT/a_v1.mp4' }, { v: 2, file: 'out/a_v2.mp4', parent: 'out\\a_v1.mp4' }]));
+  assert.deepEqual(notes.versions(p).map(v => v.parent), [null, 'out\\a_v1.mp4']);
+});

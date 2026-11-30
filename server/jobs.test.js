@@ -20,7 +20,7 @@ const code = fs.readFileSync(new URL('./jobs.js', import.meta.url), 'utf8')
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 function harness(platform = {}) {
   const base = path.resolve('.test-tmp', 'queue-fixture');
-  const files = new Set(), children = [], timers = [], events = [], log = [], scripts = new Map();
+  const files = new Set(), children = [], timers = [], events = [], log = [], scripts = new Map(), mtimes = new Map();   // mtimes: a file's time on disk where a test sets one
   let pid = 100, workers = 1, maxParallel = 1, guard = { running: false }, encoder = 'auto';
   const projects = new Map(['p1', 'p2'].map(id => [id, { id, name: id, path: path.join(base, id), studio: base, outDir: path.join(base, 'out', id), outputs: [], render: {} }]));
   // every fixture film has its render script, and TakeLoop its HyperFrames template (tests that need them gone delete them)
@@ -32,7 +32,7 @@ function harness(platform = {}) {
     children.push(child); return child;
   };
   const ctx = {
-    fs: { existsSync: file => files.has(file), mkdirSync: dir => files.add(dir), statSync: () => ({ mtimeMs: 100 }),
+    fs: { existsSync: file => files.has(file), mkdirSync: dir => files.add(dir), statSync: file => ({ mtimeMs: mtimes.get(file) ?? 100 }),
       readdirSync: dir => [...files].filter(file => path.dirname(file) === dir).map(file => path.basename(file)),
       renameSync: (a, b) => { if (files.has(b)) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); for (const x of [...files]) if (x === a || x.startsWith(a + path.sep)) { files.delete(x); files.add(b + x.slice(a.length)); } },   // like Windows: never onto an existing name
       writeFileSync: file => files.add(file), appendFileSync() {}, copyFileSync: (a, b) => files.add(b),
@@ -65,7 +65,7 @@ function harness(platform = {}) {
   };
   vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,cancelGroup,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes,registerFileVersion};', ctx);
   ctx.queue.onJob(event => events.push(event));
-  return { ...ctx.queue, children, events, files, log, projects, timers, scripts, hfCalls: () => ctx.hfCalls,
+  return { ...ctx.queue, children, events, files, log, projects, timers, scripts, mtimes, hfCalls: () => ctx.hfCalls,
     setWorkers: value => { workers = value; }, setGuard: value => { guard = value; }, setParallel: value => { maxParallel = value; }, setEncoder: value => { encoder = value; },
     async close(child, output = '', status = 0) {
       if (status === 0) {
@@ -592,6 +592,123 @@ test('the same file registered by auto-open and then by tl_register_version is o
   versions[0].created = new Date(-5000).toISOString();
   const c = await h.registerFileVersion(p, { file: 'edit.mp4', session: { title: 'Claude Code' } });
   assert.equal(versions.length, 2); assert.equal(c.duplicate, undefined);
+});
+
+test('a version is stored under the name the file has on disk, whatever case or slashes it was registered with', async () => {
+  let versions = [];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  const rel = path.join('out', 'Final.mp4'), f = path.join(p.path, rel);
+  p.outputs = [{ rel, name: 'Final.mp4', path: f, role: 'final', mtime: 1 }]; h.files.add(f);
+  const a = await h.registerFileVersion(p, { file: 'OUT/final.mp4', session: { title: 'Claude Code' } });
+  assert.equal(a.file, rel); assert.equal(versions.at(-1).file, rel, 'not as typed');
+});
+
+test('a video already in the film folder registered as the first version is v1 and never its own parent', async () => {
+  let versions = [];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  // the scan already lists the file (it sits in the film folder) and calls it the film's latest
+  const out = name => ({ rel: name, name, path: path.join(p.path, name), role: 'final', mtime: 1 });
+  p.outputs = [out('launch-teaser_v1.mp4')]; p.latest = 'launch-teaser_v1.mp4';
+  h.files.add(path.join(p.path, 'launch-teaser_v1.mp4'));
+  const a = await h.registerFileVersion(p, { file: 'launch-teaser_v1.mp4', session: { title: 'Claude Code' } });
+  assert.equal(a.v, 1); assert.equal(versions.length, 1);
+  assert.equal(versions[0].v, 1); assert.equal(versions[0].parent, null, 'no parent: it is the first version');
+  // a file without a version in its name, alone in the folder: v1 too
+  const h2 = harness({ readJson: (file, fb) => file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb });
+  const p2 = h2.projects.get('p1'); p2.studio = null; p2.outputs = [out('edit.mp4')]; p2.outputs[0].path = path.join(p2.path, 'edit.mp4');
+  h2.files.add(path.join(p2.path, 'edit.mp4'));
+  assert.equal((await h2.registerFileVersion(p2, { file: 'edit.mp4' })).v, 1);
+  // a second existing file registered next: v2 with the first as parent
+  p.outputs.push(out('launch-teaser_v2.mp4')); h.files.add(path.join(p.path, 'launch-teaser_v2.mp4'));
+  const b = await h.registerFileVersion(p, { file: 'launch-teaser_v2.mp4' });
+  assert.equal(b.v, 2); assert.equal(versions[1].parent, 'launch-teaser_v1.mp4');
+  for (const v of versions) assert.notEqual(v.parent, v.file);
+});
+
+test('existing numbered videos registered in either order: the number in the name, the parent an older one, never each other’s', async () => {
+  const run = async order => {
+    let versions = [];
+    const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+      writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+    const p = h.projects.get('p1'); p.studio = null;
+    // promo2_v1.mp4 made first, promo2_v2.mp4 a second later; the scan lists both and calls the newer one latest
+    const out = (name, mtime) => ({ rel: name, name, path: path.join(p.path, name), role: 'final', mtime });
+    p.outputs = [out('promo2_v1.mp4', 1000), out('promo2_v2.mp4', 2000)]; p.latest = 'promo2_v2.mp4';
+    for (const o of p.outputs) h.files.add(o.path);
+    for (const f of order) await h.registerFileVersion(p, { file: f });
+    return Object.fromEntries(versions.map(v => [v.file, [v.v, v.parent]]));
+  };
+  assert.deepEqual(await run(['promo2_v1.mp4', 'promo2_v2.mp4']), { 'promo2_v1.mp4': [1, null], 'promo2_v2.mp4': [2, 'promo2_v1.mp4'] });
+  assert.deepEqual(await run(['promo2_v2.mp4', 'promo2_v1.mp4']), { 'promo2_v2.mp4': [2, 'promo2_v1.mp4'], 'promo2_v1.mp4': [1, null] });
+  // two unnumbered videos registered newest first: the older one never gets the newer as its parent
+  let versions = [];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  p.outputs = [['x.mp4', 1000], ['y.mp4', 2000]].map(([name, mtime]) => ({ rel: name, name, path: path.join(p.path, name), role: 'final', mtime })); p.latest = 'y.mp4';
+  for (const o of p.outputs) h.files.add(o.path);
+  await h.registerFileVersion(p, { file: 'y.mp4' }); await h.registerFileVersion(p, { file: 'x.mp4' });
+  const par = Object.fromEntries(versions.map(v => [v.file, v.parent]));
+  assert.equal(par['y.mp4'], 'x.mp4'); assert.equal(par['x.mp4'], null);
+});
+
+test('a numbered video registered alone keeps its number; the next one follows it (names and numbers in step)', async () => {
+  let versions = [];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  const out = (name, mtime) => ({ rel: name, name, path: path.join(p.path, name), role: 'final', mtime });
+  p.outputs = [out('clip3_v3.mp4', 1000)]; p.latest = 'clip3_v3.mp4'; h.files.add(p.outputs[0].path);
+  assert.equal((await h.registerFileVersion(p, { file: 'clip3_v3.mp4' })).v, 3);
+  p.outputs.push(out('clip3-edit.mp4', 2000)); p.latest = 'clip3-edit.mp4'; h.files.add(p.outputs[1].path);
+  const b = await h.registerFileVersion(p, { file: 'clip3-edit.mp4' });
+  assert.equal(b.v, 4); assert.equal(versions[1].parent, 'clip3_v3.mp4');
+  // a name whose number is already taken: the next free one
+  p.outputs.push(out('other_v3.mp4', 3000)); h.files.add(p.outputs[2].path);
+  assert.equal((await h.registerFileVersion(p, { file: 'other_v3.mp4' })).v, 5);
+});
+
+test('a number in the name is kept only in time order: a newer video never gets a lower number than an older version', async () => {
+  let versions = [];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  const out = (name, mtime) => ({ rel: name, name, path: path.join(p.path, name), role: 'final', mtime });
+  const add = (name, mtime) => { p.outputs.push(out(name, mtime)); h.files.add(p.outputs.at(-1).path); p.latest = name; };
+  const reg = async f => { const r = await h.registerFileVersion(p, { file: f }); return [r.v, versions.at(-1).parent]; };
+  // clip3_v3 registered, then a newer x_v1.mp4: v4 (not v1) with clip3_v3 as its parent
+  p.outputs = []; add('clip3_v3.mp4', 1000);
+  assert.deepEqual(await reg('clip3_v3.mp4'), [3, null]);
+  add('x_v1.mp4', 2000);
+  assert.deepEqual(await reg('x_v1.mp4'), [4, 'clip3_v3.mp4']);
+  // v1, v2, then v5; a newer export named _v3: v6 with v5 as its parent; the next unnumbered one: v7 after it
+  versions = []; p.outputs = [];
+  add('ver_v1.mp4', 1000); assert.equal((await reg('ver_v1.mp4'))[0], 1);
+  add('ver-final.mp4', 2000); assert.deepEqual(await reg('ver-final.mp4'), [2, 'ver_v1.mp4']);
+  add('ver_v5.mp4', 3000); assert.deepEqual(await reg('ver_v5.mp4'), [5, 'ver-final.mp4']);
+  add('ver_v3.mp4', 4000); assert.deepEqual(await reg('ver_v3.mp4'), [6, 'ver_v5.mp4']);
+  add('ver-last.mp4', 5000); assert.deepEqual(await reg('ver-last.mp4'), [7, 'ver_v3.mp4']);
+  for (const v of versions) { const par = versions.find(x => x.file === v.parent); if (par) assert.ok(par.v < v.v, `${v.file}: parent v${par.v} before v${v.v}`); }
+});
+
+test('a registered video overwritten in place and registered before the next scan: its time is the disk\'s, its parent the newest older video', async () => {
+  let versions = [];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; } });
+  const p = h.projects.get('p1'); p.studio = null;
+  const out = (name, mtime) => ({ rel: name, name, path: path.join(p.path, name), role: 'final', mtime });
+  p.outputs = [out('ver_v1.mp4', 1000), out('ver_v2.mp4', 2000), out('ver_v3.mp4', 3000)];
+  for (const o of p.outputs) h.files.add(o.path);
+  for (const o of p.outputs) { p.latest = o.rel; await h.registerFileVersion(p, { file: o.rel }); }
+  assert.deepEqual(versions.map(v => v.v), [1, 2, 3]);
+  // ver_v1.mp4 rewritten (an ffmpeg re-export to the same name): the scan still has its old time, the disk the new one
+  h.mtimes.set(path.join(p.path, 'ver_v1.mp4'), Date.now() + 60e3);
+  const r = await h.registerFileVersion(p, { file: 'ver_v1.mp4' });
+  assert.equal(r.v, 4); assert.equal(versions.at(-1).parent, 'ver_v3.mp4', 'the newest older video, not none');
 });
 
 test('auto-open reads a format from the name, tl_register_version names none: still one version', async () => {

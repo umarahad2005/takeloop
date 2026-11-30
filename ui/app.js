@@ -3,6 +3,7 @@ import { agentName, setAgentName } from './agent.js';
 import { BRAND } from './brand.js';
 // TakeLoop UI: hash router + pages. No build step.
 import { reviewPage } from './review.js';
+import { versionEntry } from './review/compare.js';
 import { outputsPanel, outputActions } from './outputs-panel.js';
 import { activeRenders, elapsedSeconds, timeText, remainingText } from './render-status.js';
 import { NOTE_STATUS_LABEL, NOTE_KIND_LABEL, PROJECT_STATUS_LABEL } from './values.js';
@@ -423,11 +424,13 @@ async function projectPage(page, id) {
 
   // ---- main column: versions, tidy up, notes, render history
   main.append(h('h2', {}, `Versions · ${p.outputs.length}`));
+  // each video's version number: its newest versions.json entry (ui/review/compare.js), as the review page and the agent see it
+  const vOf = rel => versionEntry(p.versionsLog, rel)?.v ?? null;
   if (!p.outputs.length) main.append(h('div', { class: 'empty' }, 'No videos in this film yet. The live preview plays it from its code.'));
   else main.append(h('div', { class: 'panel', style: { padding: '4px 6px' } }, h('table', { class: 't' },
     h('tr', {}, h('th', {}, 'File'), h('th', {}, 'Type'), h('th', { class: 'num' }, 'Duration'), h('th', { class: 'num' }, 'Resolution'), h('th', { class: 'num' }, 'Size'), h('th', { class: 'num' }, 'Date'), h('th', {})),
     p.outputs.map(o => h('tr', {},
-      h('td', {}, h('span', { class: 'ellip', title: o.path }, o.rel), o.dupOf ? h('div', { class: 'dim', style: { fontSize: '12px' } }, 'copy of: ' + o.dupOf.split(/[\\/]/).slice(-2).join('/')) : null, o.role === 'silent' && o.coveredBy ? h('div', { class: 'dim', style: { fontSize: '12px' } }, 'video included in: ' + o.coveredBy) : null),
+      h('td', {}, vOf(o.rel) != null ? h('span', { class: 'vtag', title: 'Version number TakeLoop gave this video' }, 'v' + vOf(o.rel)) : null, h('span', { class: 'ellip', title: o.path }, o.rel), o.dupOf ? h('div', { class: 'dim', style: { fontSize: '12px' } }, 'copy of: ' + o.dupOf.split(/[\\/]/).slice(-2).join('/')) : null, o.role === 'silent' && o.coveredBy ? h('div', { class: 'dim', style: { fontSize: '12px' } }, 'video included in: ' + o.coveredBy) : null),
       h('td', {}, pill(o.role, ROLE[o.role] || o.role)),
       h('td', { class: 'num' }, DUR(o.dur)), h('td', { class: 'num muted' }, o.w ? `${o.w}×${o.h} ${Math.round(o.fps)}fps` : '—'),
       h('td', { class: 'num' }, GB(o.size)), h('td', { class: 'num muted' }, AGO(o.mtime)),

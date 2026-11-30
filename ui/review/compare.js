@@ -14,7 +14,11 @@ export function mergeRanges(rs) {
   return out;
 }
 
-const entryOf = (log, rel) => (log || []).filter(v => v.file === rel).pop() || null;   // a re-registered file: its newest entry
+// the versions.json entry that stands for a video: the newest (last) one, its path matched whatever the slashes or case
+// (a file registered again gets a new number). server/channel.js versionOf follows the same rule
+const relKey = r => String(r || '').replaceAll('\\', '/').toLowerCase();
+export const versionEntry = (log, rel) => { const k = relKey(rel); return rel ? (log || []).filter(v => v && v.file && relKey(v.file) === k).pop() || null : null; };
+const entryOf = versionEntry;
 
 // order of two pictures: live is always newest, then the version number, then the file time; -1 when a is older
 export function age(log, vids, rel) {
@@ -39,7 +43,8 @@ export function changedBetween(log, relA, relB) {
   while (e && guard++ < 200) {
     if (!Array.isArray(e.changedRanges)) return null;
     rs.push(...e.changedRanges);
-    if (e.parent === older) return mergeRanges(rs);
+    if (relKey(e.parent) === relKey(older)) return mergeRanges(rs);
+    if (relKey(e.parent) === relKey(e.file)) return null;   // an old entry that names itself as its parent: the chain ends here
     e = e.parent ? entryOf(log, e.parent) : null;
   }
   return null;
@@ -51,12 +56,14 @@ export function changedBetween(log, relA, relB) {
 export function compareChoices({ vids = [], log = [], cur = '', latest = null, keep = null } = {}) {
   if (typeof keep === 'function') vids = vids.filter(o => o.rel === cur || keep(o));
   const list = vids.filter(o => o.rel !== cur).slice().sort((a, b) => -olderFirst(log, vids, a.rel, b.rel));
-  const parent = entryOf(log, cur)?.parent || null;
+  // an entry written before v0.1 can name itself as its parent: no parent then. Paths are compared whatever the slashes
+  // or case, and the parent is named by the video's own rel (the picker's value)
+  const parent = (e => (e?.parent && relKey(e.parent) !== relKey(cur) ? vids.find(o => relKey(o.rel) === relKey(e.parent))?.rel || null : null))(entryOf(log, cur));
   const label = o => { const e = entryOf(log, o.rel); return (e?.v ? `v${e.v} · ` : '') + o.rel + (e?.kind === 'preview' ? ' (preview)' : ''); };
   const opts = list.map(o => ({ value: o.rel, label: 'Compare with: ' + label(o) }));
   // no parent in versions.json (videos made outside the queue): the newest one older than this
   const first = cur === LIVE ? (latest && vids.some(o => o.rel === latest) ? latest : list[0]?.rel)
-    : parent && vids.some(o => o.rel === parent) ? parent : list.find(o => olderFirst(log, vids, o.rel, cur) < 0)?.rel || null;
+    : parent ? parent : list.find(o => olderFirst(log, vids, o.rel, cur) < 0)?.rel || null;
   if (first) {
     const i = opts.findIndex(o => o.value === first);
     const [o] = opts.splice(i, 1);

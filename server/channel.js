@@ -265,7 +265,10 @@ export function versionOf(p, file, format) {
   const f = typeof file === 'string' && file.trim() ? file.trim().slice(0, 400) : p.latest || null;
   const fmtOf = id => p.formats?.length > 1 && id && p.formats.some(x => x.id === id) ? { format: String(id) } : {};
   if (f === '~live') return { file: '~live', version: null, ...fmtOf(format) };
-  const v = (p.versionsLog || notesApi.versions(p) || []).find(x => x.file === f), named = f && /_v(\d+)\.\w+$/i.exec(f);
+  // the newest entry for the file, its path matched whatever the slashes or case (as ui/review/compare.js versionEntry):
+  // a file registered again keeps its new number, the one Film details and the review page show
+  const key = r => String(r || '').replaceAll('\\', '/').toLowerCase();
+  const v = f ? (p.versionsLog || notesApi.versions(p) || []).filter(x => x?.file && key(x.file) === key(f)).pop() : null, named = f && /_v(\d+)\.\w+$/i.exec(f);
   return { file: f, version: v?.v ?? (named ? +named[1] : null), ...fmtOf(v?.format || format) };
 }
 export function say(p, body = {}) {

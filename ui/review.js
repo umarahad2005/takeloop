@@ -32,7 +32,7 @@ import { icon, ic } from './icons.js';
 import { shellFilm, filmChannel, onFilmChannel, openAgentDrawer } from './shell.js';
 import { waitLine } from './channel-view.js';
 import { quickActions } from './agent-say.js';
-import { compareChoices, changedBetween, olderFirst, wipeClip, changedPlan, fitFrames } from './review/compare.js';
+import { compareChoices, changedBetween, olderFirst, wipeClip, changedPlan, fitFrames, versionEntry } from './review/compare.js';
 
 const ICON = {
   cursor: '<path d="M5 3l13 7.5-5.5 1.5-2.5 5.5z"/>',
@@ -154,7 +154,7 @@ export async function reviewPage(page, id, relArg = '') {
   let notes = p.notes || [];
   const fps = () => cur.fps || p.render?.fps || 30;
   const chunkSec = () => p.render?.chunkSec || null;
-  const versionInfo = () => (p.versionsLog || []).find(v => v.file === cur.rel) || null;
+  const versionInfo = () => versionEntry(p.versionsLog, cur.rel);   // the newest entry for this file (ui/review/compare.js)
   const S = { tool: 'cursor', color: COLORS[0], width: 1, draft: null, parkedDrafts: [], undo: [], redo: [], selected: focusNote || null, range: { a: null, b: null }, loopOn: false, z: { k: 1, x: 0, y: 0 }, cmp: null, cmpMode: 'side', wipe: 0.5, frame: 0, usingProxy: false };
   // quick point: a click drops a numbered point and opens a small note box next to it
   let quickOpen = false;

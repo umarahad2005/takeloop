@@ -120,10 +120,116 @@ export function placement(kind, t, dur) {
 }
 // dB → linear clip gain so a sound peaking at peakDb lands at levelDb (clip gain range 0..4)
 export const gainFor = (levelDb, peakDb = 0) => Math.max(0.01, Math.min(4, Math.pow(10, (levelDb - (Number.isFinite(peakDb) ? Math.min(0, peakDb) : 0)) / 20)));
-// lanes 0..7 for effects: the first lane where the clip overlaps nothing
-export function laneFor(clips, t, len) {
-  for (let lane = 0; lane < 8; lane++) {
-    if (!clips.some(c => c.kind !== 'music' && (c.lane ?? 0) === lane && t < (+c.t + (+c.len || +c.dur || 0.5)) && +c.t < t + len)) return lane;
+// ---------- a new run over the cues of an earlier one (the film's .takeloop/autosfx.json)
+// The record keeps, for every automatic cue placed, its clip id, its moment (kind, rule, at) and a fingerprint of what the
+// user can change on the timeline. On a new run: a recorded cue whose clip is gone was deleted by the user (a tombstone:
+// that moment gets no cue again); a cue whose clip differs from its fingerprint (moved, muted, re-levelled, trimmed,
+// another lane or sound) was touched by the user and stays exactly as it is, its moment taken; the untouched ones are
+// placed again (the same clip, id and all, when nothing about it changed). An automatic clip the record does not know
+// (a copy the user made on the timeline) is the user's own and stays. Automatic clips from a run before this record
+// existed count as untouched. A stale record (none of its cues among the clips while the clips hold automatic cues it
+// does not know, or tweaks.json is gone: restored from a backup, rewritten, or the record not written after a run) is
+// ignored, tombstones and all, as if there were none. A tombstone or touched cue matched by a planned one takes that
+// moment as its own (the record follows a cut that drifts a little on each edit). reset: start over (every automatic cue
+// replaced, the record forgotten).
+export const CUE_NEAR = 0.3;   // s: a planned moment this close to a recorded one of the same kind and rule is the same cue
+const FP_KEYS = ['src', 't', 'gain', 'mute', 'lane', 'trim', 'len', 'fin', 'fout', 'loop'];
+export const cueFingerprint = c => JSON.stringify(FP_KEYS.map(k => (c && c[k] !== undefined ? c[k] : null)));
+const sameCue = (a, b) => a.kind === b.kind && a.rule === b.rule && Number.isFinite(+a.at) && Number.isFinite(+b.at) && Math.abs(+a.at - +b.at) <= CUE_NEAR;
+const cueOf = e => ({ kind: String(e.kind || ''), rule: String(e.rule || ''), at: +e.at });
+// current clips + the record → what stays before the new cues are placed
+// clipsLost: tweaks.json is gone or holds no clip list (the clips cannot tell what the user deleted)
+export function autoState(clips = [], record = null, { reset = false, clipsLost = false } = {}) {
+  let rec = !reset && record && typeof record === 'object' ? record : {};
+  const all = (clips || []).filter(c => c && typeof c === 'object');
+  const byId = new Map(all.filter(c => c.id).map(c => [c.id, c]));
+  const recCues = (Array.isArray(rec.cues) ? rec.cues : []).filter(e => e && e.id && e.kind);
+  const unknownAuto = all.filter(c => c.auto && !recCues.some(e => e.id === c.id)).length;
+  const stale = recCues.length > 0 && !recCues.some(e => byId.has(e.id)) && (clipsLost || unknownAuto >= recCues.length);
+  if (stale) rec = {};
+  const known = Array.isArray(rec.cues), recIds = new Set(known ? recCues.map(e => e.id) : []);
+  const mine = c => !c.auto || (known && !recIds.has(c.id));   // the user's own clip (a copy of a cue included)
+  const removed = (Array.isArray(rec.removed) ? rec.removed : []).filter(e => e && e.kind).map(cueOf);
+  const touched = [], untouched = new Map();
+  for (const e of known ? recCues : []) {
+    if (!e || !e.id || !e.kind) continue;
+    const c = byId.get(e.id);
+    if (!c) { removed.push(cueOf(e)); continue; }   // the user deleted it
+    if (!c.auto) continue;                           // no longer an automatic cue: the user's own clip
+    if (e.touched || cueFingerprint(c) !== e.fp) touched.push({ ...cueOf(e), id: c.id, touched: true });
+    else untouched.set(c.id, { ...cueOf(e), id: c.id, clip: c });
   }
+  const touchedIds = new Set(touched.map(e => e.id));
+  // kept: the user's own clips and the automatic cues the user changed; every other automatic clip is placed again
+  const keep = all.filter(c => mine(c) || touchedIds.has(c.id));
+  return { keep, removed, touched, untouched, userKept: all.filter(mine).length, stale };
+}
+// what a planned cue meets: 'deleted' (a tombstone), 'touched' (the user's changed cue is that moment), or the earlier
+// untouched clip of the same moment (placed again; reused as it is when its fingerprint matches the new one). Each
+// recorded cue answers one planned cue; a tombstone or touched cue keeps the planned moment (now) for the next record.
+// All the planned cues of a run are matched at once (cueFates), per kind and rule, keeping their order in time: the most
+// pairs, then the least total distance, a live cue (touched or untouched) before a tombstone at the same distance. So
+// when every cut shifts a little, each planned cue meets its own recorded one, never a neighbour's tombstone.
+export function cueFates(state, planned) {
+  const P = planned.map((p, i) => ({ i, cue: cueOf({ ...p, at: p.at ?? p.t }) }));   // planCues gives the moment as t
+  const R = [...state.removed.map(e => ({ e, fate: 'deleted' })), ...state.touched.map(e => ({ e, fate: 'touched' })),
+    ...[...state.untouched.values()].map(e => ({ e, fate: 'again' }))].filter(r => !r.e.used && Number.isFinite(+r.e.at));
+  const out = planned.map(() => ({ fate: 'new' }));
+  const key = c => `${c.kind}|${c.rule}`;
+  for (const k of new Set(P.map(x => key(x.cue)))) {
+    const ps = P.filter(x => key(x.cue) === k).sort((a, b) => a.cue.at - b.cue.at || a.i - b.i);
+    const rs = R.filter(r => key(r.e) === k).sort((a, b) => +a.e.at - +b.e.at || (a.fate === 'deleted') - (b.fate === 'deleted'));
+    if (!rs.length) continue;
+    // best[i][j]: the best matching of ps[i..] with rs[j..] (pairs n, cost d: ms apart ×2, +1 for a tombstone)
+    const n = ps.length, m = rs.length, best = Array.from({ length: n + 1 }, () => Array(m + 1).fill(null));
+    const better = (a, b) => !b || a.n > b.n || (a.n === b.n && a.d < b.d);
+    for (let i = n; i >= 0; i--) for (let j = m; j >= 0; j--) {
+      if (i === n || j === m) { best[i][j] = { n: 0, d: 0, step: null }; continue; }
+      let b = { ...best[i + 1][j], step: 'p' };
+      const s = best[i][j + 1]; if (better(s, b)) b = { ...s, step: 'r' };
+      if (sameCue(ps[i].cue, rs[j].e)) {
+        const x = best[i + 1][j + 1], d = x.d + Math.round(Math.abs(ps[i].cue.at - +rs[j].e.at) * 1000) * 2 + (rs[j].fate === 'deleted' ? 1 : 0);
+        const pair = { n: x.n + 1, d, step: 'pair' }; if (better(pair, b)) b = pair;
+      }
+      best[i][j] = b;
+    }
+    for (let i = 0, j = 0; i < n && j < m;) {
+      const st = best[i][j].step;
+      if (st === 'p') { i++; continue; }
+      if (st === 'r') { j++; continue; }
+      const { e, fate } = rs[j], at = ps[i].cue.at; e.used = true;
+      if (fate === 'deleted') { e.now = at; out[ps[i].i] = { fate }; }
+      else if (fate === 'touched') { e.now = at; out[ps[i].i] = { fate, id: e.id }; }
+      else out[ps[i].i] = { fate, old: e.clip };
+      i++; j++;
+    }
+  }
+  return out;
+}
+export const cueFate = (state, planned) => cueFates(state, [planned])[0];
+// the record written after a run: the cues placed now (by id, with their fingerprint) and the touched ones; tombstones kept
+export function autoRecord(state, placed, at = new Date().toISOString()) {
+  const tomb = [], atOf = e => (Number.isFinite(e.now) ? e.now : e.at);
+  for (const e of state.removed) { const x = cueOf({ ...e, at: atOf(e) }); if (!tomb.some(y => y.kind === x.kind && y.rule === x.rule && y.at === x.at)) tomb.push(x); }
+  return { version: 1, at,
+    cues: [...placed.map(({ clip, cue }) => ({ id: clip.id, ...cueOf({ kind: cue.kind, rule: cue.rule, at: cue.t }), fp: cueFingerprint(clip) })),
+      ...state.touched.map(e => ({ id: e.id, kind: e.kind, rule: e.rule, at: atOf(e), touched: true }))],
+    removed: tomb.slice(-300) };
+}
+
+// the clips after a run: the kept ones, then the planned cues in order ({ clip, len, same, old }). The clips placed again
+// as they were (same) hold their lanes first, so a new cue earlier in the list never lands on one of them; the others
+// take a free lane, the one their earlier clip had (old) when it is free
+export function layLanes(keep, plan) {
+  const taken = [...keep, ...plan.filter(x => x.same).map(x => x.clip)];
+  for (const x of plan) if (!x.same) { x.clip.lane = laneFor(taken, x.clip.t, x.len, x.old?.lane); taken.push(x.clip); }
+  return [...keep, ...plan.map(x => x.clip)];
+}
+// lanes 0..7 for effects: the first lane where the clip overlaps nothing
+// prefer: a lane to keep when it is free (a cue placed again stays on the lane it had)
+export function laneFor(clips, t, len, prefer = null) {
+  const free = lane => !clips.some(c => c.kind !== 'music' && (c.lane ?? 0) === lane && t < (+c.t + (+c.len || +c.dur || 0.5)) && +c.t < t + len);
+  if (Number.isInteger(prefer) && prefer >= 0 && prefer < 8 && free(prefer)) return prefer;
+  for (let lane = 0; lane < 8; lane++) if (free(lane)) return lane;
   return 7;
 }

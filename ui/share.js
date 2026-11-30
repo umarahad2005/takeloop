@@ -3,6 +3,7 @@
 // (E3: agent time, render minutes, disk, assets, sounds, review rounds; CSV export). Imported text is shown as plain text.
 import { h, api, toast, confirmBox, GB } from './app.js';
 import { icon, ic } from './icons.js';
+import { noteSplit } from './values.js';
 
 const mins = s => (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.round(s / 60)} min` : `${Math.round(s)} s`);
 
@@ -48,7 +49,7 @@ export function timeCostCard(p) {
       ...row('Render time', `${mins(s.render.sec)} · ${s.render.count} render${s.render.count === 1 ? '' : 's'}`),
       ...row('Disk', `${GB(s.disk.film)} film folder · ${GB(s.disk.videos)} videos`),
       ...row('Assets / sounds', `${s.assets} asset${s.assets === 1 ? '' : 's'} · ${s.sounds} sound${s.sounds === 1 ? '' : 's'}`),
-      ...row('Review', `${s.rounds} round${s.rounds === 1 ? '' : 's'} · ${s.notes.total} note${s.notes.total === 1 ? '' : 's'} (${s.notes.open} open, ${s.notes.closed} closed${s.notes.external ? `, ${s.notes.external} from reviewers` : ''}) · ${s.versions} version${s.versions === 1 ? '' : 's'}`));
+      ...row('Review', `${s.rounds} round${s.rounds === 1 ? '' : 's'} · ${s.notes.total} note${s.notes.total === 1 ? '' : 's'} (${noteSplit(s.notes)}${s.notes.external ? `; ${s.notes.external} from reviewers` : ''}) · ${s.versions} version${s.versions === 1 ? '' : 's'}`));
   }).catch(e => body.replaceChildren(h('div', { class: 'k' }, 'Not available'), h('div', {}, e.message)));
   return card;
 }

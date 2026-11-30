@@ -1,7 +1,7 @@
 // Sounds page (Phase 9, D1): one search over the sound sources (Openverse online, the local sound folders from
-// Settings → Sound, your sounds and downloads, Earshot when installed), a licence filter (CC0 by default), a player for
-// sounds on this computer and a Download button that keeps an online sound once in the workspace's sounds folder with
-// its licence record. Titles and creators from online sources are shown as plain text (never as HTML).
+// Settings → Sound, your sounds and downloads; Earshot is only detected and named, never searched), a licence filter
+// (CC0 by default), a player for sounds on this computer and a Download button that keeps an online sound once in the
+// workspace's sounds folder with its licence record. Titles and creators from online sources are shown as plain text (never as HTML).
 import { h, api, toast } from './app.js';
 import { icon, ic } from './icons.js';
 
@@ -37,7 +37,9 @@ export async function soundsPage(page) {
     if (!alive) return;
     sub.replaceChildren('Downloads go once to ', h('span', { class: 'mono' }, info.soundsDir), ' with a licence record; a film that uses one lists it in its CREDITS.md. ',
       info.settings.nonCommercial ? 'Non-commercial project: NC/ND licences are shown.' : 'NC/ND licences are hidden (Settings → Sound → non-commercial project).');
-    srcBox.replaceChildren(...info.sources.map(s => h('label', { title: s.note || '' }, h('input', { type: 'checkbox', value: s.id, checked: s.ok && s.id !== 'earshot', disabled: !s.ok }), `${s.label}${s.online ? ' (online)' : ''}${s.ok ? '' : ' — ' + (s.note || 'not available')}`)));
+    // Earshot is detected only: no checkbox (a search never returns its sounds), just what was found and how to use it
+    const earshot = s => h('span', { class: 'sub', title: s.note || '' }, s.ok ? 'Earshot: installed, not searched. Generate an effect with it and save the file in a local sound folder (Settings → Sound).' : 'Earshot: ' + (s.note || 'not installed'));
+    srcBox.replaceChildren(...info.sources.map(s => s.id === 'earshot' ? earshot(s) : h('label', { title: s.note || '' }, h('input', { type: 'checkbox', value: s.id, checked: s.ok, disabled: !s.ok }), `${s.label}${s.online ? ' (online)' : ''}${s.ok ? '' : ' — ' + (s.note || 'not available')}`)));
   }
   function row(it) {
     const canPlay = it.source !== 'openverse' || it.downloaded;
@@ -47,7 +49,7 @@ export async function soundsPage(page) {
     if (it.source === 'openverse') right.append(h('button', { class: it.downloaded ? 'ghost sm' : 'sm', disabled: !!it.downloaded, onclick: e => download(it, e.currentTarget) }, it.downloaded ? 'Downloaded' : ic('down', 'Download')));
     if (it.url) right.append(h('a', { href: it.url, target: '_blank', rel: 'noopener noreferrer', class: 'ghost sm', title: 'The sound\'s page at its source' }, 'Source'));
     return h('div', { class: 'snd-row' }, play,
-      h('div', {}, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, `${it.source}${it.group ? ' · ' + it.group : ''}${it.folder ? ' · ' + it.folder : ''} · ${it.kind} ${dur(it.duration)}${it.creator ? ' · by ' + it.creator : ''} `, h('span', { class: 'snd-lic' }, it.licence)),
+      h('div', {}, h('div', { class: 't' }, it.title), h('div', { class: 'm' }, `${it.source}${it.group ? ' · ' + it.group : ''}${it.folder ? ' · ' + it.folder : ''} · ${it.kind}${it.kindBy === 'words' ? ' (guessed)' : ''} ${dur(it.duration)}${it.creator ? ' · by ' + it.creator : ''} `, h('span', { class: 'snd-lic' }, it.licence)),
         it.attribution ? h('div', { class: 'm' }, 'Credit: ' + it.attribution) : null, tags.length ? h('div', {}, ...tags) : null),
       right);
   }
