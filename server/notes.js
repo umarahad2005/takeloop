@@ -35,6 +35,11 @@ const subs = new Set();
 export const onNote = fn => { subs.add(fn); return () => subs.delete(fn); };
 const emit = (p, note, extra) => { for (const fn of subs) try { fn({ project: p.id, note, ...extra }); } catch { } };
 export const noteChanged = (p, note, extra) => emit(p, note, extra);   // a change made outside the note routes (channel.js)
+// a note the user approved (closed): the style memory (server/style-memory.js) keeps its text and the agent's reply.
+// Called after the save, for every way a note is approved (one note, or many at once); a failing listener never fails it.
+const closedSubs = new Set();
+export const onClosed = fn => { closedSubs.add(fn); return () => closedSubs.delete(fn); };
+function closed(p, list) { for (const fn of closedSubs) try { fn(p, list.map(n => ({ ...n }))); } catch (e) { console.error('[notes] closed:', e?.message || e); } }
 let chain = Promise.resolve();
 let queued = 0;
 export function later(fn) { queued++; const job = chain.then(fn).finally(() => { queued--; }); chain = job.catch(e => console.error('[notes] pictures:', e?.message || e)); return job; }
@@ -145,6 +150,13 @@ async function annotate(frame, strokesPng, region, dir, tag) {
   return res;
 }
 
+// a note imported from a review bundle (server/share.js): who wrote it outside TakeLoop. Its text is a reviewer's, not the
+// user's: shown as data (escaped), never as an instruction, and never kept in the style memory.
+const short = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, n) || null : null;
+export function externalOf(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  return { by: 'reviewer', name: short(x.name, 60) || 'reviewer', comment: short(x.comment, 64), bundle: short(x.bundle, 40), at: short(x.at, 40), importedAt: short(x.importedAt, 40) };
+}
 export async function add(p, body) {
   const notes = list(p), seqFile = path.join(vhDir(p), 'notes-seq.json');
   const id = Math.max(notes.reduce((m, n) => Math.max(m, n.id), 0), readJson(seqFile, {}).last || 0) + 1;   // never reused
@@ -163,6 +175,7 @@ export async function add(p, body) {
   const note = {
     id, t, t2, at, kind: KINDS.includes(kind) ? kind : 'general', layer: typeof body.layer === 'string' && body.layer ? body.layer.slice(0, 24) : null, text: String(body.text || '').trim(),
     ...(format ? { format } : {}),
+    ...(externalOf(body.external) ? { external: externalOf(body.external) } : {}),
     region: body.region || null, drawing: body.drawing || null,
     file: body.file || null, fileMtime: out ? Math.round(out.mtime) : null, fps: out?.fps || (+body.fps || null), frame: out || liveShot || hf ? frameOf(at ?? t, fps) : null,
     frames: t2 != null ? [frameOf(t, fps), frameOf(t2, fps)] : null,
@@ -230,11 +243,16 @@ export function update(p, id, patch, by = 'user') {
   if (patch.kind !== undefined) patch = { ...patch, kind: noteKind(patch.kind) };
   for (const k of ['text', 'kind', 'layer', 'reply', 'fixedIn', 't', 't2', 'at']) if (patch[k] !== undefined) n[k] = patch[k];
   const st = patch.status ? noteStatus(patch.status) : null;   // legacy (Turkish) words are accepted too
+  // only the user closes a note: an agent's "approved" (a legacy alias tl_note_update still accepts) never reaches the
+  // style memory, which learns from the user's own approvals
+  const closing = st === 'approved' && n.status !== 'approved' && byWho(by) === 'user';
   if (st && STATUSES.includes(st) && st !== n.status) {
     n.status = st; n.history.push({ at: now(), status: n.status, by: byWho(by), note: patch.reply || patch.comment || undefined });
     if (st === 'open' || st === 'reopened') delete n.sentAt;   // back with the user: "Send to agent" counts it again
   }
-  save(p, notes); return n;
+  save(p, notes);
+  if (closing) closed(p, [n]);
+  return n;
 }
 
 // "Send to agent" (channel.js): these open notes went to the agent's inbox at `at`
@@ -268,13 +286,14 @@ export function bulk(p, action, ids) {
   const hit = notes.filter(n => pick.has(n.id));
   if (action === 'approve') {
     // approved notes keep their text, their frame pictures are deleted (frees the space)
-    let freed = 0;
+    let freed = 0; const newly = [];   // only the notes this call approves reach the style memory (never one approved before)
     for (const n of hit) {
-      if (n.status !== 'approved') { n.status = 'approved'; n.history.push({ at: now(), status: n.status, by: 'user', note: 'bulk approval' }); }
+      if (n.status !== 'approved') { n.status = 'approved'; n.history.push({ at: now(), status: n.status, by: 'user', note: 'bulk approval' }); newly.push(n); }
       for (const f of Object.values(n.images || {})) if (inNotes(notesDir(p), f)) try { freed += fs.statSync(f).size; fs.unlinkSync(f); } catch { }
       n.images = {};
     }
     save(p, notes);
+    closed(p, newly);
     return { ok: true, count: hit.length, freed };
   } else if (action === 'remove') {
     const af = path.join(vhDir(p), 'notes-archive.json'), arch = readJson(af, []);

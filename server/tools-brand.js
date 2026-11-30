@@ -30,7 +30,7 @@ export function brandText(b) {
     br.pronounce && Object.keys(br.pronounce).length ? `Pronounce: ${Object.entries(br.pronounce).map(([k, v]) => `${k} → ${v}`).join(', ')}` : '',
     `Music: ${br.music === false ? 'off (voice only)' : 'allowed'}${br.sound?.preset ? ` · sound preset ${br.sound.preset}` : ''}`,
     br.forbiddenTags?.length ? `Forbidden tags (never in asset names or alt text): ${br.forbiddenTags.join(', ')}` : '',
-    br.requiresPlate?.length ? `Must sit inside a plate (an element with data-plate or class "plate"): ${br.requiresPlate.join(', ')}` : '',
+    br.requiresPlate?.length ? `Must sit inside a plate (an element with data-tl-plate; data-plate or class "plate" also count): ${br.requiresPlate.join(', ')}` : '',
     b.warnings.length ? 'Notes: ' + b.warnings.map(w => `${w.path}: ${w.message}`).join('; ') : '',
   ].filter(Boolean).join('\n');
 }

@@ -272,7 +272,7 @@ export function creditsMd(title, sources) {
     const okLink = v => (/^https?:\/\/[^\s()<>[\]`*\\]+$/.test(String(v || '')) ? String(v) : null);
     const t = md(s.title || s.name || s.file || 'Untitled'), by = md(s.creator || s.author || s.artist || null), url = okLink(s.url || s.link), lic = md(s.licence || s.license || null), licUrl = okLink(s.licenceUrl || s.licenseUrl);
     lines.push(`- ${url ? `[${t}](${url})` : t}${by ? ` by ${by}` : ''}${lic ? ` (${lic}${licUrl ? `: ${licUrl}` : ''})` : ''}${s.synthetic ? ' (synthetic voice)' : ''}`);
-    if (s.attribution && s.kind === 'sound') lines.push(`  Credit: ${md(s.attribution)}`);
+    if (s.attribution && (s.kind === 'sound' || s.kind === 'asset')) lines.push(`  Credit: ${md(s.attribution)}`);
   }
   return lines.join('\n') + '\n';
 }

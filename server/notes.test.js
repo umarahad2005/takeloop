@@ -42,3 +42,40 @@ test('old notes: none before the first version, then only notes older than the n
   fs.writeFileSync(path.join(vh, 'versions.json'), JSON.stringify([{ v: 1, created: '2026-02-01T00:00:00.000Z' }]));
   assert.deepEqual(notes.oldNotes(q).map(n => n.id), [1]);
 });
+
+test('a note the user approves reaches the closed-note listeners once (style memory); an imported note keeps its reviewer', async () => {
+  const notes = await import('./notes.js');
+  fs.mkdirSync(path.dirname(notesFile), { recursive: true });
+  fs.writeFileSync(notesFile, JSON.stringify([note(1, {}), note(2, {}), note(3, {})]));
+  const seen = []; const off = notes.onClosed((film, list) => seen.push(...list.map(n => n.id)));
+  try {
+    notes.update(p, 1, { status: 'fixed', reply: 'done' }, 'claude');
+    assert.deepEqual(seen, []);
+    notes.update(p, 1, { status: 'approved' });
+    notes.update(p, 1, { status: 'approved' });   // already approved: not again
+    notes.bulk(p, 'approve', [2, 3]);
+    assert.deepEqual(seen, [1, 2, 3]);
+  } finally { off(); }
+  assert.deepEqual(notes.externalOf({ name: 'Ann\u0007', comment: 'c-1', bundle: 'abc' }), { by: 'reviewer', name: 'Ann', comment: 'c-1', bundle: 'abc', at: null, importedAt: null });
+  assert.equal(notes.externalOf('x'), null);
+});
+
+test('only the user\'s approval reaches the style memory; a bulk approval sends each note once, however often it runs', async () => {
+  const notes = await import('./notes.js'), { NOTE_STATUS_ALIASES, noteStatus } = await import('../ui/values.js');
+  fs.mkdirSync(path.dirname(notesFile), { recursive: true });
+  fs.writeFileSync(notesFile, JSON.stringify([note(1, {}), note(2, {}), note(3, {}), note(4, {})]));
+  const seen = []; const off = notes.onClosed((film, list) => seen.push(...list.map(n => n.id)));
+  try {
+    // the agent "approves" through tl_note_update's legacy alias: approved, but not the user's close
+    const alias = NOTE_STATUS_ALIASES.find(a => noteStatus(a) === 'approved');
+    assert.ok(alias, 'a legacy alias for approved exists');
+    const n = notes.update(p, 1, { status: noteStatus(alias), reply: 'Darkened' }, 'claude');
+    assert.equal(n.status, 'approved'); assert.deepEqual(seen, []);
+    notes.update(p, 2, { status: 'approved' }, 'takeloop'); assert.deepEqual(seen, []);
+    // bulk approval twice over the same ids (the default is every old note): each newly approved note once
+    notes.bulk(p, 'approve', [3, 4]);
+    notes.bulk(p, 'approve', [3, 4]);
+    notes.bulk(p, 'approve', [1, 2, 3, 4]);
+    assert.deepEqual(seen, [3, 4]);
+  } finally { off(); }
+});

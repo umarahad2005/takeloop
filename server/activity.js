@@ -51,6 +51,7 @@ export function newState(agent, id) {
     agent, id, title: '', cwd: '', parent: null, nick: '', ignore: false, startedAt: null,   // startedAt: the session's first record
     turnOpen: false, turnStartedAt: null, endedAt: null, lastAt: null, lastQuestion: false, askFlag: false, interrupted: false,
     pending: new Map(),                   // open tool calls: id → { name, at }
+    waitMs: 0,                            // this turn's time inside tl_wait / question tools (the user's review, not agent work)
     plan: null, planStartedAt: null, doneLog: [],   // doneLog: [{ at, n }] steps completed, and when
     action: null,                         // { verb, file } or { text }, plus at
     skills: new Set(), files: new Set(), hints: [],   // hints: [{ path, at }] film candidates (edited files, tl_* projects)
@@ -95,7 +96,7 @@ export function applyPlanUpdate(st, input, at) {
 }
 
 // ---------- what a tool call was, in plain English (never its arguments' content, only a path / a description)
-const HUB = { tl_live: 'Opened the live preview', tl_check: 'Checked the film before showing it', tl_export: 'Wrote the export pack', tl_brand: 'Read a brand kit', tl_template: 'Used a film template', tl_batch: 'Worked on a batch of videos', tl_voice: 'Worked on the voice-over or captions', tl_sound: 'Worked on the film sound', tl_render: 'Queued a render', tl_notes: 'Read the review notes', tl_note_update: 'Answered a review note', tl_project: 'Looked at the film in TakeLoop', tl_job: 'Checked a render', tl_register_version: 'Saved a new version', tl_workspace: 'Looked up the workspace', tl_cleanup: 'Cleaned up render leftovers', tl_finish: 'Looked at what finishing the film would tidy', tl_plan: 'Wrote the plan in TakeLoop', tl_ask: 'Asked you a question in TakeLoop', tl_wait: 'Waited for you in TakeLoop', tl_open: 'Opened TakeLoop' };
+const HUB = { tl_live: 'Opened the live preview', tl_check: 'Checked the film before showing it', tl_export: 'Wrote the export pack', tl_brand: 'Read a brand kit', tl_template: 'Used a film template', tl_batch: 'Worked on a batch of videos', tl_voice: 'Worked on the voice-over or captions', tl_sound: 'Worked on the film sound', tl_asset: 'Worked with the asset library', tl_share: 'Wrote a review bundle to share', tl_share_import: 'Imported reviewers\' comments', tl_render: 'Queued a render', tl_notes: 'Read the review notes', tl_note_update: 'Answered a review note', tl_project: 'Looked at the film in TakeLoop', tl_job: 'Checked a render', tl_register_version: 'Saved a new version', tl_workspace: 'Looked up the workspace', tl_cleanup: 'Cleaned up render leftovers', tl_finish: 'Looked at what finishing the film would tidy', tl_plan: 'Wrote the plan in TakeLoop', tl_ask: 'Asked you a question in TakeLoop', tl_wait: 'Waited for you in TakeLoop', tl_open: 'Opened TakeLoop' };
 // (plan and end-of-turn tools are bookkeeping, not an action: the plan shows itself)
 const PLAIN = { Read: null, Grep: 'Searched the files', Glob: 'Looked for files', LS: 'Listed a folder', WebSearch: 'Searched the web', WebFetch: 'Read a web page', web_search: 'Searched the web', web__run: 'Searched the web', ToolSearch: 'Loaded tools', TodoWrite: null, update_plan: null, mcp__ccd_turn__update_plan: null, mcp__ccd_turn__wrap_up: null, Agent: 'Started a helper agent', Task: 'Started a helper agent', spawn_agent: 'Started a helper agent', wait_agent: 'Waited for a helper agent', AskUserQuestion: 'Asked you a question', request_user_input: 'Asked you a question', request_user_input_async: 'Asked you a question', ExitPlanMode: 'Asked you to approve a plan', view_image: 'Looked at an image', sleep: 'Waited', wait: 'Waited', BashOutput: 'Checked a running command', KillShell: 'Stopped a command', TaskStop: 'Stopped a background task', SendMessage: 'Messaged a helper agent', send_message: 'Messaged a helper agent', NotebookEdit: null };
 export const ASKS = new Set(['AskUserQuestion', 'ExitPlanMode', 'request_user_input', 'request_user_input_async']);
@@ -169,8 +170,21 @@ function useTool(st, name, input, at, id) {
   if (name === 'mcp__ccd_turn__wrap_up') st.askFlag = !!(input?.blocked || input?.ask);   // the desktop app's end-of-turn card
   if (ASKS.has(name)) st.askFlag = true;
 }
-const startTurn = (st, at) => { st.turnOpen = true; st.turnStartedAt = at; st.endedAt = null; st.askFlag = false; st.lastQuestion = false; st.interrupted = false; st.pending.clear(); };
-const endTurn = (st, at) => { if (st.turnOpen) { st.turnOpen = false; st.endedAt = at; } st.pending.clear(); };
+// a tool call that waits for the user (tl_wait long-polls while they watch and write notes; a question tool): its time
+// is not agent work (E3 agent time subtracts it)
+const WAIT_TOOL = new RegExp(`(?:^|__)${BRAND.toolPrefix}wait$`);
+export const isWaitTool = name => WAIT_TOOL.test(String(name || '')) || ASKS.has(name);
+const waitingCall = (st, t) => t && isWaitTool(t.name) && t.at && (!st.turnStartedAt || t.at >= st.turnStartedAt);
+// a tool call's result arrived: the time an open waiting call took is added to the turn's wait
+function closeTool(st, id, at) {
+  const t = st.pending.get(id);
+  if (waitingCall(st, t) && at > t.at) st.waitMs += at - t.at;
+  st.pending.delete(id);
+}
+// the wait of the current turn so far (an open waiting call counts up to `now`)
+export const waitOf = (st, now) => st.waitMs + [...st.pending.values()].filter(t => waitingCall(st, t) && now > t.at).reduce((s, t) => s + (now - t.at), 0);
+const startTurn = (st, at) => { st.turnOpen = true; st.turnStartedAt = at; st.endedAt = null; st.askFlag = false; st.lastQuestion = false; st.interrupted = false; st.pending.clear(); st.waitMs = 0; };
+const endTurn = (st, at) => { if (st.turnOpen) { st.turnOpen = false; st.endedAt = at; if (at) for (const id of [...st.pending.keys()]) closeTool(st, id, at); } st.pending.clear(); };
 
 // ---------- Claude Code records (~/.claude/projects/<folder>/<session>.jsonl)
 // bookkeeping records that carry nothing we use (and "last-prompt", which carries prompt text): never parsed
@@ -192,7 +206,7 @@ export function claudeRecord(st, r) {
   }
   if (r.type === 'user') {
     const c = r.message?.content;
-    if (Array.isArray(c) && c.some(b => b?.type === 'tool_result')) { for (const b of c) if (b?.type === 'tool_result') st.pending.delete(b.tool_use_id); st.turnOpen = true; return; }
+    if (Array.isArray(c) && c.some(b => b?.type === 'tool_result')) { for (const b of c) if (b?.type === 'tool_result') closeTool(st, b.tool_use_id, at); st.turnOpen = true; return; }
     if (r.isMeta || r.isCompactSummary) return;
     const head = (typeof c === 'string' ? c : Array.isArray(c) ? String(c.find(b => b?.type === 'text')?.text || '') : '').slice(0, 40).trimStart();
     if (/^\[Request interrupted/.test(head)) { st.interrupted = true; endTurn(st, at); return; }
@@ -236,7 +250,7 @@ export function codexRecord(st, r) {
     if (name === 'exec' && typeof (p.input ?? p.arguments) === 'string') return codexExec(st, String(p.input ?? p.arguments), at, id);
     const input = p.type === 'custom_tool_call' ? (name === 'apply_patch' ? { input: p.input } : parseArgs(p.input)) : p.type === 'local_shell_call' ? (p.action || {}) : parseArgs(p.arguments);
     useTool(st, name, input, at, id);
-  } else if (/_output$/.test(p.type || '')) { st.pending.delete(p.call_id); }
+  } else if (/_output$/.test(p.type || '')) { closeTool(st, p.call_id, at); }
   else if (p.type === 'message' && p.role === 'assistant') st.turnOpen = true;
 }
 // Codex Desktop wraps tool calls in a small script (`tools.exec_command({cmd:"…"})`, `tools.apply_patch("*** Begin Patch…")`):
@@ -360,7 +374,7 @@ export function deriveSession(st, { now = Date.now(), films = [], helpers = [], 
     title: st.title || (st.cwd ? path.basename(st.cwd) : '') || 'Session ' + String(st.id).slice(0, 8),
     cwd: st.cwd || '', film: film ? { id: film.id, title: film.title || path.basename(film.path), latest: film.latest || null, outputs: Array.isArray(film.outputs) ? film.outputs.length : 0 } : null,
     state, step, estimate, steps: st.plan ? st.plan.slice(0, 20).map(s => ({ text: s.status === 'in_progress' && s.active ? s.active : s.text, status: s.status })) : null,
-    startedAt: st.startedAt || null, turnStartedAt, elapsedSec: turnStartedAt ? Math.max(0, Math.round((end - turnStartedAt) / 1000)) : null, endedAt: st.turnOpen ? null : st.endedAt,
+    startedAt: st.startedAt || null, turnStartedAt, waitSec: turnStartedAt ? Math.round(waitOf(st, st.turnOpen ? now : st.endedAt || now) / 1000) : 0, inWait: st.turnOpen && [...st.pending.values()].some(t => waitingCall(st, t)), elapsedSec: turnStartedAt ? Math.max(0, Math.round((end - turnStartedAt) / 1000)) : null, endedAt: st.turnOpen ? null : st.endedAt,
     lastAction: lastText ? { text: (helperAction ? 'Helper: ' : '') + lastText, at: action.at } : null,
     helpers: working.length, helperTasks: working.map(h => h.nick).filter(Boolean).slice(0, 4),
     skills: [...skills].slice(0, 12), filesChanged: files.size, lastActivityAt: last,

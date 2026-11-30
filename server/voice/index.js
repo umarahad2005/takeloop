@@ -63,8 +63,9 @@ export function runCmd(cmd, args, { timeout = 60e3, cwd, env, input = null, sign
 }
 
 // ---------- the ElevenLabs key: <data>/voice-secrets.json, never in config.json, never in a route's answer
-export function createSecrets(dataDir) {
-  const file = path.join(dataDir || '.', SECRETS_FILE);
+// (fileName: another secrets file in the data folder, e.g. the asset library's stock-site keys)
+export function createSecrets(dataDir, fileName = SECRETS_FILE) {
+  const file = path.join(dataDir || '.', fileName);
   const all = () => readJson(file) || {};
   return {
     get: id => { const v = all()[id]; return typeof v?.key === 'string' && v.key ? v.key : null; },

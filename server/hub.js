@@ -9,7 +9,7 @@ import { reveal, capabilities, findBrowser } from './platform.js';
 import { openTakeLoop, chooseWindow, desktopShell } from './window.js';
 import { config, saveConfig, discoverRoots, baseDir } from './config.js';
 import { detectEncoders, LABELS as ENC_LABELS } from './encoders.js';
-import { scan, index, project, rescanProject, thumbnail, onScan, dropProject, hideKey } from './scan.js';
+import { scan, index, project, rescanProject, thumbnail, onScan, dropProject, hideKey, setNoteCounts } from './scan.js';
 import { findCandidates, startClean, startCleanItems, cleanStatus, onClean, busyProjects, RULES, invalidate, summary, recyclePaths, busyWhy, configure as configureJanitor, PROMPT_RULES } from './janitor.js';
 import { createLeftovers, AFTER_RENDER_MS, EVERY_MS } from './leftovers.js';
 import { createFinish, RULES as FINISH_RULES } from './finish.js';
@@ -55,6 +55,14 @@ import { createUpdates, gitRunner, launchSelfUpdate } from './updates.js';
 import * as brands from './brands.js';
 import * as templates from './templates.js';
 import * as batches from './batch.js';
+import { createAssets, assetRoutes } from './assets.js';
+import { createSecrets, recordSource, runCmd } from './voice/index.js';
+import * as share from './share.js';
+import { createFilmStats, toCsv } from './film-stats.js';
+import { createStyleMemory } from './style-memory.js';
+import { filmBrandName } from './filmdata.js';
+import { outputsDir } from './ciktilar-dir.js';
+import { sessionRootOf } from './session-dir.js';
 
 const UI = path.join(HUB_DIR, 'ui');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.json': 'application/json', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.aac': 'audio/aac', '.flac': 'audio/flac' };
@@ -102,6 +110,7 @@ const scanSettled = () => !index().scanning ? Promise.resolve() : new Promise(re
 async function refreshActivity() {
   await scanSettled();
   await activity.poll(); activityAt = Date.now();
+  if (config().agentActivity !== false) try { filmStats.noteSessions(activity.sessions()); } catch (e) { console.error('film stats:', e.message); }   // E3 agent time (derived facts only)
   const p = activityPayload();
   // ticking times (elapsed, render progress) do not count as a change; the page counts them itself
   const sig = JSON.stringify([p.enabled, p.ready, Object.keys(p.waits).sort(), p.sessions.map(({ elapsedSec, estimate, ...x }) => [x, estimate ? Math.round(estimate.remainingSec / 60) : null]), p.renders.map(r => [r.key, r.state])]);
@@ -573,6 +582,70 @@ const soundHub = createSoundHub({ project, config, baseDir, dataDir: DATA_DIR, b
 soundHub.routes(route, readBody);
 sound.setMasterBuilder(p => soundHub.ensureFresh(p));
 jobs.setSoundMaster(p => soundHub.ensureFresh(p));
+
+// D4 asset library (server/assets.js): <workspace>/assets with tags, licence records and free stock search; the stock
+// sites' keys live in data/asset-secrets.json (never in config.json, never in an answer)
+const assetSecrets = createSecrets(DATA_DIR, 'asset-secrets.json');
+const assets = createAssets({ assetsDir: () => path.join(baseDir(), 'assets'), dataDir: DATA_DIR, run: runCmd, ffmpeg: () => TOOLS.ffmpeg, secrets: assetSecrets, recordSource,
+  settings: () => ({ nonCommercial: config().sound?.nonCommercial === true }), brandsDir: () => brands.brandsDir() });
+assetRoutes(route, readBody, { assets, project, secrets: assetSecrets, onChanged: () => broadcast('assets', {}) });
+
+// E2 review bundles (server/share.js): a static folder (+ zip) people open without TakeLoop; their review-comments.json
+// comes back as notes labelled as external reviewer text. Bundles go where the film's export packs go.
+const shareDeps = {
+  notes: notesApi.list, versions: notesApi.versions, metaDir: notesApi.vhDir,
+  parentDir: async p => { const r = p.path ? sessionRootOf(p.path, config().roots) : null; return r ? path.join(r, '_exports') : outputsDir(); },
+  addNote: async (p, body) => { const n = await notesApi.add(p, body); notesApi.noteChanged(p, n, { by: 'reviewer' }); return n; },
+};
+const needFilm = id => { const p = project(id); if (!p) throw Object.assign(new Error('Project not found'), { code: 404 }); return p; };
+route('POST', '/api/project/:id/share', async (req, url, { id }) => {
+  const p = needFilm(id); if (p.group) throw Object.assign(new Error('A video group has no film folder to share from'), { code: 400 });
+  const b = await readBody(req);
+  return share.buildBundle(p, { version: b.version, zip: b.zip === true, endpoint: b.endpoint || null }, shareDeps);
+});
+route('GET', '/api/project/:id/shares', (req, url, { id }) => share.sharesOf(needFilm(id), notesApi.vhDir).slice().reverse());
+route('POST', '/api/project/:id/share/reveal', async (req, url, { id }) => {   // "Show folder": only a bundle this film wrote
+  const s = share.sharesOf(needFilm(id), notesApi.vhDir).at(-1); if (!s?.dir || !fs.existsSync(s.dir)) throw Object.assign(new Error('No review bundle for this film'), { code: 404 });
+  if (!process.env.TAKELOOP_NO_WINDOW) await reveal(s.dir);
+  return { ok: true, dir: s.dir };
+});
+// { text } (the file's content, from the page) or { file } (a path, from tl_share_import): a .json of at most 512 KB
+route('POST', '/api/project/:id/share/import', async (req, url, { id }) => {
+  const p = needFilm(id), b = await readBody(req);
+  let text = typeof b.text === 'string' ? b.text : null;
+  if (text == null && typeof b.file === 'string' && b.file) {
+    const f = path.resolve(b.file);
+    if (!/\.json$/i.test(f)) throw Object.assign(new Error('Give the review-comments.json file'), { code: 400 });
+    let st; try { st = fs.statSync(f); } catch { throw Object.assign(new Error('No such file: ' + b.file), { code: 404 }); }
+    if (!st.isFile() || st.size > share.LIMITS.fileBytes) throw Object.assign(new Error(`Not a review-comments.json (at most ${share.LIMITS.fileBytes / 1024} KB)`), { code: 400 });
+    text = fs.readFileSync(f, 'utf8');
+  }
+  if (text == null) throw Object.assign(new Error('import needs the file (text or file)'), { code: 400 });
+  const r = await share.importComments(p, text, shareDeps);
+  setNoteCounts(p.id, notesApi.list(p));
+  return r;
+});
+
+// E3 time and cost per film (server/film-stats.js): agent time from the activity reader's derived facts, render minutes
+// from finished jobs, disk use from the scan, assets / sounds / notes from the film's own files
+const filmStats = createFilmStats({ file: path.join(DATA_DIR, 'film-stats.json') });
+jobs.onJob(ev => { if (ev.type === 'done') filmStats.noteJob(ev.job); });
+// the film's files are read only when the 15 s cache has no answer; the CSV of every film lists the jobs once
+const statsOf = (p, fresh = false, jobList = null) => filmStats.stats(p, () => ({ jobs: jobList || jobs.list(), notes: p.group ? [] : notesApi.list(p), versions: p.group ? [] : notesApi.versions(p), metaDir: p.group ? null : notesApi.vhDir, brand: p.group ? null : filmBrandName(readMeta(projectMetaPath(p), {})) }), { fresh });
+const sendCsv = (res, name, text) => { res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'no-store' }); res.end('\uFEFF' + text); };
+const csvName = s => String(s || 'film').replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'film';
+route('GET', '/api/project/:id/stats', (req, url, { id }) => statsOf(needFilm(id), url.searchParams.get('fresh') === '1'));
+route('GET', '/api/project/:id/stats.csv', (req, url, { id }, res) => { const p = needFilm(id); sendCsv(res, `${csvName(p.title || p.name)}-time-and-cost.csv`, toCsv([statsOf(p)])); });
+route('GET', '/api/stats.csv', (req, url, params, res) => { sendCsv(res, 'films-time-and-cost.csv', (() => { const jl = jobs.list(); return toCsv(index().projects.filter(p => !p.group && p.path).map(p => statsOf(p, false, jl))); })()); });
+
+// C4 style memory (server/style-memory.js): closed notes → <workspace>/style-memory.json → STYLE.md (general + per brand)
+const styleMemory = createStyleMemory({ file: () => path.join(baseDir(), 'style-memory.json'), styleDir: () => path.join(baseDir(), 'style'), enabled: () => config().styleMemory !== false });
+notesApi.onClosed((p, list) => { styleMemory.record(p, list, p.group || !p.path ? null : filmBrandName(readMeta(projectMetaPath(p), {}))); });
+route('GET', '/api/style-memory', () => ({ enabled: config().styleMemory !== false, lines: styleMemory.list(), file: path.join(baseDir(), 'style-memory.json'), style: styleMemory.styleText(null, 20000) }));
+route('GET', '/api/style-memory/style', (req, url) => { const b = (url.searchParams.get('brand') || '').trim().toLowerCase(); return { enabled: config().styleMemory !== false, ...styleMemory.styleText(/^[a-z0-9][a-z0-9-]{0,47}$/.test(b) ? b : null) }; });
+route('POST', '/api/style-memory/line/:lid', async (req, url, { lid }) => styleMemory.update(lid, (await readBody(req)).text));
+route('POST', '/api/style-memory/line/:lid/delete', (req, url, { lid }) => styleMemory.remove(lid));
+route('POST', '/api/style-memory/rebuild', () => styleMemory.rebuild());
 jobs.routes(route, readBody);
 media.routes(route, allowedFile);
 media.onProxy(ev => broadcast('proxy', ev));

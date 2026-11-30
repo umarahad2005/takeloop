@@ -18,85 +18,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import net from 'node:net';
 import dns from 'node:dns';
 import { isInside } from './util.js';
+import { LICENCES, licenceAllowed, OWN_LICENCES, licenceUsable, normLicence, licenceParam, attributionText, readCapped, clean, okUrl, okDownloadUrl, blockedIp, privateHost, safeDownload, USER_AGENT } from './licences.js';
+// the licence helpers live in server/licences.js (shared with the asset library); re-exported under their old names
+export { LICENCES, licenceAllowed, OWN_LICENCES, licenceUsable, normLicence, licenceParam, attributionText, readCapped, okDownloadUrl, blockedIp, privateHost, USER_AGENT };
 
 export const AUDIO_RE = /\.(wav|mp3|m4a|ogg|flac|aac)$/i;
 export const OPENVERSE_API = 'https://api.openverse.org/v1/audio/';
-export const USER_AGENT = 'TakeLoop/0.1 (open-source local video review tool)';
 const MAX_DOWNLOAD = 60 * 1024 * 1024;
 const CACHE_TTL = 7 * 24 * 3600e3;
 const MIN_GAP_MS = 1500;   // at most one Openverse request every 1.5 s (anonymous use is rate-limited)
+const SOUND_TYPE = /^(audio\/|application\/(octet-stream|ogg|x-flac)$|binary\/octet-stream$|video\/(ogg|mp4)$)/;
 
-// ---------- licences
-// Openverse licence codes → what they allow. commercial: may be used in a commercial film; attribution: credit needed
-export const LICENCES = {
-  cc0: { label: 'CC0', commercial: true, attribution: false, url: 'https://creativecommons.org/publicdomain/zero/1.0/' },
-  pdm: { label: 'Public Domain Mark', commercial: true, attribution: false, url: 'https://creativecommons.org/publicdomain/mark/1.0/' },
-  by: { label: 'CC BY', commercial: true, attribution: true },
-  'by-sa': { label: 'CC BY-SA', commercial: true, attribution: true },
-  'by-nc': { label: 'CC BY-NC', commercial: false, attribution: true },
-  'by-nd': { label: 'CC BY-ND', commercial: true, attribution: true, noDerivatives: true },
-  'by-nc-sa': { label: 'CC BY-NC-SA', commercial: false, attribution: true },
-  'by-nc-nd': { label: 'CC BY-NC-ND', commercial: false, attribution: true, noDerivatives: true },
-  'sampling+': { label: 'Sampling+', commercial: false, attribution: true },
-  'nc-sampling+': { label: 'NC Sampling+', commercial: false, attribution: true },
-};
-// may a film use it? NC and ND (a film is a derivative work) need the non-commercial switch
-export const licenceAllowed = (code, nonCommercial = false) => { const l = LICENCES[String(code || '').toLowerCase()]; if (!l) return false; return nonCommercial || (l.commercial && !l.noDerivatives); };
-// the user's own sounds: no licence written down (a local folder without one, the sound folder, the ready-made effects)
-export const OWN_LICENCES = ['own', 'local', 'made-here'];
-// may a sound with this (normalised) licence be used now? No licence = the user's own; a licence text TakeLoop does not
-// recognise is allowed only in a non-commercial project (it could be an NC or ND licence written another way)
-export function licenceUsable(code, nonCommercial = false) {
-  if (!code || OWN_LICENCES.includes(code)) return true;
-  if (LICENCES[code]) return licenceAllowed(code, nonCommercial);
-  return !!nonCommercial;
-}
-// a licence as people write it ("CC BY-NC 4.0", "Attribution-NonCommercial", "CC0 1.0", "by-sa") → { code, version }:
-// code is a LICENCES key when recognised, else the cleaned text (licenceUsable then treats it as unknown)
-export function normLicence(v) {
-  const raw = String(v ?? '').trim();
-  if (!raw) return { code: null, version: null };
-  let s = raw.toLowerCase().replace(/[_‐-―]+/g, '-').replace(/\s+/g, ' ').trim();
-  if (LICENCES[s] || OWN_LICENCES.includes(s)) return { code: s, version: null };
-  const unknown = () => ({ code: clean(raw, 40).toLowerCase(), version: null });
-  let version = null;
-  s = s.replace(/\b(international|unported|generic)\b/g, '').replace(/[()]/g, ' ').replace(/^[-\s]+|[-\s]+$/g, '');
-  const vm = /(?:^|[\s-])v?(\d(?:\.\d)?)$/.exec(s);
-  if (vm) { version = vm[1]; s = s.slice(0, vm.index).trim(); }
-  s = s.replace(/^creative ?commons\b/, '').replace(/licen[cs]e/g, '').replace(/^[-\s]+|[-\s]+$/g, '');
-  const flat = s.replace(/[\s-]+/g, '');
-  if (/^(cc)?(0|zero)$/.test(flat) || /^(public ?domain ?dedication|cc ?zero)$/.test(s)) return { code: 'cc0', version };
-  if (/^(pdm|pd|public ?domain( ?mark)?)$/.test(s)) return { code: 'pdm', version: null };
-  s = s.replace(/^cc\b[-\s]*/, '');
-  if (LICENCES[s]) return { code: s, version };
-  // the long names: attribution, non-commercial, no derivatives, share-alike (any order, any separator)
-  const t = ' ' + s.replace(/[\s,/+&-]+/g, ' ') + ' ';
-  const has = re => re.test(t), parts = [];
-  if (has(/ (by|attribution) /)) parts.push('by');
-  if (has(/ (nc|noncommercial|non ?commercial) /)) parts.push('nc');
-  if (has(/ (nd|noderivatives|noderivs|no ?derivatives|no ?derivs|no ?derivative ?works) /)) parts.push('nd');
-  else if (has(/ (sa|sharealike|share ?alike) /)) parts.push('sa');
-  const left = t.replace(/ (by|attribution|nc|noncommercial|non|commercial|nd|noderivatives|noderivs|no|derivatives|derivs|derivative|works|sa|sharealike|share|alike|cc) /g, ' ').replace(/ (by|attribution|nc|noncommercial|non|commercial|nd|noderivatives|noderivs|no|derivatives|derivs|derivative|works|sa|sharealike|share|alike|cc) /g, ' ').trim();
-  if (parts[0] === 'by' && !left && LICENCES[parts.join('-')]) return { code: parts.join('-'), version };
-  return unknown();
-}
-// the licence filter asked for → Openverse's license parameter
-export function licenceParam(license = 'cc0', nonCommercial = false) {
-  const want = String(license || 'cc0').toLowerCase();
-  const sets = { cc0: ['cc0'], pd: ['cc0', 'pdm'], by: ['cc0', 'pdm', 'by', 'by-sa'], any: Object.keys(LICENCES) };
-  const list = (sets[want] || [want]).filter(c => LICENCES[c] && licenceAllowed(c, nonCommercial));
-  return list.length ? list : ['cc0'];
-}
-// the credit line for a record (CC's recommended TASL: title, author, source, licence)
-export function attributionText(r) {
-  const l = LICENCES[r.licence] || null;
-  if (!l && OWN_LICENCES.includes(r.licence)) return null;
-  const lic = l ? `${l.label}${r.licenceVersion && !['cc0', 'pdm'].includes(r.licence) ? ' ' + r.licenceVersion : ''}` : (r.licence || 'licence unknown');
-  return `"${r.title || 'Untitled'}" by ${r.creator || 'unknown'}${r.provider ? ` (${r.provider})` : ''}, ${lic}${r.url ? ' – ' + r.url : ''}`;
-}
 
 // ---------- paths
 // Windows and (by default) macOS name files without regard to case, so a licence record is found whatever case a path
@@ -143,54 +77,12 @@ export function relUnder(f, dir) {
   return outside(r) ? null : r.split(sep).join('/');
 }
 
-// ---------- small helpers
-// a response body read with a running byte count: past `max` the request is aborted (a body with no or a false
-// Content-Length never fills memory)
-export async function readCapped(r, max, ac = null) {
-  const big = () => Object.assign(new Error(`The sound file is larger than ${Math.round(max / 1048576)} MB`), { code: 413 });
-  const reader = r.body?.getReader?.();
-  if (!reader) { const b = Buffer.from(await r.arrayBuffer()); if (b.length > max) throw big(); return b; }
-  const parts = []; let n = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    n += value.byteLength;
-    if (n > max) { try { ac?.abort(); } catch { } try { await reader.cancel(); } catch { } throw big(); }
-    parts.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
-  }
-  return Buffer.concat(parts, n);
-}
 // the first bytes of an audio file: ID3 / MPEG or ADTS frame sync, RIFF WAVE, Ogg, FLAC, MP4 (ftyp). A web page, a
 // playlist (#EXTM3U, ffconcat) or anything else is never saved as a sound for ffmpeg to read
 export function audioMagic(b) {
   if (!b || b.length < 12) return false;
   const s = (i, t) => b.toString('latin1', i, i + t.length) === t;
   return s(0, 'ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) || (s(0, 'RIFF') && s(8, 'WAVE')) || s(0, 'OggS') || s(0, 'fLaC') || s(4, 'ftyp');
-}
-const clean = (v, n = 200) => String(v ?? '').replace(/[\u0000-\u001f\u007f‪-‮⁦-⁩]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);
-// a link shown with a sound (landing page, creator, licence): http(s) and not a local name
-const okUrl = u => { try { const x = new URL(String(u)); return ['http:', 'https:'].includes(x.protocol) && !privateHost(x.hostname) ? x.href : null; } catch { return null; } };
-// a file TakeLoop downloads: https only, no credentials, never a local name or address (each redirect hop is checked
-// again and its host resolved first: hostSafe)
-export const okDownloadUrl = u => { try { const x = new URL(String(u)); return x.protocol === 'https:' && !x.username && !x.password && !privateHost(x.hostname) ? x.href : null; } catch { return null; } };
-// addresses a download must never reach: this computer, the local network, link-local, CGNAT, documentation, multicast /
-// reserved, and the IPv6 forms that carry an IPv4 address (mapped, compatible, NAT64, 6to4, Teredo)
-// two lists: a BlockList also matches an IPv4 address against IPv4-mapped IPv6 rules, so ::ffff:0:0/96 would block all of IPv4
-const BLOCKED4 = new net.BlockList(), BLOCKED6 = new net.BlockList();
-for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]]) BLOCKED4.addSubnet(a, n, 'ipv4');
-for (const [a, n] of [['::', 96], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]]) BLOCKED6.addSubnet(a, n, 'ipv6');
-export function blockedIp(addr) {
-  const a = String(addr || '').replace(/^\[|\]$/g, '').replace(/%.*$/, ''), fam = net.isIP(a);
-  if (!fam) return true;
-  try { return fam === 4 ? BLOCKED4.check(a, 'ipv4') : BLOCKED6.check(a, 'ipv6'); } catch { return true; }
-}
-// a download never goes to this computer or the local network (a crafted result must not reach the hub or a router)
-export function privateHost(host) {
-  const h = String(host || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h || h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal') || h.endsWith('.home.arpa')) return true;
-  if (net.isIP(h)) return blockedIp(h);
-  if (/^[\d.]+$/.test(h) || /^0x/i.test(h)) return true;   // numeric forms that are not a plain address: refused, not guessed
-  return false;
 }
 export const slug = s => clean(s, 80).toLowerCase().normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'sound';
 const words = s => String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -363,17 +255,6 @@ export function createSoundSources({
   }
   const indexById = () => { const out = new Map(); for (const [rel, r] of Object.entries(readLicences().items)) if (r?.id) out.set(r.id, path.join(soundsDir(), rel)); return out; };
   const downloadedFile = id => { const f = indexById().get(id); return f && fs.existsSync(f) ? f : null; };
-  // the host of a download hop resolved before it is asked: every address must be public (a DNS name that points at
-  // this computer or the local network is refused). The request itself resolves again, so a name that changes its
-  // answer between the two lookups is not fully excluded; the https-only rule and the audio check below still apply.
-  async function hostSafe(host) {
-    const h = String(host || '').replace(/^\[|\]$/g, '');
-    if (privateHost(h)) return false;
-    if (net.isIP(h)) return !blockedIp(h);
-    let addrs; try { addrs = await lookup(h, { all: true, verbatim: true }); } catch { return false; }
-    const list = (Array.isArray(addrs) ? addrs : [addrs]).map(a => (typeof a === 'string' ? a : a?.address)).filter(Boolean);
-    return list.length > 0 && list.every(a => !blockedIp(a));
-  }
   async function ovFetch(item) {
     const ns = S().nonCommercial;
     if (!okOvId(item.id)) throw Object.assign(new Error(`Unknown Openverse sound ${item.id}: search for it first (tl_sound search)`), { code: 404 });
@@ -391,32 +272,8 @@ export function createSoundSources({
     if (path.dirname(path.resolve(file)) !== path.resolve(downloadsDir())) throw Object.assign(new Error('Unusable sound id'), { code: 400 });
     const prev = licenceOf(file);
     if (prev?.id && prev.id !== it.id) throw Object.assign(new Error(`${path.basename(file)} already holds another sound (${prev.id}): not overwritten`), { code: 409 });
-    // one timer for the whole download (headers and body); redirects followed by hand (at most 5), each hop https and
-    // its host resolved to public addresses before it is asked
-    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), downloadTimeoutMs);
-    let buf;
-    try {
-      let r, at = url;
-      for (let hop = 0; ; hop++) {
-        if (!(await hostSafe(new URL(at).hostname))) throw Object.assign(new Error('The download points to a local or unusable address: refused'), { code: 400 });
-        r = await fetchFn(at, { headers: { 'User-Agent': USER_AGENT }, redirect: 'manual', signal: ac.signal });
-        if (!(r.status >= 300 && r.status < 400)) break;
-        const next = r.headers?.get?.('location');
-        let abs = null; try { abs = next ? new URL(next, at).href : null; } catch { }
-        try { await r.body?.cancel?.(); } catch { }
-        if (!abs || !okDownloadUrl(abs)) throw Object.assign(new Error('The download was redirected to a local or unusable address: refused'), { code: 400 });
-        if (hop >= 5) throw Object.assign(new Error('Too many redirects'), { code: 502 });
-        at = abs;
-      }
-      if (!r.ok) throw Object.assign(new Error(`The download answered ${r.status}`), { code: 502 });
-      const type = String(r.headers?.get?.('content-type') || '').toLowerCase().split(';')[0].trim();
-      if (type && !/^(audio\/|application\/(octet-stream|ogg|x-flac)$|binary\/octet-stream$|video\/(ogg|mp4)$)/.test(type)) throw Object.assign(new Error(`The download is not a sound file (${clean(type, 40)})`), { code: 415 });
-      const len = +r.headers?.get?.('content-length') || 0;
-      if (len > MAX_DOWNLOAD) throw Object.assign(new Error('The sound file is larger than 60 MB'), { code: 413 });
-      buf = await readCapped(r, MAX_DOWNLOAD, ac);
-    } finally { clearTimeout(timer); }
-    if (buf.length < 64) throw Object.assign(new Error('The download is empty'), { code: 502 });
-    if (!audioMagic(buf)) throw Object.assign(new Error('The download is not a sound file (no audio signature)'), { code: 415 });
+    const buf = await safeDownload(url, { fetch: fetchFn, lookup, max: MAX_DOWNLOAD, timeoutMs: downloadTimeoutMs, what: 'sound file', magic: audioMagic,
+      typeOk: type => SOUND_TYPE.test(type) });
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file + '.part', buf); fs.renameSync(file + '.part', file);
     const record = saveLicence(file, { source: 'openverse', id: it.id, title: it.title, url: it.url, fileUrl: url, creator: it.creator, creatorUrl: it.creatorUrl, licence: it.licence,
