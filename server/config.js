@@ -103,6 +103,8 @@ export const DEFAULTS = (base = baseDir()) => ({
   // sound (server/sound-sources.js, autosfx.js, soundmix.js): the local sound folders the Sounds page searches, whether
   // NC/ND licences may show (a non-commercial project), the default sound preset (a brand's sound.preset comes first)
   sound: { ...SOUND_DEFAULTS, localFolders: [] },
+  // style memory (server/style-memory.js): closed notes → <workspace>/style-memory.json and STYLE.md; false = nothing recorded
+  styleMemory: true,
 });
 function firstRoots() {
   const films = defaultFilmsDir();
@@ -142,6 +144,7 @@ function normalise(c, port) {
   c.voice = voiceSettings(c.voice);
   c.sound = soundSettings(c.sound);
   c.autoCleanPrompt = c.autoCleanPrompt !== false;
+  c.styleMemory = c.styleMemory !== false;
   const u = c.updates && typeof c.updates === 'object' && !Array.isArray(c.updates) ? c.updates : {};
   c.updates = { check: u.check !== false, auto: u.auto === true };   // server/updates.js
   c.chunkDays = Number.isFinite(+c.chunkDays) && +c.chunkDays >= 1 ? Math.min(365, Math.round(+c.chunkDays)) : 7;

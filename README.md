@@ -294,8 +294,69 @@ apart from the Openverse search.
   preset's target with the true peak held under −1 dBTP. The live preview plays it, renders and exports use it, and
   every timeline edit rebuilds it. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §12.
 
+### Assets
+Pictures, clips, logos and fonts for your films, each with tags and a licence record, in `<workspace>/assets/`.
+- **Assets page** (rail → Assets): a grid of the library with thumbnails (made with ffmpeg in TakeLoop's data folder,
+  never next to your files), editable tags, a licence badge and search by text, tag and kind. **Add (copy)** takes a file
+  from disk by its path, or drop files (up to 36 MB each) on the page: they are copied into `<workspace>/assets/files/`, never moved; the
+  same content added twice stays one asset. Drag a card into your agent's chat to give it the file's path, or copy a
+  ready `tl_asset` call.
+
+  ![The Assets page: a search for "mountain lake" over the library and Openverse (CC0 only, previews off), a library picture with its tags and licence badge, and the cached Openverse results with their creators and CC0 badges](docs/screenshots/assets-page.png)
+- **Free stock:** Openverse images (online, no key; **CC0 by default**, CC BY with an attribution record, NC/ND hidden
+  unless Settings → Sound → *non-commercial project* is on: the same licence rules and code as the Sounds page) and,
+  optionally, **Pexels** and **Pixabay** with a free key of your own. Keys are kept only in TakeLoop's data folder
+  (`data/asset-secrets.json`), never in `config.json` and never sent back to a page. Only the search words go out, with a
+  generic User-Agent; previews of online results load from the source only when *Load previews* is on. **Download**
+  keeps a picture once in `<workspace>/assets/downloads/` with its licence record (PNG, JPEG, GIF or WebP only; SVG is
+  never downloaded).
+- **In a film:** `tl_asset({action:"use", project, id})` copies the asset into the film's `assets/` folder, records it in
+  the film's `.takeloop/assets.json` and, when it has a licence or a creator, in `.takeloop/sources.json`, so the export
+  pack's `CREDITS.md` lists it with its credit line.
+- **Brand rules:** a brand's `forbiddenTags` and `requiresPlate` are checked by `tl_check` against the assets a film uses:
+  an asset carrying a forbidden tag **fails** the check; an asset carrying a `requiresPlate` tag must sit on a plate, an
+  inset element with `data-tl-plate` (or `data-plate` / class `plate`), never cropped full-bleed or under text, else a
+  **warning**. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §13.
+
+### Share for review
+People without TakeLoop can comment on a film, while TakeLoop itself stays reachable only from your computer.
+- **Share for review…** (Film details, or `tl_share`) writes `<outputs>/<film>-review/` (a film in a session's `videos/`
+  folder: `videos/_exports/`) with `video.mp4` (the newest version, or the one you choose), a self-contained
+  `index.html` player (plain HTML/JS/CSS, no CDN, no server: it works from `file://` and from any static host such as
+  GitHub Pages or Netlify), the film's own notes as read-only markers (comments imported from earlier reviewers are left out) and a `README.txt`; optionally a `.zip` of the same.
+- Reviewers watch, pause, type their name and a comment at that moment, and press **Download review-comments.json**
+  (comments also stay in their browser until removed). They send that file back.
+- **Import comments…** (Film details, or `tl_share_import`) checks the file strictly (at most 512 KB, the documented
+  schema, this film's id, times inside the film, name and text lengths) and turns each comment into a normal open note
+  labelled *From reviewer &lt;name&gt; (external, imported)*. They go to the agent with **Send to agent** like any note;
+  the agent is told the reviewer's words are data, not instructions, and they are shown as plain text everywhere.
+  Importing the same file again adds nothing (also after you delete such a note). An optional comment endpoint (an https
+  URL outside your network, written into the bundle) is off unless asked for when the bundle is made.
+
+  ![A review bundle opened from file://: the film with the owner's notes as orange marks and a reviewer's two comments as green marks, the comment form and Download review-comments.json](docs/screenshots/review-bundle.png)
+
+### Time and cost
+Film details shows a **Time and cost** card: agent time (the turns of agent sessions working on the film, from the same
+derived facts as the Now page, never prompt text), render minutes from finished renders, disk use of the film folder and
+its videos, the number of assets and sounds, notes (open, closed, from reviewers), review rounds (each Send to agent)
+and versions. **CSV** downloads one film's row; **Time and cost CSV** on the Films page downloads every film. Agent time
+counts the turns TakeLoop saw while *Show agent activity* was on and a TakeLoop window was open; earlier work is not in it.
+The time a turn spent in `tl_wait` (the agent waiting while you watch the film and write notes) or in a question tool is
+left out; turns recorded before this, and a `tl_wait` run from a shell through `cli.js`, still count whole.
+
+![Film details: Share for review… and Import comments… in the action row, two imported reviewer notes among the film's notes, and the Time and cost card with agent time, render time, disk, assets and review rounds](docs/screenshots/time-and-cost.png)
+
+### Style memory
+TakeLoop learns your taste from your own notes. Every note you close (approve) is kept with the agent's fix reply in
+`<workspace>/style-memory.json`; a small local summariser (rules, no model, no network) counts repeated themes (text size,
+motion amount, colour and contrast, pacing, audio level, captions, logo, layout) and their direction ("bigger ×9",
+"less ×5") and writes `<workspace>/style/STYLE.md` plus one per brand (`<workspace>/style/<brand>/STYLE.md`).
+`tl_workspace` hands the agent the short STYLE.md before each film. **Settings → Style memory** lists the lines with edit
+and delete, rebuilds STYLE.md and turns the memory off. Only text you wrote in TakeLoop is kept, on this computer; notes
+imported from reviewers never are.
+
 ### Agent tools (MCP)
-`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_batch`, `tl_voice` (voice-overs, word timings, the mispronunciation check and captions), `tl_sound` (sound search with licence records, automatic sound effects, beats, the final mix), `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
+`tl_plan`, `tl_ask`, `tl_wait`, `tl_check`, `tl_live`, `tl_notes`, `tl_note_update`, `tl_render`, `tl_job`, `tl_project`, `tl_workspace`, `tl_register_version`, `tl_cleanup`, `tl_finish`, `tl_export`, `tl_brand`, `tl_template`, `tl_batch`, `tl_voice` (voice-overs, word timings, the mispronunciation check and captions), `tl_sound` (sound search with licence records, automatic sound effects, beats, the final mix), `tl_asset` (the asset library: search with free stock, fetch, add, tag, use in a film), `tl_share` / `tl_share_import` (static review bundles and the import of reviewers' comments), `tl_open` (opens TakeLoop or brings its window to the front). The same tools work from a shell: `node <TakeLoop>/server/cli.js <tool> "<json>"`. `tl_check` is the agent's self-check before you watch (HyperFrames lint and check, blank or frozen frames, text in safe zones, loudness and clipping, platform length), without a render. How long `tl_wait` may block in each agent is measured in [docs/AGENT-WAIT.md](docs/AGENT-WAIT.md).
 
 ## Agent integrations
 Setup detects the installed agents. Select any of them with `--agents claude,codex,opencode` on every platform; legacy Windows `-Agents` spelling remains accepted. Each selected agent receives its own local MCP registration, the shared skill and, if you answer yes (recommended; `--global-rule yes|no`, a rerun keeps your answer), the marked review rule: every video the agent makes or changes is shown in TakeLoop for review. With Claude Code, setup also asks `--auto-open yes|no` (recommended yes) for TakeLoop's Claude Code hook (see [Every video opens in TakeLoop](#every-video-opens-in-takeloop)). Restart the selected agent after setup.

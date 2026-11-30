@@ -16,6 +16,9 @@ import { skillsPage } from './skills.js';
 import { dictationSection } from './dictate-settings.js';
 import { voiceSection } from './voice-settings.js';
 import { soundSection } from './sound-settings.js';
+import { styleMemorySection } from './style-memory-settings.js';
+import { assetsPage } from './assets.js';
+import { openShareDialog, importComments, timeCostCard } from './share.js';
 import { soundsPage } from './sounds.js';
 import { typingIn, navigationHeld, navigateDecision } from './nav-hold.js';
 import { brandsPage } from './brands.js';
@@ -194,7 +197,7 @@ function updateLive() {
 }
 
 // ---------- router
-const pages = { now: nowPage, skills: skillsPage, brands: brandsPage, sounds: soundsPage, templates: templatesPage, batches: batchesPage, files: filesPage, plan: planPage, outputs: outputsPage, projects: projectsPage, p: projectPage, review: reviewPage, renders: rendersPage, disk: diskPage, settings: settingsPage };
+const pages = { now: nowPage, skills: skillsPage, brands: brandsPage, sounds: soundsPage, assets: assetsPage, templates: templatesPage, batches: batchesPage, files: filesPage, plan: planPage, outputs: outputsPage, projects: projectsPage, p: projectPage, review: reviewPage, renders: rendersPage, disk: diskPage, settings: settingsPage };
 let cleanup = null, renderGen = 0;
 async function render() {
   await agentReady;
@@ -266,6 +269,7 @@ async function projectsPage(page) {
   const search = h('label', { class: 'search', title: 'Search by name or folder' }, icon('search'),
     h('input', { type: 'search', placeholder: 'Search films', value: state.q, oninput: e => { state.q = e.target.value; draw(); } }));
   page.append(h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Films'), sub), h('span', { class: 'spacer' }), search,
+    h('a', { class: 'btn ghost', href: '/api/stats.csv', download: '', title: 'Time and cost of every film (agent time, render minutes, disk, assets, sounds, review rounds) as a CSV file' }, ic('down', 'Time and cost CSV')),
     h('button', { title: 'Look for new and changed films in the watched folders', onclick: async () => { markUserScan(); await api('/api/scan', { method: 'POST' }); toast('Scan started…'); } }, ic('refresh', 'Rescan'))));
   const data = await api('/api/projects');
   const ps = data.projects;
@@ -408,6 +412,8 @@ async function projectPage(page, id) {
         latest ? h('button', { class: 'primary', title: 'Watch the latest video and leave notes', onclick: () => location.hash = `#/review/${id}/${encodeURIComponent(latest.rel)}` }, ic('eye', 'Review latest video')) : null,
         h('button', { title: p.path, onclick: () => openFolder(id) }, ic('folder', 'Open folder')),
         latest || p.outputs.some(o => o.role === 'final' || o.role === 'web') ? h('button', { title: 'One MP4 per platform, cover, captions, caption.md and credits in the outputs folder', onclick: () => import('./export.js').then(m => m.openExportDialog(p)).catch(e => toast('Could not open the export: ' + e.message, true)) }, ic('upload', 'Export…')) : null,
+        p.group || !p.outputs.some(o => ['final', 'web'].includes(o.role) && /\.mp4$/i.test(o.rel)) ? null : h('button', { title: 'A folder (or zip) with the video, a player and the notes that people without TakeLoop open to leave time-stamped comments', onclick: () => openShareDialog(p) }, ic('send', 'Share for review…')),
+        p.group ? null : h('button', { title: 'Turn a review-comments.json a reviewer sent back into notes', onclick: () => importComments(p, () => render()) }, ic('note', 'Import comments…')),
         p.group || p.rootType === 'media' || p.studio ? null : h('button', { 'data-clean': '1', title: 'The film is done: review what it no longer needs and tidy its folder', onclick: () => openFinishDialog(id, { after: () => render() }) }, ic('broom', 'Finish film…')),
         h('button', { title: 'Measure this film again', onclick: async () => { await api(`/api/project/${id}/rescan`, { method: 'POST' }); render(); } }, ic('refresh', 'Rescan')),
         h('button', { class: 'ghost danger', title: `Remove from the list or send the folder to the ${trashName()}`, onclick: () => removeProject(p, () => { location.hash = '#/'; }) }, ic('trash', 'Remove…')))),
@@ -453,6 +459,7 @@ async function projectPage(page, id) {
   side.append(h('div', { class: 'panel' }, h('div', { class: 'fd-card-title' }, icon('box'), `Disk · ${GB(S.total)}`),
     h('div', { class: 'stack' }, DISK_PARTS.map(([k, , c]) => S[k] ? h('i', { style: { width: (100 * S[k] / S.total) + '%', background: c }, title: GB(S[k]) }) : null)),
     h('div', { class: 'legend' }, DISK_PARTS.filter(([k]) => S[k]).map(([k, t, c]) => h('span', {}, h('b', { style: { background: c } }), `${t} ${GB(S[k])}`)))));
+  if (!p.group) side.append(timeCostCard(p));   // E3 (ui/share.js)
 }
 
 // "Tidy up this project": what the films take vs what can go; the safe items and the deep ones the rules
@@ -920,6 +927,7 @@ async function settingsPage(page) {
   page.append(...dictationSection(c));   // Settings → Dictation (ui/dictate-settings.js)
   page.append(...voiceSection(c));       // Settings → Voice (ui/voice-settings.js)
   page.append(...soundSection(c));       // Settings → Sound (ui/sound-settings.js)
+  page.append(...styleMemorySection(c)); // Settings → Style memory (ui/style-memory-settings.js)
 
   page.append(h('h2', {}, 'Workspace'), h('div', { class: 'sub' }, 'The folder chosen in setup: the default home of every folder below (films, outputs, sounds, archive). Each folder can still be changed on its own here.'),
     h('div', { class: 'row', style: { marginTop: '6px' } }, h('span', { class: 'mono' }, c.workspace || '—')),

@@ -14,6 +14,7 @@ import { project, rescanProject } from './scan.js';
 import { guardState, guardTrack, guardUntrack } from './guard.js';
 import { ramHogsNow, ramNote } from './ramhogs.js';
 import { vhDir, list as listNotes, update as updateNote } from './notes.js';
+import { settleReply } from './style-memory.js';
 import { DATA_DIR, HUB_DIR, readJson, writeJson, run, TOOLS, now, pLimit, refersToHub, isInside } from './util.js';
 import { audioOf, quietFile } from './live.js';
 import { ensureMix as ensureHfMix, describeMix, isHfProject, clipTree as hfClipTree, MIX_REL, OTHER_MIXES } from './hfaudio.js';
@@ -529,7 +530,7 @@ async function register(p, job, file, vN, changedRanges, kind = 'final') {
   job.output = entry.file; job.outputPath = file; job.version = vN;
   markFixed(p, job.notes, entry.file, job.format, formats);
   // keepNotes: a version auto-open registered (server/autoopen.js) settles nothing
-  if (kind === 'final' && !job.keepNotes) settleNotes(p, entry.file, job.format, Date.parse(job.createdAt || '') || Date.now(), formats);
+  if (kind === 'final' && !job.keepNotes) settleNotes(p, entry.file, job.format, Date.parse(job.createdAt || '') || Date.now(), formats, job.notes);
 }
 // the notes a render was asked to fix get fixedIn; a note gets it only from a render of its own format (formats:"all"
 // hands every format's job the same notes)
@@ -544,11 +545,15 @@ function markFixed(p, ids, file, fmt, formats = formatsOf(p)) {
 // A real bug: v2's notes were fixed in v3 but nobody marked them, stayed "open", and the next request handed them
 // to Claude again together with v3's new notes. A new film version settles every note written before its render
 // started that is still open or with Claude: "fixed" (the user checks it in the tour, "Still there" reopens it).
-function settleNotes(p, file, fmt, startedAt, formats = formatsOf(p)) {
+function settleNotes(p, file, fmt, startedAt, formats = formatsOf(p), asked = []) {
+  const named = new Set((asked || []).map(String));   // the notes this version was made to fix
   for (const n of listNotes(p)) {
     if (!['open', 'claude'].includes(n.status) || n.file === file || (Date.parse(n.createdAt) || 0) >= startedAt) continue;
+    // an imported reviewer comment no agent has been sent stays as it is (unless this version was made to fix it): one
+    // an agent only listed with tl_notes ("claude", no sentAt) is not counted as fixed by an unrelated version either
+    if (n.external && !n.sentAt && !named.has(String(n.id))) continue;
     if (formats.length > 1 && !sameFormat(formats, n.format, fmt)) continue;   // a note on another format is not fixed by this render
-    try { updateNote(p, n.id, { status: 'fixed', fixedIn: file, reply: n.reply || `counted as fixed in ${file} (the note was written before this render)` }, 'takeloop'); } catch { }
+    try { updateNote(p, n.id, { status: 'fixed', fixedIn: file, reply: n.reply || settleReply(file) }, 'takeloop'); } catch { }
   }
 }
 
@@ -705,7 +710,7 @@ function sameFileVersion(p, file, b, want = null) {
   if (b.changedRanges && !entry.changedRanges) entry.changedRanges = b.changedRanges;
   const kind = b.kind || 'final';
   if (kind === 'final' && b.keepNotes !== true && entry.session?.via === 'auto-open') {
-    settleNotes(p, entry.file, fmt, Date.parse(entry.created) || Date.now(), formats);
+    settleNotes(p, entry.file, fmt, Date.parse(entry.created) || Date.now(), formats, entry.notes);
     entry.session = b.session || { ...entry.session, via: 'registered' };   // settled once: a third call settles nothing more
   }
   writeJson(vf, versions);

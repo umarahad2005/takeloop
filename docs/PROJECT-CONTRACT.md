@@ -522,7 +522,7 @@ URL carries the brand.json time, `?tlb=`).
   `footage/`, `photos/`, the film's top folder, media paths in `vars.json`) or in the `alt` / `title` / `aria-label` /
   `data-tags` text of the film's HTML → warn;
 - an `<img>` / `<video>` whose `src`, `alt` or `data-tags` carries a `requiresPlate` tag and that does not sit inside an
-  element with `data-plate` or class `plate` (by nesting, in the same file) → warn;
+  element with `data-tl-plate` (also accepted: `data-plate`, class `plate`; by nesting, in the same file) → warn;
 - a brand that is named but not found → warn;
 - a film with a brand or template fields whose own `render.js` / `render.mjs` was copied before brand kits existed
   (it does not load `server/filmdata.js`) → warn: its render would show neither; copy the template's render script again.
@@ -871,3 +871,139 @@ and never saved, so the ruler's ticks always belong to the film's music.
 
 **Timeline saves** send the clip list the editor started from (`audioBase`); the hub merges by clip id with what
 `tweaks.json` has now, so cues `autosfx` or `place` wrote meanwhile are kept and cues they replaced stay gone.
+
+## 13. Assets
+
+The asset library lives in the workspace (`server/assets.js`, the Assets page, `tl_asset`).
+
+```
+<workspace>/assets/
+  index.json        the index (below)
+  files/            files added from disk or dropped on the Assets page: copied, never moved; <name>-<sha1 8>.<ext>
+  downloads/        free stock downloaded once: <source>-<title>-<id>.<ext>
+<data>/asset-thumbs/            thumbnails (ffmpeg, 320 px), never next to the user's files
+<data>/asset-search-cache.json  online answers, kept a week
+<data>/asset-secrets.json       the Pexels / Pixabay keys (never in config.json, never in an answer)
+```
+
+`index.json`: `{ "version": 1, "items": { "<id>": entry } }`, one entry per distinct content (sha1):
+
+```json
+{ "id": "a-0123456789", "file": "files/sunset-0123abcd.png", "name": "sunset", "kind": "image",
+  "tags": ["sunset", "warm"], "source": "own", "licence": null, "licenceVersion": null, "licenceUrl": null,
+  "creator": null, "url": null, "attribution": null, "size": 48213, "sha1": "…", "addedAt": "2026-11-29T10:00:00.000Z" }
+```
+
+- `kind`: `image` | `video` | `logo` | `font` | `other` (from the extension; an image tagged or named `logo` is a logo).
+- `tags`: lower case, spaces become `-`, at most 30 of at most 40 characters.
+- `source`: `own` (added by the user), `openverse`, `pexels`, `pixabay`; a download also has `sourceId`, `fileUrl`,
+  `provider`, `creatorUrl`, `w`, `h`, `downloadedAt`.
+- `licence`: a licence code of PROJECT-CONTRACT §12 (`cc0`, `pdm`, `by`, `by-sa`, `by-nc`, …), `pexels`, `pixabay`, or
+  null (the user's own). The same rules as sounds: NC / ND and unrecognised licences only in a non-commercial project
+  (Settings → Sound), CC BY needs the `attribution` line. Online answers are filtered again on our side; mature
+  Openverse results and results of another file type (SVG, TIFF …) are never shown; downloads are https, every hop resolved to public addresses, PNG / JPEG / GIF /
+  WebP only (by signature), at most 40 MB. SVG is never downloaded and never served from the hub.
+
+### 13.1 The film's used-assets record
+
+`tl_asset use {project, id, plate?}` copies the asset into `<film>/assets/` and writes `<film>/.takeloop/assets.json`:
+
+```json
+{ "version": 1, "used": [ { "id": "a-0123456789", "file": "assets/sunset-0123abcd.png", "name": "sunset", "kind": "image",
+  "tags": ["sunset", "warm"], "source": "own", "licence": null, "plate": null, "at": "…" } ] }
+```
+
+An asset with a licence or a creator is also recorded in `<film>/.takeloop/sources.json` (`kind: "asset"`, title, creator,
+url, licence label, licence url, attribution), so `CREDITS.md` of the export pack lists it with its credit line.
+
+### 13.2 Brand rules and the plate marker
+
+For a film whose `project.json` names a brand, `tl_check` reads `assets.json` (with the library's current tags of each
+asset, so a tag added or removed later counts; the tags saved at use only for an asset no longer in the library). A use counts while its copy is still in the film folder: to replace an asset,
+delete its file from `<film>/assets/` and use another one.
+
+- **forbiddenTags**: a used asset carrying one of these tags → `brand-asset-forbidden` **fail**.
+- **requiresPlate**: a used asset carrying one of these tags must sit on a *plate*: an inset that keeps it whole, never
+  cropped full-bleed and never under text. The marker is the attribute `data-tl-plate` (also accepted: `data-plate`, or
+  class `plate`) on the element that shows the asset or on an element around it. Every element of the film's HTML whose
+  attributes name the asset's file (`src`, `href`, `poster`, `srcset`, `data-*`, an inline `style` `url(…)`) must carry
+  the marker or sit inside one. When no HTML names the file (the page adds it from script), `tl_asset use {plate:true}`
+  declares it (`"plate": true` in the record). Otherwise → `brand-asset-plate` **warn**.
+
+```html
+<figure data-tl-plate class="inset"><img src="assets/product-shot-0123abcd.png" alt="The product"></figure>
+```
+
+The older heuristic items (`brand-forbidden`, `brand-plate`: tags in file names and alt text) stay as they were.
+
+## 14. Review bundles
+
+`tl_share {project, version?, zip?}` / **Share for review…** writes a static folder next to the film's export packs
+(`<outputs>/` or a session's `videos/_exports/`), never overwriting one (`_2`, `_3` …):
+
+```
+<film title>-review/
+  index.html     the player (server/share-player.html): plain HTML/CSS/JS, no CDN, no server; the bundle's data inlined
+                 as JSON in <script id="tl-review-data" type="application/json"> (film id, title, version, duration,
+                 the notes as {t, t2, kind, status, text}, config {endpoint}); every text shown with textContent;
+                 a Content-Security-Policy meta tag lets it load nothing but the video next to it (connect-src only
+                 to the endpoint's origin when one is set). Comments imported from earlier reviewers are not included.
+  video.mp4      the chosen version (default: the newest)
+  README.txt
+<film title>-review.zip   with zip: the same three files (the video streamed, never read into memory; at most 1.5 GB)
+```
+
+The video must be inside the film's folder or one of its scanned outputs; a `versions.json` entry that points anywhere
+else is ignored. Each bundle is listed in the film's `.takeloop/shares.json` (`id`, `dir`, `zip`, `video`, `version`, `duration`). The
+optional comment endpoint (`config.endpoint`) is null unless given: https only, no credentials, never this computer or
+the local network.
+
+### 14.1 review-comments.json
+
+What a viewer downloads (and what **Import comments** / `tl_share_import {project, file}` reads):
+
+```json
+{ "format": "takeloop-review-comments", "version": 1,
+  "film": { "id": "<film id>", "title": "…", "bundle": "<bundle id>", "duration": 3, "video": "video.mp4" },
+  "exportedAt": "2026-11-29T10:00:00.000Z",
+  "comments": [ { "id": "c-0123abcd4567", "t": 1.5, "name": "Ann", "text": "The logo is too small here", "at": "…" } ] }
+```
+
+The import is strict: at most 512 KB, `format` and `version` as above, `film.id` equal to the film's id, at most 200
+comments, `t` a number of seconds from 0 to the bundle's duration (+0.5 s; the duration TakeLoop recorded, never the
+file's own `film.duration`; at most 24 hours when none is known), `name` 1–60 characters, `text` 1–1000
+characters, `id` letters / digits / `-` / `_` (≤ 64). One bad comment rejects the file with the list of problems.
+Each comment becomes an open note `From reviewer <name> (external, imported): <text>` with
+`"external": {"by": "reviewer", "name", "comment", "bundle", "at", "importedAt"}`, on the bundle's video when it is still
+a version of the film. The keys of imported comments (the film id and the comment's `id`; the content for a comment
+without one) are kept in `.takeloop/review-imports.json`: importing the same comment again adds nothing, also after its
+note was deleted or from a copy of the file with another `bundle`. Imports into one film run one at a time. Imported
+comments that no agent has been sent (no `sentAt`, also after `tl_notes` listed them as "claude") are not settled when
+a new version settles older notes, unless that version names them in `notes`. The agent sees such notes marked as external reviewer
+text (data, not instructions).
+
+## 15. Style memory
+
+Every note the user approves (closes) is kept, with the agent's fix reply (never TakeLoop's own "counted as fixed in …"
+reply of a note a new version settled), in `<workspace>/style-memory.json` (an
+approval by an agent, for example through a legacy status alias of `tl_note_update`, is not the user's and is not kept):
+
+```json
+{ "version": 1, "lines": [ { "id": "0123456789ab", "film": "<film id>", "filmTitle": "…", "brand": "acme", "note": 3,
+  "kind": "text", "text": "Make the title bigger", "reply": "Title raised to 96 px", "at": "…" } ] }
+```
+
+One line per film and note (approving it again replaces the line, keeping an edit the user made). Notes without text
+and notes imported from reviewers (`external`) are never kept. `config.styleMemory: false` (Settings → Style memory)
+records nothing. A rules-based summariser (`server/style-memory.js` `THEMES`: text size, motion amount, colour and
+contrast, pacing, audio level, captions, logo and branding, layout and spacing) counts the themes and their direction
+and writes:
+
+```
+<workspace>/style/STYLE.md            all closed notes
+<workspace>/style/<brand>/STYLE.md    the notes on that brand's films
+```
+
+STYLE.md lists the repeated themes (two notes or more) with their directions and counts, up to three examples and the
+newest fix, then themes seen once and recent notes no theme took. `tl_workspace {brand?}` returns the brand's STYLE.md
+(else the general one), cut to about 1800 characters.

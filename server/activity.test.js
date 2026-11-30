@@ -328,3 +328,41 @@ test('the estimate uses only steps completed in the current turn', () => {
   // 2 steps in the 10 min since the plan was made: 5 min a step, 2 left = 10 min, all of it gone → never below 1 min
   assert.equal(deriveSession(todo, { now }).estimate.remainingSec, 60);
 });
+
+test('time inside tl_wait (the user reviewing) is reported per turn as waitSec, open or finished', () => {
+  const t0 = Date.now() - 60 * MIN, st = newState('claude', 'w');
+  claudeRecord(st, C.prompt(t0));
+  for (const r of call(t0 + MIN, 'Edit', { file_path: 'x.js' })) claudeRecord(st, r);
+  const w1 = crypto.randomUUID();
+  claudeRecord(st, C.tool(t0 + 2 * MIN, 'mcp__takeloop__tl_wait', { project: 'gears' }, w1));
+  let d = deriveSession(st, { now: t0 + 7 * MIN });
+  assert.equal(d.waitSec, 300, 'an open tl_wait counts up to now'); assert.equal(d.inWait, true);
+  claudeRecord(st, C.result(t0 + 12 * MIN, w1));
+  d = deriveSession(st, { now: t0 + 13 * MIN });
+  assert.equal(d.waitSec, 600); assert.equal(d.inWait, false);
+  const w2 = crypto.randomUUID();
+  claudeRecord(st, C.tool(t0 + 14 * MIN, 'tl_wait', {}, w2));   // the bare name (another client)
+  claudeRecord(st, C.result(t0 + 20 * MIN, w2));
+  claudeRecord(st, C.text(t0 + 21 * MIN, 'Done.'));
+  d = deriveSession(st, { now: t0 + 50 * MIN });
+  assert.equal(d.waitSec, 960); assert.equal(d.endedAt, t0 + 21 * MIN);
+  claudeRecord(st, C.prompt(t0 + 55 * MIN));   // a new turn starts from zero
+  assert.equal(deriveSession(st, { now: t0 + 56 * MIN }).waitSec, 0);
+  // Codex: the function call and its output
+  const cx = newState('codex', 'c');
+  codexRecord(cx, { type: 'event_msg', timestamp: iso(t0), payload: { type: 'user_message' } });
+  codexRecord(cx, { type: 'response_item', timestamp: iso(t0 + MIN), payload: { type: 'function_call', name: 'mcp__takeloop__tl_wait', arguments: '{}', call_id: 'k1' } });
+  codexRecord(cx, { type: 'response_item', timestamp: iso(t0 + 4 * MIN), payload: { type: 'function_call_output', call_id: 'k1' } });
+  assert.equal(deriveSession(cx, { now: t0 + 5 * MIN }).waitSec, 180);
+});
+
+test('the reader sessions carry waitSec (what E3 agent time subtracts)', async () => {
+  const { home, films, list } = fakeHome(), now = Date.now(), cwd = path.join(films, 'gears');
+  const w = crypto.randomUUID();
+  claudeSession(home, 'C--films-gears', 'sess-wait', [C.prompt(now - 30 * MIN, SECRET, { cwd }), ...call(now - 29 * MIN, 'Edit', { file_path: path.join(cwd, 'scenes', 'a.js') }, cwd),
+    C.tool(now - 28 * MIN, 'mcp__takeloop__tl_wait', { project: 'gears' }, w, 'tool_use', cwd), C.result(now - 8 * MIN, w, cwd), C.text(now - 7 * MIN, 'Fixed.'), C.stop(now - 7 * MIN)]);
+  const r = createActivityReader({ home, env: {}, now: () => now, films: () => list });
+  await r.poll();
+  const s = r.sessions().find(x => x.id === 'sess-wait');
+  assert.equal(s.waitSec, 1200); assert.equal(s.inWait, false); assert.equal(s.film.id, 'gearsid00001');
+});

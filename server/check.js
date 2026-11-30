@@ -523,7 +523,8 @@ async function runCheck0(p, { platform = null, format = null, onRebuilt = null }
   await audioChecks(p, info, items, bud, mixWhy);
   items.push(lengthItem(+info.dur || 0, info.durFrom, zctx.platform));
   // brand rules (forbiddenTags, requiresPlate) of the film's brand kit: a heuristic over its files, only for a film with a brand
-  try { const meta = readMeta(path.join(filmMetaDir(p.path), 'project.json'), {}); items.push(...brandCheckItems(p, meta, { brandsDir: path.join(baseDir(), 'brands') })); const rs = renderScriptItem(p, meta); if (rs) items.push(rs); } catch (e) { items.push(item('brand', 'skip', 'brand rules not checked: ' + (e?.message || e))); }
+  try { const meta = readMeta(path.join(filmMetaDir(p.path), 'project.json'), {}); let idx = null; const assetIndex = id => { if (!idx) { try { idx = JSON.parse(fs.readFileSync(path.join(baseDir(), 'assets', 'index.json'), 'utf8')).items || {}; } catch { idx = {}; } } return idx[id] || null; };
+    items.push(...brandCheckItems(p, meta, { brandsDir: path.join(baseDir(), 'brands'), metaDir: filmMetaDir(p.path), assetIndex })); const rs = renderScriptItem(p, meta); if (rs) items.push(rs); } catch (e) { items.push(item('brand', 'skip', 'brand rules not checked: ' + (e?.message || e))); }
   // the voice-over's mispronunciation check (tl_voice check): its saved result, never a new speech-to-text pass here
   try { const pr = pronunciationItem(p.path); if (pr) items.push(pr); } catch (e) { items.push(item('pronunciation', 'skip', 'voice-over check not read: ' + (e?.message || e))); }
   const pid = zctx.platform?.id || null;

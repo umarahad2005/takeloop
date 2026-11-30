@@ -156,7 +156,7 @@ export async function brandsPage(page, nameArg = null) {
         text('Sound preset', ['sound', 'preset'], draft.sound?.preset, { placeholder: 'e.g. calm' }))),
       h('div', { class: 'panel br-sec' }, h('h3', {}, 'Rules (checked by tl_check, heuristic)'), h('div', { class: 'br-grid' },
         list('Forbidden tags (never in asset names or alt text)', ['forbiddenTags'], draft.forbiddenTags),
-        list('Must sit in a plate (data-plate / class "plate")', ['requiresPlate'], draft.requiresPlate))),
+        list('Must sit in a plate (data-tl-plate)', ['requiresPlate'], draft.requiresPlate))),
       errBox,
       h('div', { class: 'br-actions' }, saveBtn, h('button', { class: 'ghost', onclick: () => drawView() }, 'Undo changes'), h('span', { class: 'dim', id: 'br-state' }, ''))));
     function changed() { const st = document.getElementById('br-state'); if (st) st.textContent = 'not saved'; clearTimeout(checkTimer); checkTimer = setTimeout(check, 300); }

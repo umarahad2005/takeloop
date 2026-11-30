@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Review</title>
+<!-- A TakeLoop review bundle (docs/PROJECT-CONTRACT.md "Review bundles"): a static page with no server and no CDN. It plays
+     video.mp4, shows the notes written in TakeLoop as read-only markers and lets a viewer add time-stamped comments, which
+     are saved in this browser and downloaded as review-comments.json for the film's owner to import. Every text is shown
+     as plain text. -->
+<style>
+:root{--bg:#f6f6f4;--panel:#fff;--ink:#1d1d1f;--dim:#6b6b70;--line:#dedede;--accent:#2f6fd6;--note:#d9822b;--mine:#2f9e5b;--err:#c0392b}
+@media (prefers-color-scheme: dark){:root{--bg:#141416;--panel:#1d1d21;--ink:#ececef;--dim:#9a9aa2;--line:#33333a;--accent:#6d9cff;--note:#f0a050;--mine:#5cc98a;--err:#ff7a6b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:16px;display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--dim);font-size:13px}
+.stage{background:#000;border-radius:10px;overflow:hidden;display:flex;justify-content:center}
+video{max-width:100%;max-height:72vh;display:block}
+.bar{position:relative;height:22px;margin:10px 0 4px;background:var(--panel);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.bar .head{position:absolute;top:0;bottom:0;width:2px;background:var(--accent)}
+.mk{position:absolute;top:3px;width:10px;height:14px;margin-left:-5px;border-radius:3px;border:0;padding:0;cursor:pointer}
+.mk.note{background:var(--note)}.mk.mine{background:var(--mine)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.panel h2{font-size:14px;margin:0 0 8px}
+.item{display:grid;grid-template-columns:52px 1fr auto;gap:8px;padding:6px 0;border-top:1px solid var(--line);align-items:start}
+.item:first-of-type{border-top:0}
+.t{font-variant-numeric:tabular-nums;color:var(--accent);background:none;border:0;padding:0;cursor:pointer;font:inherit;text-align:left}
+.txt{white-space:pre-wrap;overflow-wrap:anywhere}
+.who{font-size:12px;color:var(--dim)}
+label{display:block;font-size:13px;color:var(--dim);margin:6px 0 2px}
+input,textarea{width:100%;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
+textarea{min-height:70px;resize:vertical}
+button.b{font:inherit;padding:6px 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:inherit;cursor:pointer}
+button.b.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px}
+.x{background:none;border:0;color:var(--dim);cursor:pointer;font-size:16px}
+.msg{font-size:13px;margin-top:6px}.msg.err{color:var(--err)}
+.empty{color:var(--dim);font-size:13px}
+</style>
+</head>
+<body>
+<script id="tl-review-data" type="application/json">/*__TL_REVIEW_DATA__*/</script>
+<main>
+  <section>
+    <h1 id="title">Review</h1>
+    <div class="sub" id="meta"></div>
+    <div class="stage" style="margin-top:10px"><video id="video" src="video.mp4" controls playsinline preload="metadata"></video></div>
+    <div class="bar" id="bar" title="Click to jump; orange = notes from the film's owner, green = your comments"><div class="head" id="head"></div></div>
+    <div class="sub">Orange marks: notes already written by the film's owner (read only). Green marks: your comments.</div>
+  </section>
+  <aside>
+    <div class="panel">
+      <h2>Add a comment</h2>
+      <div class="sub">Pause where you want to comment, write it and press Add. The time is taken from the video.</div>
+      <label for="name">Your name</label><input id="name" maxlength="60" autocomplete="name">
+      <label for="text">Comment at <span id="at">0:00.0</span></label><textarea id="text" maxlength="1000"></textarea>
+      <div class="row"><button class="b primary" id="add" type="button">Add</button><span class="msg" id="addMsg"></span></div>
+    </div>
+    <div class="panel">
+      <h2>Your comments (<span id="mineCount">0</span>)</h2>
+      <div id="mine"></div>
+      <div class="row">
+        <button class="b primary" id="download" type="button">Download review-comments.json</button>
+        <button class="b" id="send" type="button" hidden>Send</button>
+      </div>
+      <div class="sub" style="margin-top:6px">Send the downloaded file back to the film's owner. Your comments are also kept in this browser until you remove them.</div>
+      <div class="msg" id="sendMsg"></div>
+    </div>
+    <div class="panel">
+      <h2>Notes from the film's owner (<span id="notesCount">0</span>)</h2>
+      <div id="notes"></div>
+    </div>
+  </aside>
+</main>
+<script>
+(function () {
+  'use strict';
+  var D = {};
+  try { D = JSON.parse(document.getElementById('tl-review-data').textContent) || {}; } catch (e) { D = {}; }
+  var film = D.film || {}, notes = Array.isArray(D.notes) ? D.notes : [], cfg = D.config || {};
+  var $ = function (id) { return document.getElementById(id); };
+  var video = $('video'), bar = $('bar');
+  var KEY = 'takeloop-review:' + String(D.bundle || 'bundle');
+  var store = {
+    get: function (k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { } }
+  };
+  var mine = (store.get(KEY) || []).filter(function (c) { return c && typeof c.text === 'string' && isFinite(c.t); });
+  var dur = function () { return isFinite(video.duration) && video.duration > 0 ? video.duration : (+film.duration || 0); };
+  var tc = function (s) { s = Math.round(Math.max(0, +s || 0) * 10) / 10; var m = Math.floor(s / 60), r = s - m * 60; return m + ':' + (r < 10 ? '0' : '') + r.toFixed(1); };
+  // every text node is made with textContent: nothing from the notes or the viewer is ever parsed as HTML
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = String(text); return e; }
+  document.title = 'Review: ' + String(film.title || 'film');
+  $('title').textContent = 'Review: ' + String(film.title || 'film');
+  $('meta').textContent = [film.version ? 'version ' + film.version : '', film.duration ? tc(film.duration) : '', D.createdAt ? 'shared ' + String(D.createdAt).slice(0, 10) : ''].filter(Boolean).join(' · ');
+  var nameIn = $('name'); nameIn.value = store.get('takeloop-review:name') || '';
+  nameIn.addEventListener('change', function () { store.set('takeloop-review:name', nameIn.value.trim().slice(0, 60)); });
+
+  function seek(t) { try { video.currentTime = Math.max(0, Math.min(dur() || t, t)); } catch (e) { } }
+  function markers() {
+    bar.querySelectorAll('.mk').forEach(function (m) { m.remove(); });
+    var d = dur(); if (!d) return;
+    notes.forEach(function (n) { var b = el('button', 'mk note'); b.type = 'button'; b.title = tc(n.t) + ' ' + String(n.text || '').slice(0, 80); b.style.left = (100 * Math.min(1, n.t / d)) + '%'; b.onclick = function (e) { e.stopPropagation(); seek(n.t); }; bar.append(b); });
+    mine.forEach(function (c) { var b = el('button', 'mk mine'); b.type = 'button'; b.title = tc(c.t) + ' ' + c.text.slice(0, 80); b.style.left = (100 * Math.min(1, c.t / d)) + '%'; b.onclick = function (e) { e.stopPropagation(); seek(c.t); }; bar.append(b); });
+  }
+  bar.addEventListener('click', function (e) { var r = bar.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * dur()); });
+  video.addEventListener('timeupdate', function () { var d = dur(); $('head').style.left = d ? (100 * video.currentTime / d) + '%' : '0'; $('at').textContent = tc(video.currentTime); });
+  video.addEventListener('loadedmetadata', markers);
+
+  function drawNotes() {
+    var box = $('notes'); box.textContent = ''; $('notesCount').textContent = notes.length;
+    if (!notes.length) box.append(el('div', 'empty', 'No notes.'));
+    notes.forEach(function (n) {
+      var row = el('div', 'item'), t = el('button', 't', tc(n.t)); t.type = 'button'; t.onclick = function () { seek(n.t); };
+      var body = el('div'); body.append(el('div', 'txt', n.text || '(a drawing on the frame)'), el('div', 'who', [n.status, n.kind].filter(Boolean).join(' · ')));
+      row.append(t, body, el('span')); box.append(row);
+    });
+  }
+  function drawMine() {
+    var box = $('mine'); box.textContent = ''; $('mineCount').textContent = mine.length;
+    if (!mine.length) box.append(el('div', 'empty', 'No comments yet.'));
+    mine.slice().sort(function (a, b) { return a.t - b.t; }).forEach(function (c) {
+      var row = el('div', 'item'), t = el('button', 't', tc(c.t)); t.type = 'button'; t.onclick = function () { seek(c.t); };
+      var body = el('div'); body.append(el('div', 'txt', c.text), el('div', 'who', c.name));
+      var x = el('button', 'x', '×'); x.type = 'button'; x.title = 'Remove this comment';
+      x.onclick = function () { mine = mine.filter(function (m) { return m.id !== c.id; }); save(); };
+      row.append(t, body, x); box.append(row);
+    });
+    markers();
+  }
+  function save() { store.set(KEY, mine); drawMine(); }
+  var rid = function () { var a = new Uint8Array(6); try { crypto.getRandomValues(a); } catch (e) { for (var i = 0; i < 6; i++) a[i] = Math.random() * 256; } return 'c-' + Array.prototype.map.call(a, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(''); };
+  $('add').onclick = function () {
+    var name = nameIn.value.trim().slice(0, 60), text = $('text').value.trim().slice(0, 1000), msg = $('addMsg');
+    msg.className = 'msg err';
+    if (!name) { msg.textContent = 'Type your name first.'; nameIn.focus(); return; }
+    if (!text) { msg.textContent = 'Write the comment first.'; return; }
+    if (mine.length >= 200) { msg.textContent = 'At most 200 comments per file.'; return; }
+    store.set('takeloop-review:name', name);
+    mine.push({ id: rid(), t: Math.round(video.currentTime * 100) / 100, name: name, text: text, at: new Date().toISOString() });
+    $('text').value = ''; msg.className = 'msg'; msg.textContent = 'Added at ' + tc(video.currentTime) + '.'; save();
+  };
+  function payload() {
+    return { format: 'takeloop-review-comments', version: 1, film: { id: film.id || null, title: film.title || null, bundle: D.bundle || null, duration: film.duration || null, video: 'video.mp4' },
+      exportedAt: new Date().toISOString(), comments: mine.map(function (c) { return { id: c.id, t: c.t, name: c.name, text: c.text, at: c.at }; }) };
+  }
+  $('download').onclick = function () {
+    var blob = new Blob([JSON.stringify(payload(), null, 2)], { type: 'application/json' }), a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'review-comments.json'; document.body.append(a); a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  };
+  // an optional comment endpoint set when the bundle was made (off by default): a plain POST of the same JSON, no cookies
+  if (typeof cfg.endpoint === 'string' && /^https:\/\//.test(cfg.endpoint)) {
+    var send = $('send'); send.hidden = false;
+    send.onclick = function () {
+      var m = $('sendMsg'); m.className = 'msg'; m.textContent = 'Sending…';
+      fetch(cfg.endpoint, { method: 'POST', mode: 'cors', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload()) })
+        .then(function (r) { m.textContent = r.ok ? 'Sent.' : 'The server answered ' + r.status + ': download the file instead.'; if (!r.ok) m.className = 'msg err'; })
+        .catch(function () { m.className = 'msg err'; m.textContent = 'Could not send: download the file instead.'; });
+    };
+  }
+  drawNotes(); drawMine();
+})();
+</script>
+</body>
+</html>

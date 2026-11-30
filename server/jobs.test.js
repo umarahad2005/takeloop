@@ -12,6 +12,7 @@ import { applyLegacyEnv, withLegacyEnv, legacyEnvName } from './compat.js';
 import { HF_ENV, HF_CHUNK_FRAMES } from './hyperframes.js';
 import { hfScenes, tidy } from '../ui/review/scenes.js';
 import * as formatsApi from './formats.js';
+import { settleReply } from './style-memory.js';
 
 // Run the actual queue with in-memory files and fake child processes: never renders a film.
 const code = fs.readFileSync(new URL('./jobs.js', import.meta.url), 'utf8')
@@ -59,6 +60,7 @@ function harness(platform = {}) {
     // the clip tree of a HyperFrames film's markup (server/hfaudio.js clipTree): none unless a test gives one
     hfClipTree: async () => null, HF_ENV, HF_CHUNK_FRAMES, hfScenes, tidy,
     ...formatsApi,   // formats (G1): the real pure helpers
+    settleReply,
     ...platform,
   };
   vm.createContext(ctx); vm.runInContext(code + '\nglobalThis.queue = {create,cancel,cancelGroup,approve,get,pump,spawnLogged,runJob,recipe,procs,executing,onJob,routes,registerFileVersion};', ctx);
@@ -652,4 +654,24 @@ test('the next job of a group starts when the running one finished', async () =>
   assert.equal(h.get(a.id).state, 'done');
   await h.pump(); await flush();
   assert.equal(h.get(b.id).state, 'running');
+});
+
+test('a new version leaves imported reviewer comments that no agent has been sent open (also after tl_notes took them)', async () => {
+  let versions = []; const noteCalls = [];
+  const old = new Date(Date.now() - 60e3).toISOString();
+  const notes = [{ id: 'n1', status: 'open', file: 'p1_v1.mp4', createdAt: old },
+    { id: 'n2', status: 'open', file: 'p1_v1.mp4', createdAt: old, external: { by: 'reviewer', name: 'Ann' } },
+    { id: 'n3', status: 'open', file: 'p1_v1.mp4', createdAt: old, external: { by: 'reviewer', name: 'Bo' }, sentAt: old },
+    { id: 'n4', status: 'claude', file: 'p1_v1.mp4', createdAt: old, external: { by: 'reviewer', name: 'Cy' } },
+    { id: 'n5', status: 'open', file: 'p1_v1.mp4', createdAt: old, external: { by: 'reviewer', name: 'Di' } }];
+  const h = harness({ readJson: (file, fb) => file.endsWith('versions.json') ? versions.map(v => ({ ...v })) : file.endsWith('project.json') ? { render: { workers: 1 } } : file.endsWith('manifest.json') ? null : fb,
+    writeJson: (file, v) => { if (file.endsWith('versions.json')) versions = v; }, listNotes: () => notes,
+    updateNote: (p, id, patch) => { noteCalls.push({ id, ...patch }); Object.assign(notes.find(n => n.id === id), patch); } });
+  const p = h.projects.get('p1'); p.studio = null;
+  h.files.add(path.join(p.path, 'edit.mp4'));
+  await h.registerFileVersion(p, { file: 'edit.mp4', session: { title: 'Claude Code' }, notes: ['n5'] });
+  // n4: an agent listed it with tl_notes (status "claude", never sent): an unrelated version does not count it as fixed
+  assert.deepEqual(notes.map(n => n.status), ['fixed', 'open', 'fixed', 'claude', 'fixed'], 'never-sent imported comments the version was not made for are not settled');
+  assert.ok(!noteCalls.some(c => c.id === 'n4' || c.id === 'n2'));
+  assert.match(notes[0].reply, /^counted as fixed in /);
 });
