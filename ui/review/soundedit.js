@@ -7,7 +7,7 @@
 // page's apply queue (stems/all: by itself a moment later; 3D studio: "💾 Apply to film").
 import { h, api, toast, confirmBox } from '../app.js';
 import { createHistory } from './history.js';
-import { assignLane, clipLen } from './tracks.js';
+import { assignLane, clipLen, copyClip } from './tracks.js';
 import { icon, ic } from '../icons.js';
 
 const AUD = /\.(wav|mp3|m4a|ogg|flac|aac)$/i, BIG = 35 * 1024 * 1024;
@@ -117,7 +117,7 @@ export function createSoundEditor({ projectId, timeline, dur, time, seek, fps = 
   function duplicateAtPlayhead(id) {
     const c = byId(id); if (!c) return null;
     history.push();
-    const d = { ...c, id: newId(), t: +time().toFixed(3) }; delete d.lane; d.lane = assignLane(clips, d, dur());
+    const d = copyClip(c, newId(), { t: +time().toFixed(3) }); delete d.lane; d.lane = assignLane(clips, d, dur());
     clips.push(d); sel = d.id; changed(); onSelect?.(d.id);
     return d.id;
   }
@@ -164,7 +164,7 @@ export function createSoundEditor({ projectId, timeline, dur, time, seek, fps = 
     end: () => changed(),
     remove: (id) => remove(id),
     pick: (kind) => { if (!disabled) openPicker(kind); },
-    duplicate: (id) => { const c = byId(id); if (!c) return null; history.touch(); const d = { ...c, id: newId() }; clips.push(d); sel = d.id; onSelect?.(d.id); return d.id; },
+    duplicate: (id) => { const c = byId(id); if (!c) return null; history.touch(); const d = copyClip(c, newId()); clips.push(d); sel = d.id; onSelect?.(d.id); return d.id; },
   };
 
   // ---- the picker: ready-made effects, the user's sound folder, a file from disk

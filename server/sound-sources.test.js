@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createSoundSources, licenceParam, licenceAllowed, attributionText, privateHost, readLibraryIndex, matchScore, USER_AGENT, OPENVERSE_API, normLicence, licenceUsable, readCapped, audioMagic, blockedIp, okDownloadUrl } from './sound-sources.js';
+import { createSoundSources, licenceParam, licenceAllowed, attributionText, privateHost, readLibraryIndex, matchScore, USER_AGENT, OPENVERSE_API, normLicence, licenceUsable, readCapped, audioMagic, audioExt, slug, blockedIp, okDownloadUrl } from './sound-sources.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const scratch = name => { const d = path.join(root, '.test-tmp', 'sound-sources', name + '-' + process.pid + '-' + Math.random().toString(36).slice(2, 7)); fs.mkdirSync(d, { recursive: true }); return d; };
@@ -365,4 +365,110 @@ test('openverse downloads: two sounds with the same title and the same first id 
   const lic = JSON.parse(fs.readFileSync(path.join(dir, 'sounds', 'licences.json'), 'utf8')).items;
   assert.deepEqual(Object.values(lic).map(r => r.creator).sort(), ['second', 'someone']);
   assert.equal(s.licenceOf(f1).creator, 'someone'); assert.equal(s.licenceOf(f2).creator, 'second');
+});
+
+// a synthetic answer in the shape a real Openverse CC0 audio search gave: Freesound results with category null, an MP3
+// preview on the file host's CDN, the full file only behind Freesound's own API (alt_files)
+const OV_REAL_SHAPE = { result_count: 240, page_count: 12, page_size: 20, page: 1, results: [
+  { id: 'eeeeeeee-1111-4222-8333-444444444444', title: 'Rain on a window', foreign_landing_url: 'https://freesound.example/people/someone/sounds/1', url: 'https://cdn.freesound.example/previews/1/1_2-hq.mp3', creator: 'someone', license: 'cc0', license_version: '1.0', provider: 'freesound', source: 'freesound', category: null, genres: null, filetype: 'wav', filesize: 204912, duration: 150000, alt_files: [{ url: 'https://freesound.example/apiv2/sounds/1/download/', filetype: 'wav' }], tags: [{ name: 'rain' }, { name: 'ambient' }, { name: 'loop' }] },
+  { id: 'ffffffff-1111-4222-8333-444444444444', title: 'Calm piano music', foreign_landing_url: 'https://freesound.example/people/other/sounds/2', url: 'https://cdn.freesound.example/previews/2/2_3-hq.mp3', creator: 'other', license: 'cc0', license_version: '1.0', provider: 'freesound', source: 'freesound', category: null, filetype: 'mp3', duration: 12000, tags: [{ name: 'piano' }] },
+] };
+
+test('openverse results without a category: a long ambience is an effect, music only by its words; kind filtering keeps them', async () => {
+  const dir = scratch('nocat'), fetch = mockFetch({ search: OV_REAL_SHAPE }), { s } = make(dir, { fetch });
+  const all = await s.search({ query: 'rain', sources: ['openverse'] });
+  assert.deepEqual(all.items.map(i => [i.title, i.kind]), [['Rain on a window', 'sfx'], ['Calm piano music', 'music']]);
+  const sfx = await s.search({ query: 'rain', kind: 'sfx', sources: ['openverse'] });
+  assert.deepEqual(sfx.items.map(i => i.title), ['Rain on a window'], 'a 150 s rain recording tagged ambient / loop is not hidden from an effects search');
+});
+
+test('openverse fetch names the file from its own bytes (a "wav" result served as an MP3 preview is saved as .mp3)', async () => {
+  const dir = scratch('ext'), fetch = mockFetch({ search: OV_REAL_SHAPE }), { s } = make(dir, { fetch });
+  await s.search({ query: 'rain', sources: ['openverse'] });
+  const r = await s.fetchItem('openverse:eeeeeeee-1111-4222-8333-444444444444');
+  assert.match(path.basename(r.file), /^openverse-rain-on-a-window-eeeeeeee.*\.mp3$/);
+  assert.equal(r.record.licence, 'cc0'); assert.equal(r.record.fileUrl, 'https://cdn.freesound.example/previews/1/1_2-hq.mp3');
+  assert.equal(audioExt(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WAVEfmt ')])), 'wav');
+  assert.equal(audioExt(Buffer.concat([Buffer.from('OggS'), Buffer.alloc(12)])), 'ogg');
+  assert.equal(audioExt(Buffer.from('<html><body>no</body></html>')), null);
+  assert.equal(slug('Lac de Grönklitt – été'), 'lac-de-gronklitt-ete', 'accents dropped, not split');
+  assert.ok(!slug('a'.repeat(47) + ' b').endsWith('-'), 'no dash left at the cut');
+});
+
+test('openverse fetch: a file host that refuses (403) is named in the error; nothing is saved, no licence record', async () => {
+  const dir = scratch('refused'), base = mockFetch({ search: OV_REAL_SHAPE });
+  const fetch = async (url, o) => (String(url).startsWith(OPENVERSE_API) ? base(url, o) : new Response(null, { status: 403, headers: { 'content-length': '0' } }));
+  const { s } = make(dir, { fetch });
+  await s.search({ query: 'rain', sources: ['openverse'] });
+  await assert.rejects(s.fetchItem('openverse:eeeeeeee-1111-4222-8333-444444444444'), e => /cdn\.freesound\.example answered 403 \(it refused the download\): nothing was saved; try another result/.test(e.message) && e.status === 403);
+  assert.ok(!fs.existsSync(path.join(dir, 'sounds', 'downloads')) || fs.readdirSync(path.join(dir, 'sounds', 'downloads')).length === 0, 'no file, no .part');
+  assert.ok(!fs.existsSync(path.join(dir, 'sounds', 'licences.json')), 'no licence record');
+});
+
+test('openverse cache written before kindBy: the old kind is guessed again from the words and never saved as the record\'s kind', async () => {
+  const dir = scratch('ov-oldcache'), key = new URLSearchParams({ q: 'rain', license: 'cc0', page_size: '20' }).toString();
+  const old = (id, title, tags, dur) => ({ id: 'openverse:' + id, source: 'openverse', title, creator: 'someone', url: 'https://example.org/s/' + id, fileUrl: `https://cdn.example.org/${id}.mp3`,
+    licence: 'cc0', licenceVersion: '1.0', licenceUrl: 'https://creativecommons.org/publicdomain/zero/1.0/', provider: 'freesound', filetype: 'mp3', duration: dur, tags, kind: 'music', attribution: title });
+  const items = [old('dddddddd-1111-2222-3333-444444444444', 'Rain on a tin roof', ['rain', 'ambient'], 240), old('eeeeeeee-1111-2222-3333-444444444444', 'Calm piano loop', ['piano'], 60)];
+  fs.mkdirSync(path.join(dir, 'cache'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'cache', 'openverse-cache.json'), JSON.stringify({ searches: { [key]: { at: new Date().toISOString(), ids: items.map(i => i.id), count: 2 } }, items: Object.fromEntries(items.map(i => [i.id, i])) }));
+  const fetch = mockFetch(), { s } = make(dir, { fetch, env: { TAKELOOP_OPENVERSE: 'on' } });
+  const sfx = await s.search({ query: 'rain', kind: 'sfx', sources: ['openverse'] });
+  assert.deepEqual(sfx.items.map(i => i.title), ['Rain on a tin roof'], 'the long rain recording is an effect by its words');
+  assert.equal(sfx.items[0].kindBy, 'words');
+  assert.deepEqual((await s.search({ query: 'rain', kind: 'music', sources: ['openverse'] })).items.map(i => i.title), ['Calm piano loop']);
+  assert.equal(fetch.calls.length, 0, 'the fresh cached search is answered from disk');
+  const got = await s.fetchItem(sfx.items[0].id);
+  assert.equal(got.kind, null); assert.equal(got.record.kind, null); assert.equal(got.record.kindGuess, 'sfx');
+  // a cached "music" guess for the piano loop is not a fact either
+  const piano = await s.fetchItem('openverse:eeeeeeee-1111-2222-3333-444444444444');
+  assert.equal(piano.record.kind, null); assert.equal(piano.record.kindGuess, 'music');
+});
+
+test('openverse fetch: a name already holding another sound is refused before any download, whatever extension it has', async () => {
+  const dir = scratch('ov-409'), fetch = mockFetch(), { s } = make(dir, { fetch });
+  const r = await s.search({ query: 'whoosh', sources: ['openverse'] }), it = r.items[0];
+  const rel = `downloads/openverse-${slug(it.title)}-${it.id.slice(10).replace(/[^0-9a-f]/gi, '')}.wav`;
+  fs.mkdirSync(path.join(dir, 'sounds', 'downloads'), { recursive: true }); fs.writeFileSync(path.join(dir, 'sounds', rel), 'x');
+  fs.writeFileSync(path.join(dir, 'sounds', 'licences.json'), JSON.stringify({ version: 1, items: { [rel]: { source: 'openverse', id: 'openverse:ffffffff-0000-0000-0000-000000000000', title: 'Other', licence: 'cc0' } } }));
+  const n = fetch.calls.length;
+  await assert.rejects(s.fetchItem(it.id), e => e.code === 409 && /already holds another sound/.test(e.message));
+  assert.equal(fetch.calls.length, n, 'no download before the refusal');
+  // the same extension the bytes would give (the mock serves an MP3): refused before the download too
+  const rel2 = rel.replace(/\.wav$/, '.mp3'); fs.renameSync(path.join(dir, 'sounds', rel), path.join(dir, 'sounds', rel2));
+  fs.writeFileSync(path.join(dir, 'sounds', 'licences.json'), JSON.stringify({ version: 1, items: { [rel2]: { source: 'openverse', id: 'openverse:ffffffff-0000-0000-0000-000000000000', title: 'Other', licence: 'cc0' } } }));
+  await assert.rejects(s.fetchItem(it.id), e => e.code === 409);
+  assert.equal(fetch.calls.length, n, 'no download before the refusal');
+  assert.equal(fs.readFileSync(path.join(dir, 'sounds', rel2), 'utf8'), 'x', 'the other sound is kept');
+});
+
+test('openverse fetch: a file already at the name without this sound\'s record is never overwritten; the same bytes are kept and get the record', async () => {
+  const dir = scratch('ov-norec'), fetch = mockFetch(), { s } = make(dir, { fetch });
+  const it = (await s.search({ query: 'whoosh', sources: ['openverse'] })).items[0];
+  const rel = `downloads/openverse-${slug(it.title)}-${it.id.slice(10).replace(/[^0-9a-f]/gi, '')}.mp3`, f = path.join(dir, 'sounds', rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'put here by hand');
+  await assert.rejects(s.fetchItem(it.id), e => e.code === 409 && /without this sound's licence record/.test(e.message));
+  assert.equal(fs.readFileSync(f, 'utf8'), 'put here by hand', 'kept');
+  assert.ok(!fs.existsSync(path.join(dir, 'sounds', 'licences.json')), 'no record written');
+  // a record with no id (written by hand) is no owner either
+  fs.writeFileSync(path.join(dir, 'sounds', 'licences.json'), JSON.stringify({ version: 1, items: { [rel]: { source: 'local', title: 'Mine', licence: 'cc0' } } }));
+  await assert.rejects(s.fetchItem(it.id), e => e.code === 409);
+  // the very bytes the download brings: kept, and the record written (a category gives the source's kind, kindBy)
+  fs.rmSync(path.join(dir, 'sounds', 'licences.json')); fs.writeFileSync(f, mp3(2000));
+  const got = await s.fetchItem(it.id);
+  assert.equal(got.file, f); assert.equal(got.kind, 'sfx'); assert.equal(got.record.kindBy, 'category'); assert.equal(got.record.id, it.id);
+  assert.equal(s.licenceOf(f).kind, 'sfx', 'a kind from the category stays the source\'s');
+});
+
+test('openverse licence record written before kindBy: its kind is a guess (null for place), guessed again from the words', async () => {
+  const dir = scratch('ov-oldrec'), { s } = make(dir), rel = 'downloads/openverse-rain-on-leaves-5a5a5a5a.mp3', f = path.join(dir, 'sounds', rel);
+  fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, mp3(2000));
+  fs.writeFileSync(path.join(dir, 'sounds', 'licences.json'), JSON.stringify({ version: 1, items: { [rel]: { source: 'openverse', id: 'openverse:5a5a5a5a-0000-4000-8000-000000000000', title: 'Rain on leaves', licence: 'cc0', tags: ['rain'], kind: 'music', duration: 240 } } }));
+  const rec = s.fileRecord(f);
+  assert.deepEqual([rec.kind, rec.kindGuess, rec.kindBy], [null, 'sfx', 'words']);
+  const reused = await s.fetchItem('openverse:5a5a5a5a-0000-4000-8000-000000000000');
+  assert.equal(reused.reused, true); assert.equal(reused.kind, null);
+  const lib = (await s.search({ query: 'rain', sources: ['library'] })).items[0];
+  assert.deepEqual([lib.kind, lib.kindBy], ['sfx', 'words'], 'the library shows the same guess as the search, marked');
+  assert.equal((await s.fetchItem(lib.id)).kind, null, 'a guess is never handed to place as the source\'s kind');
 });

@@ -173,7 +173,10 @@ export async function safeDownload(url, { fetch: fetchFn = globalThis.fetch, loo
       if (hop >= 5) throw Object.assign(new Error('Too many redirects'), { code: 502 });
       at = abs;
     }
-    if (!r.ok) throw Object.assign(new Error(`The download answered ${r.status}`), { code: 502 });
+    // the file host's answer with its name: a refusal (401 / 403 / 429) or a missing file (404 / 410) is the host's, not
+    // TakeLoop's, and another result usually comes from another file
+    if (!r.ok) { let host = ''; try { host = new URL(at).hostname; } catch { }
+      throw Object.assign(new Error(`The file host ${host || 'of this result'} answered ${r.status}${[401, 403, 429].includes(r.status) ? ' (it refused the download)' : [404, 410].includes(r.status) ? ' (the file is not there)' : ''}: nothing was saved; try another result`), { code: 502, status: r.status, host }); }
     const type = String(r.headers?.get?.('content-type') || '').toLowerCase().split(';')[0].trim();
     if (type && !typeOk(type)) throw Object.assign(new Error(`The download is not a ${what} (${clean(type, 40)})`), { code: 415 });
     const len = +r.headers?.get?.('content-length') || 0;

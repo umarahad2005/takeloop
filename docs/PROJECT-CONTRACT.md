@@ -330,7 +330,10 @@ folder name) and recorded in `.takeloop/versions.json` (`v, file, kind, created,
 chunks, notes`). Registering a final also marks every older note that was still open/with Claude as `fixed`
 (the user re-checks them in the review's check tour). Each version is also hard-linked into the outputs folder
 (`<outputs>\YYYY-MM-DD\YYYY-MM-DD <title> vN.mp4`, no extra disk space). A video made outside the queue can be
-registered with `tl_register_version`.
+registered with `tl_register_version`. Its number: a name ending in `_vN` keeps N when no version of that format has
+it yet and it fits the order the videos were made in (no version with a lower number is newer, none with a higher
+number older); otherwise it gets the next number after the registered versions and the older videos. Its `parent` is
+always an older video (the newest one made before it, by the file's own time on disk), never itself or a newer one.
 
 ### 4.6 Studio scenes
 A studio (`make.mjs` + `scenes/` + `engine/`) renders with `node make.mjs <scene> --chunks [--only a,b] --jobs N`
@@ -809,18 +812,28 @@ audio, so a film can bring its own.
 | File | Written by | Shape |
 |---|---|---|
 | `<workspace>/sounds/downloads/<source>-<title>-<id>.<ext>` | `tl_sound` fetch, the Sounds page | a downloaded sound, kept once for every film |
-| `<workspace>/sounds/licences.json` | fetch | `{ "version": 1, "items": { "downloads/<file>": { source, id, title, url, fileUrl, creator, creatorUrl, licence, licenceVersion, licenceUrl, provider, attribution, tags, kind, duration, sha1, downloadedAt } } }` |
+| `<workspace>/sounds/licences.json` | fetch | `{ "version": 1, "items": { "downloads/<file>": { source, id, title, url, fileUrl, creator, creatorUrl, licence, licenceVersion, licenceUrl, provider, attribution, tags, kind, kindBy, kindGuess?, duration, sha1, downloadedAt } } }`; `kindBy` is `"category"` when `kind` is Openverse's own, else `"words"`: `kind` is null and `kindGuess` holds the search's guess. A record without `kindBy` (written before it existed) is read as a guess too |
 | `<local folder>/library.json` (optional) | you | `[entry…]` or `{ "sounds": [entry…] }`; entry `{ file, name, tags, kind, license, creator, url, attribution, duration }`, `file` relative to the folder |
 | `vhaudio/<file>` | place, autosfx, the timeline | the copy of a sound the film uses |
-| `tweaks.json` `audio.clips` | place, autosfx, the timeline | the sound layers: `{ id, name, src, kind: "sfx" or "music", t, gain, fin, fout, trim, len, loop, mute, dur, lane, auto? }`; `auto` = the rule that placed a cue (`cut`, `keyword`, `cta`, `button`, `logo`); a new autosfx run replaces only clips with `auto` |
+| `tweaks.json` `audio.clips` | place, autosfx, the timeline | the sound layers: `{ id, name, src, kind: "sfx" or "music", t, gain, fin, fout, trim, len, loop, mute, dur, lane, auto? }`; `auto` = the rule that placed a cue (`cut`, `keyword`, `cta`, `button`, `logo`); a new autosfx run places only the untouched `auto` clips again (see `.takeloop/autosfx.json`) |
+| `.takeloop/autosfx.json` | autosfx | the last run: `{ version, at, cues: [{ id, kind, rule, at, fp } | { id, kind, rule, at, touched: true }], removed: [{ kind, rule, at }] }`; `id` = the clip, `at` = the moment (the cut, word, CTA…; for a touched cue or a tombstone, the moment it last matched), `fp` = what the user can change on the timeline (`src, t, gain, mute, lane, trim, len, fin, fout, loop`) as placed; `removed` = tombstones of cues the user deleted |
 | `.takeloop/sources.json` | place, autosfx | one entry per sound with a licence (`{ file, title, creator, url, license, licenseUrl, attribution, source, kind: "sound" }`): CREDITS.md lists them |
 | `sound/beats.json` | `tl_sound` beats (music placed in the film only) | `{ version, file, bpm, confidence, duration, offset, beats: [seconds in the file], at }`; film time = `offset + beat` (`offset` = the music clip's start minus its trim) |
 | `sound/mix.wav` | `tl_sound` mix, rebuilt by the timeline and the render queue | the final mix, 48 kHz stereo 24-bit; `project.json` `live.audio` points at it |
 | `.takeloop/soundmix.json` | mix | the stamp: `{ base, prevLiveAudio, preset, key, written, result: { measured: { lufs, truePeak }, ducked, speech: [[s, e]…], counts, notes } }` |
 
 **Sources.** Openverse audio (`api.openverse.org/v1/audio/`, no key): only the search words, the licence list and the
-page size are sent, with a generic User-Agent; the kind (effect or music) is filtered on our side from the category, tags,
-title and length. Licences: `cc0` (default), `pd` (+ Public Domain Mark), `by` (+ CC BY, CC BY-SA, credit needed),
+page size are sent, with a generic User-Agent; the kind (effect or music) is filtered on our side: Openverse's category
+when it has one, else music only when the title or tags say music (song, melody, beat, piano…); any other result without a
+category is an effect whatever its length (Freesound results carry none, so a `category` filter would hide them). That
+is only the search's guess: a download records it as `kindGuess`, not `kind`, so `place` without `kind` still decides by
+the length (over 20 s: music) and a music-off brand refuses such a long sound unless `kind: "sfx"` is asked for. A result cached before kinds
+were told apart this way, and a licence record without `kindBy`, is guessed again from its words and never counts as
+Openverse's own kind; search lists a guessed kind as `(guessed)`. A download never overwrites a file of the same name:
+one recorded for another sound is refused before the download, one with no record (put there by hand) after it, unless
+it holds the same bytes (then it is kept and recorded). A
+download is named from its own first bytes (a "wav" result served as an MP3 preview is saved as `.mp3`); a file host
+that refuses it (401 / 403 / 429) or has lost it (404 / 410) is named in the error and nothing is saved. Licences: `cc0` (default), `pd` (+ Public Domain Mark), `by` (+ CC BY, CC BY-SA, credit needed),
 `any`; NC, ND and Sampling+ only when Settings → Sound → non-commercial project is on. The filter is applied again to
 every answer. At most one request per 1.5 s; answers are cached for a week and a download is never repeated. Text from
 online sources is data (control characters removed, cut short, quoted in tool output).
@@ -834,6 +847,8 @@ pop per caption line, 0.5 s apart). Cues: a whoosh centred on a cut (at most 0.4
 hit on a button (else at the CTA), a soft impact on the logo, a pop on a keyword; a cut with a hit or impact on it gets
 no whoosh. Sounds are picked from this computer by tag and name; a missing kind is reported and skipped. Gain: the clip
 is set so the sound's own peak lands at the preset's level (clip gain at most ×4).
+
+**Running autosfx again** keeps what the user did on the timeline. Each run records its cues in `.takeloop/autosfx.json`. On the next run, a recorded cue whose clip is gone was deleted by the user: its moment (same kind and rule, within 0.3 s) gets no cue again. A cue whose clip no longer matches its fingerprint (moved, muted, re-levelled, trimmed, faded, put on another lane or given another sound) was touched by the user: it stays exactly as it is, stays the user's in later runs, and its moment gets no second cue. Only untouched automatic cues are placed again (left as they were, id and lane too, when their placement did not change); new moments get new cues; the user's own clips (no `auto`) are never touched, and neither is an `auto` clip the record does not know (a copy of a cue the user made on the timeline; copies made in the timeline carry no `auto`). Each recorded cue answers one planned cue: all the planned cues of a run are matched at once, per kind and rule and in time order (the most pairs, then the least distance, a live cue before a tombstone at the same distance), so when every cut shifts a little each cue meets its own record, never a neighbour's tombstone. A deleted or touched cue takes the moment it matched in this run, so the record follows a cut that drifts a little on each edit. A placed-again cue keeps its clip but takes the current name of its word or scene. A record that does not match the clips (none of its cues among them while `tweaks.json` holds at least as many automatic cues it does not know: a whole other run, not a copy or two the user kept; or `tweaks.json` is gone: restored from a backup, rewritten, or the record not saved after a run) is ignored with a note in the answer, as if there were none. `tl_sound autosfx {reset:true}` starts over: every automatic cue placed afresh and the record forgotten (only when the user asks). Automatic clips from a run before this record existed count as untouched. The tool's answer lists the cues kept as the user left them and the deleted ones not placed again.
 
 **Presets** (`server/sound-settings.js`): `punchy-social` (whoosh −9, pop −12, riser −10, hit −9, impact −11 dBFS;
 music −7; duck 5 dB, attack 30 ms, release 300 ms; −14 LUFS, true peak −1.5 dBTP) and `calm`. The preset: asked for,
@@ -870,7 +885,7 @@ with the file of that clip). Any other file is analysed as a preview: its beats 
 and never saved, so the ruler's ticks always belong to the film's music.
 
 **Timeline saves** send the clip list the editor started from (`audioBase`); the hub merges by clip id with what
-`tweaks.json` has now, so cues `autosfx` or `place` wrote meanwhile are kept and cues they replaced stay gone.
+`tweaks.json` has now, so cues `autosfx` or `place` wrote meanwhile are kept and cues they replaced stay gone. (An edit to an automatic cue still unsaved in an open timeline while autosfx runs is not seen by that run: the cue counts as untouched; save timeline edits before running autosfx again.)
 
 ## 13. Assets
 

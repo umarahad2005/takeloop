@@ -76,7 +76,8 @@ const tidyItem = it => {
   const x = { ...it, title: plainText(it.title) || 'Untitled' }; x.attribution = attributionText(x); return x;
 };
 const inside = (f, dir) => { const r = path.relative(dir, f); return !!r && !r.startsWith('..') && !path.isAbsolute(r); };
-const slug = s => clean(s, 80).toLowerCase().normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'asset';
+// a file-name part: accents dropped ("Grönklitt" → gronklitt, not gro-nklitt), no dash at either end after the cut
+const slug = s => clean(s, 80).toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '').replace(/[^\w]+/g, '-').replace(/^-+/, '').slice(0, 40).replace(/-+$/, '') || 'asset';
 // tags: lower case words and dashes, at most 30 of at most 40 characters each
 export function cleanTags(v) {
   const list = Array.isArray(v) ? v : typeof v === 'string' ? v.split(/[,;\n]/) : [];

@@ -49,3 +49,9 @@ export function normalizeMeta(m) {
 export const NOTE_STATUS_LABEL = { open: 'open', claude: 'with agent', fixed: 'fixed', approved: 'approved', reopened: 'still there' };
 export const NOTE_KIND_LABEL = { visual: 'visual', timing: 'timing', sound: 'sound', text: 'text', general: 'general' };
 export const PROJECT_STATUS_LABEL = { 'in-progress': 'in progress', review: 'in review', revision: 'revision', approved: 'approved', published: 'published', archived: 'archived', done: 'done' };
+// the notes by where they stand: open, with the agent, fixed (not approved yet), closed; the parts always add up to
+// the total (an older hub without the fixed / with-agent counts: the rest counted as open)
+export function noteSplit(n) {
+  const agent = n.withAgent || 0, fixed = n.fixed || 0, open = n.withAgent == null && n.fixed == null ? n.total - n.closed : n.open;
+  return [`${open} open`, agent ? `${agent} with the agent` : null, fixed ? `${fixed} fixed` : null, `${n.closed} closed`].filter(Boolean).join(', ');
+}

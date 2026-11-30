@@ -64,10 +64,23 @@ export function linkOutput(file, { title, v, kind, when } = {}) {
     if (inSessionRoot(file, config().roots)) return null;   // a film in an agent session's videos/ folder: its renders stay there only
     const I = load(), k = key(file), id = fid(file);
     const prev = I[k];
-    if (prev && fs.existsSync(prev.link) && (prev.mode === 'copy' || fid(prev.link) === id)) return prev.link;   // already there
     const ext = path.extname(file) || '.mp4';
+    const named = (d) => `${d} ${clean(title || path.basename(file, ext))}${v ? ' v' + v : ''}${kind === 'preview' ? ' preview' : ''}`;
+    if (prev && fs.existsSync(prev.link) && (prev.mode === 'copy' || fid(prev.link) === id)) {   // already there
+      // the same file registered again under another number (overwritten in place, or linked by sync() before it had
+      // one): the link takes the new name in its own day folder. A copy keeps the old picture under the old name, so
+      // the new version gets a copy of its own below
+      if (!v) return prev.link;
+      const lext = path.extname(prev.link), lbase = path.basename(prev.link, lext), want = named(DAY_RE.exec(lbase)?.[1] || day(when || fs.statSync(file).mtimeMs));
+      if (lbase === want || lbase.replace(/ \(\d+\)$/, '') === want) return prev.link;
+      if (prev.mode !== 'copy') {
+        const to = free(path.dirname(prev.link), want, lext);
+        try { fs.renameSync(prev.link, to); prev.link = to; prev.at = new Date().toISOString(); save(); } catch (e) { console.error('outputs rename:', e.message); }   // open in a player: the old name stays
+        return prev.link;
+      }
+    }
     const d = day(when || fs.statSync(file).mtimeMs);
-    const base = `${d} ${clean(title || path.basename(file, ext))}${v ? ' v' + v : ''}${kind === 'preview' ? ' preview' : ''}`;
+    const base = named(d);
     const dir = dayDir(d);
     let dest = path.join(dir, base + ext);
     for (let n = 2; fs.existsSync(dest); n++) {
@@ -91,7 +104,9 @@ export function sync() {
     const o = (p.outputs || []).find((x) => x.rel === p.latest);
     if (!o || o.role !== 'final') continue;
     if (load()[key(o.path)]) continue;
-    let v = null; try { v = (readJson(path.join(vhDir(p), 'versions.json'), []).find((x) => x.file === o.rel) || {}).v || null; } catch { }
+    // the file's newest versions.json entry, its path matched whatever the slashes or case (as channel.js versionOf)
+    const vk = (r) => String(r || '').replaceAll('\\', '/').toLowerCase();
+    let v = null; try { v = (readJson(path.join(vhDir(p), 'versions.json'), []).filter((x) => x?.file && vk(x.file) === vk(o.rel)).pop() || {}).v || null; } catch { }
     if (!v) { const m = /_v(\d+)(?:[_.]|$)/i.exec(o.name); v = m ? +m[1] : null; }
     if (linkOutput(o.path, { title: p.title || p.name, v, when: o.mtime })) n++;
   }

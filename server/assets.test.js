@@ -367,3 +367,19 @@ test('stock tag filter and titles: multi-word tags match, HTML in Openverse titl
   assert.equal(f.asset.name, 'A Synthetic Lake & Hill');
   assert.ok(!/div|style/.test(path.basename(f.asset.path)), path.basename(f.asset.path));
 });
+
+test('a real-shaped Flickr result: accented title gives a clean file name; a refusing host is named and nothing is added', async () => {
+  const dir = scratch('flickr');
+  const ans = { result_count: 1, results: [{ id: '99999999-1111-4222-8333-444444444444', title: 'Mountain Lake @Grönklitt', foreign_landing_url: 'https://www.flickr.example/photos/x/1', url: 'https://live.staticflickr.example/1/1_b.jpg', creator: 'someone', license: 'cc0', license_version: '1.0', provider: 'flickr', source: 'flickr', filetype: null, width: 1024, height: 683, tags: [] }] };
+  let refuse = false;
+  const fetch = async u => (String(u).startsWith(OPENVERSE_IMAGES) ? new Response(JSON.stringify(ans), { status: 200 })
+    : refuse ? new Response(null, { status: 403 }) : new Response(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(400, 1)]), { status: 200, headers: { 'content-type': 'image/jpeg' } }));
+  const { a } = make(dir, { fetch });
+  await a.search({ query: 'mountain lake', sources: ['openverse'] });
+  refuse = true;
+  await assert.rejects(a.fetchItem('openverse:99999999-1111-4222-8333-444444444444'), /live\.staticflickr\.example answered 403 \(it refused the download\)/);
+  assert.equal(a.list({}).length, 0, 'nothing added to the library');
+  refuse = false;
+  const f = await a.fetchItem('openverse:99999999-1111-4222-8333-444444444444');
+  assert.match(path.basename(f.asset.path), /^openverse-mountain-lake-gronklitt-[0-9a-z]+-[0-9a-f]{8}\.jpg$/);
+});

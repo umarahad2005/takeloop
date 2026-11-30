@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createFilmStats, toCsv, csvCell, CSV_HEAD } from './film-stats.js';
+import { createFilmStats, toCsv, csvCell, CSV_HEAD, noteCounts } from './film-stats.js';
+import { NOTE_STATUSES, noteSplit } from '../ui/values.js';
 import { createStyleMemory, themesOf, summarise, styleMd, settleReply, isSettleReply } from './style-memory.js';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -44,12 +45,15 @@ test('render minutes from finished jobs (ledger + jobs.json), notes, rounds, ass
   const fdir = path.join(dir, 'film'); fs.mkdirSync(path.join(fdir, 'assets'), { recursive: true }); fs.writeFileSync(path.join(fdir, 'assets', 'kept.png'), 'x');
   fs.writeFileSync(path.join(meta, 'assets.json'), JSON.stringify({ version: 1, used: [{ id: 'a-1', file: 'assets/kept.png' }, { id: 'a-2', file: 'assets/gone.png' }] }));
   assert.equal(s.stats({ id: 'f2', path: fdir }, { metaDir: () => meta }).assets, 1);
-  assert.deepEqual(st.notes, { total: 4, open: 1, closed: 2, external: 1 });
+  assert.deepEqual(st.notes, { total: 4, open: 1, withAgent: 0, fixed: 1, closed: 2, external: 1 });
   assert.equal(st.rounds, 2); assert.equal(st.versions, 2);
+  // a file registered again counts once (the Versions list shows one row for it), whatever the slashes or case
+  const again = [{ v: 1, file: 'render/a_v1.mp4' }, { v: 2, file: 'render\\a_v2.mp4' }, { v: 3, file: 'Out/Final.mp4' }, { v: 4, file: 'render/A_v2.mp4' }];
+  assert.equal(s.stats({ id: 'f3', outputs: [] }, { versions: again, metaDir: () => meta }).versions, 3);
   const csv = toCsv([st]);
   const [head, row] = csv.trim().split('\r\n');
   assert.equal(head, CSV_HEAD.join(','));
-  assert.match(row, /^f1,"Film, ""quoted""",acme,0\.0,0,0,3\.0,2,2\.0,2\.0,2,1,4,1,2,1,2,2$/);
+  assert.match(row, /^f1,"Film, ""quoted""",acme,0\.0,0,0,3\.0,2,2\.0,2\.0,2,1,4,1,2,1,2,2,0,1$/);
   assert.equal(csvCell('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`);
   assert.equal(csvCell('-3.5'), '-3.5');
   assert.equal(csvCell('@cmd'), "'@cmd");
@@ -168,4 +172,17 @@ test('style memory never quotes TakeLoop\'s settle reply as the agent\'s fix (ne
   assert.equal(m.list().find(l => l.note === 3).reply, null);
   assert.equal(isSettleReply('counted as fixed in render/x.mp4 (the note was writ'), true);
   assert.equal(isSettleReply('Counted the frames and fixed the title'), false);
+});
+
+test('note counts: open + with the agent + fixed + closed adds up to the total for every status', () => {
+  const notes = [...NOTE_STATUSES, 'something-else'].map((status, i) => ({ status, ...(i === 0 ? { external: { name: 'r' } } : {}) }));
+  const c = noteCounts(notes);
+  assert.equal(c.total, NOTE_STATUSES.length + 1);
+  assert.equal(c.open + c.withAgent + c.fixed + c.closed, c.total);
+  assert.deepEqual(c, { total: 6, open: 3, withAgent: 1, fixed: 1, closed: 1, external: 1 });
+  assert.deepEqual(noteCounts([]), { total: 0, open: 0, withAgent: 0, fixed: 0, closed: 0, external: 0 });
+  // the card's words (ui/values.js noteSplit): every part shown, so the numbers on screen add up too
+  assert.equal(noteSplit(c), '3 open, 1 with the agent, 1 fixed, 1 closed');
+  assert.equal(noteSplit({ total: 4, open: 1, withAgent: 0, fixed: 1, closed: 2 }), '1 open, 1 fixed, 2 closed');
+  assert.equal(noteSplit({ total: 4, open: 1, closed: 2 }), '2 open, 2 closed', 'an older hub: everything not closed counted as open');
 });

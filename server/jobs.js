@@ -518,12 +518,13 @@ export function editedMix(p) {
   } catch { return null; }
 }
 
-async function register(p, job, file, vN, changedRanges, kind = 'final') {
+// from: the project as the version sees it, for its parent (registerFileVersion: without newer unregistered videos)
+async function register(p, job, file, vN, changedRanges, kind = 'final', from = null) {
   assertActive(job);
   if (!fs.existsSync(file)) throw new Error('Output missing: ' + file);
   const vf = path.join(vhDir(p), 'versions.json'), versions = readJson(vf, []);
   const formats = formatsOf(p), fmt = storedFormat(formats, job.format);   // absent = the default format
-  const prevFinal = lastFilm(p, job.format || null);
+  const prevFinal = lastFilm(from || withoutFile(p, file), job.format || null);   // a version is never its own parent
   const entry = { v: vN, file: relOf(p, file), kind, created: now(), job: job.id, mode: job.mode, session: job.session, parent: prevFinal?.rel || null, changedRanges, chunks: job.chunks || null, notes: job.notes || [], note: job.note || null, ...(fmt ? { format: fmt } : {}) };
   versions.push(entry); writeJson(vf, versions);
   job.linkedTo = linkOutput(file, { title: (p.title || p.name) + (fmt ? ` ${fmt}` : ''), v: vN, kind });   // the global outputs folder: a hard link, no extra space (a format's version: "<title> square vN.mp4")
@@ -670,7 +671,9 @@ export function routes(route, readBody) {
 // a video made outside the queue becomes the project's next version (tl_register_version, and server/autoopen.js)
 export async function registerFileVersion(p, b) {
   if (typeof b.file !== 'string' || !b.file) throw Object.assign(new Error('file is required'), { code: 400 });
-  const file = path.resolve(p.path, b.file);
+  // the file as it is named on disk (the scan's own spelling), not as typed: "OUT/final.mp4" for out\Final.mp4 is the
+  // same video and is stored as out\Final.mp4, so versions.json never lists one file under two names
+  const typed = path.resolve(p.path, b.file), file = (p.outputs || []).find(o => !!o?.path && slashCase(path.resolve(o.path)) === slashCase(typed))?.path || typed;
   if (!isInside(file, p.path) && !(p.studio && p.outDir && isInside(file, p.outDir))) throw Object.assign(new Error('The file must be inside the project folder'), { code: 400 });
   // a format's video (G1): the format named (tl_register_version; none = the default format); auto-open names none and
   // asks for the one the file name says (…_<id>_v3.mp4, formatFromName)
@@ -678,9 +681,24 @@ export async function registerFileVersion(p, b) {
   const fmt = named ? pickFormat(formats, named).id : null;
   const dup = sameFileVersion(p, file, b, fmt);
   if (dup) { await rescanProject(p.id).catch(() => { }); return dup; }   // the merged note / session show in versionsLog
-  const vN = nextVersion(p, fmt);
+  // the file is already among the scan's outputs when it sits in the film folder: it is numbered without itself (an
+  // existing launch-teaser_v1.mp4 registered as the film's first version is v1, not v2 with itself as parent). A name
+  // carrying _vN keeps N when that number is still free in versions.json and fits the order the videos were made in (no
+  // version with a lower number is newer than this video, none with a higher number older): file name and number stay in
+  // step and a higher number is always a later video. Otherwise the next number after the versions registered and the
+  // videos made before this one. Its parent is a video made before it (an equally old one only when registered under a
+  // lower number), never a newer one (no two versions each other's parent).
+  const versions = readJson(path.join(vhDir(p), 'versions.json'), []);
+  const inName = +(/_v(\d+)\.[^.\\/]+$/i.exec(path.basename(file))?.[1] || 0);
+  const mine = v => v && sameFormat(formats, v.format, fmt), self = slashCase(relOf(p, file));
+  const taken = n => versions.some(v => mine(v) && +v.v === n);
+  const t = fileTime(p, file), timeOf = rel => +((p.outputs || []).find(o => slashCase(o.rel) === slashCase(rel))?.mtime) || 0;
+  const inOrder = n => versions.every(v => { if (!mine(v) || !v.file || slashCase(v.file) === self) return true;
+    const vt = timeOf(v.file); if (!vt) return true;   // a registered video the scan no longer lists: no time to compare
+    return +v.v < n ? vt <= t : +v.v > n ? vt >= t : true; });
+  const vN = inName >= 1 && !taken(inName) && inOrder(inName) ? inName : nextVersion(beforeFile(p, file, versions), fmt);
   const job = { id: 'manual', mode: 'manual', session: b.session || null, notes: b.notes || [], note: b.note || null, format: fmt, keepNotes: b.keepNotes === true };
-  await register(p, job, file, vN, b.changedRanges || null, b.kind || 'final');
+  await register(p, job, file, vN, b.changedRanges || null, b.kind || 'final', beforeFile(p, file, versions, vN));
   await rescanProject(p.id).catch(() => { });
   return { v: vN, file: job.output };
 }
@@ -717,3 +735,32 @@ function sameFileVersion(p, file, b, want = null) {
   return { v: entry.v, file: entry.file, duplicate: true };
 }
 const slashCase = s => String(s || '').replace(/\\/g, '/').toLowerCase();
+// the project as a video being registered sees it: without the video itself and without the videos made after it that
+// are not registered yet (by the scan's mtime; a video the scan does not list yet is the newest). vN given (its parent):
+// only older videos, and an equally old one registered under a lower number; a newer video never.
+function beforeFile(p, file, versions, vN = null) {
+  const q = withoutFile(p, file), key = slashCase(path.resolve(file));
+  const me = (p.outputs || []).find(o => !!o?.path && slashCase(path.resolve(o.path)) === key);
+  if (!me) return q;
+  const reg = new Map(); for (const v of versions || []) if (v?.file) reg.set(slashCase(v.file), +v.v || 0);
+  const t = fileTime(p, file);
+  const ok = o => { const n = reg.get(slashCase(o.rel)), mt = +o.mtime || 0;
+    if (vN == null) return mt <= t || n != null;
+    return mt < t || (mt === t && n != null && n < vN); };
+  const outputs = q.outputs.filter(ok);
+  return { ...q, outputs, latest: outputs.some(o => o.rel === q.latest) ? q.latest : null };
+}
+// when a video was made: the newer of the scan's time and the file's own (a file overwritten in place and registered
+// before the next scan is as new as the disk says, not as old as the scan last saw it)
+function fileTime(p, file) {
+  const key = slashCase(path.resolve(file)), me = (p.outputs || []).find(o => !!o?.path && slashCase(path.resolve(o.path)) === key);
+  let disk = 0; try { disk = +fs.statSync(file).mtimeMs || 0; } catch { }
+  return Math.max(+me?.mtime || 0, disk);
+}
+// the project as if the given video were not among its outputs (the number and the parent of the version it becomes)
+function withoutFile(p, file) {
+  const key = slashCase(path.resolve(file)), same = o => !!o?.path && slashCase(path.resolve(o.path)) === key;
+  if (!(p.outputs || []).some(same)) return p;
+  const gone = new Set(p.outputs.filter(same).map(o => o.rel));
+  return { ...p, outputs: p.outputs.filter(o => !same(o)), latest: gone.has(p.latest) ? null : p.latest };
+}

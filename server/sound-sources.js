@@ -84,7 +84,16 @@ export function audioMagic(b) {
   const s = (i, t) => b.toString('latin1', i, i + t.length) === t;
   return s(0, 'ID3') || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) || (s(0, 'RIFF') && s(8, 'WAVE')) || s(0, 'OggS') || s(0, 'fLaC') || s(4, 'ftyp');
 }
-export const slug = s => clean(s, 80).toLowerCase().normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'sound';
+// the extension an audio file's first bytes stand for (null: not known)
+export function audioExt(b) {
+  if (!audioMagic(b)) return null;
+  const s = (i, t) => b.toString('latin1', i, i + t.length) === t;
+  if (s(0, 'RIFF')) return 'wav'; if (s(0, 'OggS')) return 'ogg'; if (s(0, 'fLaC')) return 'flac'; if (s(4, 'ftyp')) return 'm4a';
+  if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return 'aac';   // ADTS
+  return 'mp3';   // ID3 or an MPEG audio frame
+}
+// a file-name part: accents dropped, no dash at either end after the cut
+export const slug = s => clean(s, 80).toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '').replace(/[^\w]+/g, '-').replace(/^-+/, '').slice(0, 48).replace(/-+$/, '') || 'sound';
 const words = s => String(s || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 const readJ = (f, d = null) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 function writeJ(f, v) { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = f + '.' + process.pid + '.tmp'; fs.writeFileSync(t, JSON.stringify(v, null, 2)); fs.renameSync(t, f); }
@@ -114,6 +123,13 @@ export function walkAudio(dir, max = 4000) {
 // the kind of a sound from its words: music beds vs effects
 const MUSIC_RE = /\b(music|song|loop|bed|beat|track|melody|instrumental|ambient|theme)\b/i;
 const kindOf = (s, dur) => (MUSIC_RE.test(s) || dur > 25 ? 'music' : 'sfx');
+// an Openverse result without a category (every Freesound result in a real CC0 search for "rain" had none, which is also
+// why a category=sound_effect search finds nothing): for the search's kind filter it is music only when its words say so
+// (length and words like "ambient" or "loop" do not make a field recording a music bed). That is a guess (kindBy
+// "words"): a download keeps it as kindGuess, never as the record's kind, so place still decides by the length and a
+// brand with music off still refuses a long one unless kind "sfx" is asked for.
+const OV_EXTS = ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'];
+const OV_MUSIC_RE = /\b(music|musical|song|melody|instrumental|soundtrack|tune|beats?|bpm|theme|piano|guitar|synth|drums?|chords?)\b/i;
 
 // ---------- library.json (an optional index in a local sound folder)
 // Accepted shapes: [ entry… ] | { sounds|items|files|library: [ entry… ] } | { "<name>": entry… }; an entry has
@@ -191,13 +207,29 @@ export function createSoundSources({
     const d = s && fk(s).startsWith('downloads/') ? null : relUnder(F, downloadsDir());   // e.g. through a junction to the downloads folder
     if (!s && !d) return null;   // not a sound of the workspace: licences.json is not read
     const j = licencesNow(), look = rel => (rel ? j.items[rel] || (FOLD ? foldedLicences(j).get(rel.toLowerCase()) : null) || null : null);
-    return look(s) || (d ? look('downloads/' + d) : null);
+    return trustKind(look(s) || (d ? look('downloads/' + d) : null));
+  }
+  // an Openverse download's kind is the source's own only when its record says it came from the category (kindBy, written
+  // since v0.1). A record without it (written before, when the search's guess was saved as the kind) has no kind from
+  // the source: place and the brand check decide as for a sound without a category, and the guess is the words' again
+  function trustKind(rec) {
+    if (!rec || rec.source !== 'openverse' || rec.kindBy === 'category') return rec;
+    return { ...rec, kind: null, kindGuess: OV_MUSIC_RE.test(`${rec.title || ''} ${(Array.isArray(rec.tags) ? rec.tags : []).join(' ')}`) ? 'music' : 'sfx', kindBy: 'words' };
   }
   function saveLicence(file, rec) { const j = readLicences(); j.items[relOf(file)] = rec; writeJ(licFile(), j); return rec; }
 
   // ----- Openverse: cache + rate limit
   let last = 0, cache = null;
-  const loadCache = () => cache || (cache = readJ(cacheFile, null) || { searches: {}, items: {} });
+  // a cache written before a result's kind source was kept (no kindBy): its saved kind may be an old length guess and the
+  // category is gone, so the kind is guessed again from the words and never taken as the source's own
+  const ovUpgrade = it => (it && typeof it === 'object' && !it.kindBy ? { ...it, kind: OV_MUSIC_RE.test(`${it.title || ''} ${(it.tags || []).join(' ')}`) ? 'music' : 'sfx', kindBy: 'words' } : it);
+  const loadCache = () => {
+    if (cache) return cache;
+    cache = readJ(cacheFile, null) || { searches: {}, items: {} };
+    cache.searches ||= {}; cache.items ||= {};
+    for (const [k, it] of Object.entries(cache.items)) cache.items[k] = ovUpgrade(it);
+    return cache;
+  };
   const saveCache = () => { try { writeJ(cacheFile, cache); } catch { } };
   // TAKELOOP_OPENVERSE=cache-only answers from the cache only (test hubs); off = no online search at all
   const ovMode = () => String(env.TAKELOOP_OPENVERSE || 'on').toLowerCase();
@@ -213,7 +245,8 @@ export function createSoundSources({
       id: 'openverse:' + String(r.id).toLowerCase(), source: 'openverse', title: clean(r.title, 160) || 'Untitled', creator: clean(r.creator, 120) || null,
       creatorUrl: okUrl(r.creator_url), url: okUrl(r.foreign_landing_url), fileUrl: okDownloadUrl(r.url), licence, licenceVersion: clean(r.license_version, 10) || null,
       licenceUrl: okUrl(r.license_url) || LICENCES[licence]?.url || null, provider: clean(r.source || r.provider, 40) || null, filetype: clean(r.filetype, 8).toLowerCase() || null,
-      duration: dur, tags, kind: r.category === 'music' ? 'music' : r.category === 'sound_effect' ? 'sfx' : kindOf(`${r.title} ${tags.join(' ')}`, dur || 0),
+      duration: dur, tags, kind: r.category === 'music' ? 'music' : r.category === 'sound_effect' ? 'sfx' : OV_MUSIC_RE.test(`${r.title} ${tags.join(' ')}`) ? 'music' : 'sfx',
+      kindBy: r.category === 'music' || r.category === 'sound_effect' ? 'category' : 'words', category: clean(r.category, 20) || null,
     };
     item.attribution = attributionText(item);
     return item;
@@ -266,20 +299,38 @@ export function createSoundSources({
     const url = okDownloadUrl(it.fileUrl); if (!url) throw Object.assign(new Error('This sound has no downloadable https file'), { code: 400 });
     // test hubs (cache-only) and switched-off hubs never go online, a download included
     if (ovMode() !== 'on') throw Object.assign(new Error(`Openverse is ${ovMode() === 'off' ? 'switched off' : 'in cache-only mode'} on this hub: no download`), { code: 503 });
-    const ext = ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'].includes(it.filetype) ? it.filetype : (String(new URL(url).pathname).match(AUDIO_RE)?.[1] || 'mp3').toLowerCase();
-    // the whole id in the name (two sounds with the same title never share a file, nor its licence record)
-    const file = path.join(downloadsDir(), `openverse-${slug(it.title)}-${it.id.slice(10).replace(/[^0-9a-f]/gi, '').slice(0, 40)}.${ext}`);
-    if (path.dirname(path.resolve(file)) !== path.resolve(downloadsDir())) throw Object.assign(new Error('Unusable sound id'), { code: 400 });
-    const prev = licenceOf(file);
-    if (prev?.id && prev.id !== it.id) throw Object.assign(new Error(`${path.basename(file)} already holds another sound (${prev.id}): not overwritten`), { code: 409 });
+    // the whole id in the name (two sounds with the same title never share a file, nor its licence record); the extension
+    // comes from the bytes, so a name already holding another sound is refused for every extension before any download
+    const stem = path.join(downloadsDir(), `openverse-${slug(it.title)}-${it.id.slice(10).replace(/[^0-9a-f]/gi, '').slice(0, 40)}`);
+    if (path.dirname(path.resolve(stem + '.mp3')) !== path.resolve(downloadsDir())) throw Object.assign(new Error('Unusable sound id'), { code: 400 });
+    // after the download (buf) also a file already there without this sound's record (put there by hand, or its record
+    // lost): refused unless it holds the very same bytes (then it is kept and gets the record). true = the same bytes
+    const sha = b => crypto.createHash('sha1').update(b).digest('hex');
+    const taken = (file, buf = null) => {
+      const prev = licenceOf(file);
+      if (prev?.id && prev.id !== it.id) throw Object.assign(new Error(`${path.basename(file)} already holds another sound (${prev.id}): not overwritten`), { code: 409 });
+      if (!buf || prev?.id === it.id || !fs.existsSync(file)) return false;
+      if (sha(fs.readFileSync(file)) === sha(buf)) return true;
+      throw Object.assign(new Error(`${path.basename(file)} is already in the downloads folder without this sound's licence record: not overwritten (move it away to download this sound)`), { code: 409 });
+    };
+    for (const e of OV_EXTS) taken(stem + '.' + e);
     const buf = await safeDownload(url, { fetch: fetchFn, lookup, max: MAX_DOWNLOAD, timeoutMs: downloadTimeoutMs, what: 'sound file', magic: audioMagic,
       typeOk: type => SOUND_TYPE.test(type) });
+    // the extension from the file's own first bytes (a host can serve an MP3 preview for a result Openverse calls "wav",
+    // or a Wikimedia "oga"); the result's filetype and the link's name only when the bytes do not say
+    const ext = audioExt(buf) || (OV_EXTS.includes(it.filetype) ? it.filetype : (String(new URL(url).pathname).match(AUDIO_RE)?.[1] || 'mp3').toLowerCase());
+    const file = `${stem}.${ext}`;
+    if (path.dirname(path.resolve(file)) !== path.resolve(downloadsDir())) throw Object.assign(new Error('Unusable sound id'), { code: 400 });
+    const same = taken(file, buf);
+    // only what the source knows (its category) is the record's kind; a guess from the words, or a kind cached before
+    // kindBy existed, is kept apart (see OV_MUSIC_RE)
+    const srcKind = it.kindBy === 'category' ? it.kind || null : null;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file + '.part', buf); fs.renameSync(file + '.part', file);
+    if (!same) { fs.writeFileSync(file + '.part', buf); fs.renameSync(file + '.part', file); }
     const record = saveLicence(file, { source: 'openverse', id: it.id, title: it.title, url: it.url, fileUrl: url, creator: it.creator, creatorUrl: it.creatorUrl, licence: it.licence,
-      licenceVersion: it.licenceVersion, licenceUrl: it.licenceUrl, provider: it.provider, attribution: it.attribution, tags: it.tags, kind: it.kind, duration: it.duration,
-      sha1: crypto.createHash('sha1').update(buf).digest('hex'), downloadedAt: now().toISOString() });
-    return { file, record, reused: false, kind: it.kind || null };
+      licenceVersion: it.licenceVersion, licenceUrl: it.licenceUrl, provider: it.provider, attribution: it.attribution, tags: it.tags, kind: srcKind, ...(srcKind ? { kindBy: 'category' } : { kindGuess: it.kind || null, kindBy: 'words' }), duration: it.duration,
+      sha1: sha(buf), downloadedAt: now().toISOString() });
+    return { file, record: trustKind(record), reused: false, kind: srcKind };
   }
   const openverse = {
     id: 'openverse', label: 'Openverse (CC0 / CC BY)', online: true,
@@ -341,8 +392,10 @@ export function createSoundSources({
   const libItem = ({ file, group }) => {
     const rec = licenceOf(file);
     const title = rec?.title || path.basename(file).replace(/\.[^.]+$/, '');
+    // an Openverse download without a kind from its source shows the same guess as its search result (marked as one)
+    const ovGuess = !rec?.kind && rec?.source === 'openverse' ? rec.kindGuess || null : null;
     return { id: 'library:' + Buffer.from(file).toString('base64url'), source: 'library', group, title, file, tags: rec?.tags || [], duration: rec?.duration || null,
-      kind: rec?.kind || kindOf(`${title} ${path.basename(path.dirname(file))}`, rec?.duration || 0), licence: rec?.licence || (group === 'ready-made' ? 'made-here' : 'own'), creator: rec?.creator || null, url: rec?.url || null, attribution: rec?.attribution || null };
+      kind: rec?.kind || ovGuess || kindOf(`${title} ${path.basename(path.dirname(file))}`, rec?.duration || 0), ...(ovGuess ? { kindBy: 'words' } : {}), licence: rec?.licence || (group === 'ready-made' ? 'made-here' : 'own'), creator: rec?.creator || null, url: rec?.url || null, attribution: rec?.attribution || null };
   };
   const allowedLibFile = f => [downloadsDir(), libDir(), sfxDir].filter(Boolean).some(d => isInside(f, d));
   const library = {
@@ -356,7 +409,7 @@ export function createSoundSources({
       const rec = licenceOf(f);
       if (rec && !usable(rec.licence)) throw denied(rec);
       const it = libItem({ file: f, group: 'library' });
-      return { file: f, record: rec, reused: true, kind: it.kind };
+      return { file: f, record: rec, reused: true, kind: it.kindBy === 'words' ? null : it.kind };   // a guess is never the source's kind
     },
   };
 

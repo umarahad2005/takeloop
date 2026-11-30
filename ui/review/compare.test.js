@@ -76,3 +76,36 @@ test('compareChoices: only videos of the viewed format (a wide v2 is not compare
   assert.deepEqual(compareChoices({ vids, log: [], cur: 'f_square_v2.mp4', keep: o => sameFormat(F, o.format, 'square') }).options.map(o => o.value), ['f_square_v1.mp4']);
   assert.equal(compareChoices({ vids, log: [], cur: 'f_v2.mp4' }).options.length, 3, 'no keep: every other video, as before');
 });
+
+test('an old versions.json entry naming itself as its parent: never compared with itself', () => {
+  const bad = [{ v: 1, file: 'film_v1.mp4', kind: 'final', parent: null, changedRanges: null },
+    { v: 2, file: 'film_v2.mp4', kind: 'final', parent: 'film_v2.mp4', changedRanges: [[1, 2]] }];
+  const bv = bad.map((e, i) => ({ rel: e.file, name: e.file, mtime: 1000 + i }));
+  const r = compareChoices({ vids: bv, log: bad, cur: 'film_v2.mp4' });
+  assert.equal(r.suggested, 'film_v1.mp4');
+  assert.deepEqual(r.options.map(o => o.value), ['film_v1.mp4']);
+  assert.equal(changedBetween(bad, 'film_v1.mp4', 'film_v2.mp4'), null, 'the chain ends at the self-parent');
+});
+
+test('versionEntry: a file registered again is its newest entry, matched whatever the slashes or case', async () => {
+  const { versionEntry, age } = await import('./compare.js');
+  const re = [{ v: 2, file: 'render\\vtest_v2.mp4' }, { v: 3, file: 'Out/Sub/Final Cut.MP4' }, { v: 10, file: 'render\\vtest_v2.mp4' }];
+  assert.equal(versionEntry(re, 'render/vtest_v2.mp4').v, 10);
+  assert.equal(versionEntry(re, 'out\\sub\\final cut.mp4').v, 3);
+  assert.equal(versionEntry(re, 'render/other.mp4'), null); assert.equal(versionEntry(re, ''), null); assert.equal(versionEntry(null, 'x'), null);
+  assert.equal(age(re, [], 'render/vtest_v2.mp4'), 10, 'the compare order uses the same entry');
+});
+
+test('parents are compared whatever the slashes or case: the self-parent guard, the suggested previous version and the chain', () => {
+  const log = [{ v: 1, file: 'render\\film_v1.mp4', kind: 'final', parent: null, changedRanges: null },
+    { v: 2, file: 'render\\film_v2.mp4', kind: 'final', parent: 'render\\film_v1.mp4', changedRanges: [[1, 2]] },
+    { v: 3, file: 'render\\film_v3.mp4', kind: 'final', parent: 'RENDER/film_v3.mp4', changedRanges: [[4, 5]] }];
+  const vids = log.map((e, i) => ({ rel: e.file.replace('\\', '/'), name: e.file, mtime: 1000 + i }));
+  // the UI's forward-slash rel; the entry's own spelling of itself as parent is no parent
+  const r = compareChoices({ vids, log, cur: 'render/film_v3.mp4' });
+  assert.equal(r.suggested, 'render/film_v2.mp4'); assert.ok(!r.options.some(o => o.value === 'render/film_v3.mp4'));
+  // the parent named with backslashes is the video with forward slashes (its own rel is the picker value)
+  assert.equal(compareChoices({ vids, log, cur: 'render/film_v2.mp4' }).suggested, 'render/film_v1.mp4');
+  assert.deepEqual(changedBetween(log, 'render/film_v1.mp4', 'render/film_v2.mp4'), [[1, 2]]);
+  assert.equal(changedBetween(log, 'render/film_v2.mp4', 'render/film_v3.mp4'), null, 'the self-parent ends the chain');
+});

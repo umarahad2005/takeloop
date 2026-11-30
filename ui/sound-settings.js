@@ -44,7 +44,7 @@ export function soundSection(c) {
   draw(); setTimeout(() => refresh(false), 0);
   const row = (k, ...x) => [h('div', { class: 'k' }, k), h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', alignItems: 'center' } }, ...x)];
   return [h('h2', {}, 'Sound'),
-    h('p', { class: 'sub' }, 'Where sounds come from (the Sounds page and the agent\'s tl_sound): Openverse online (CC0 by default, no key), the folders below (a library.json index is read when a folder has one), your sound folder and earlier downloads. Earshot is used when installed; TakeLoop never installs it.'),
+    h('p', { class: 'sub' }, 'Where sounds come from (the Sounds page and the agent\'s tl_sound): Openverse online (CC0 by default, no key), the folders below (a library.json index is read when a folder has one), your sound folder and earlier downloads. Earshot is detected only: when it is installed, generate an effect with it and save the file in a local sound folder; TakeLoop only checks that it is there; it never generates sounds with it or installs it.'),
     h('div', { class: 'panel kv' },
       row('Local sound folders', folders), row('', add, addBtn),
       row('Non-commercial project', h('label', { class: 'row', style: { gap: '6px', alignItems: 'center' } }, nc, h('span', { class: 'dim', style: { fontSize: '12px' } }, 'show NC / ND licences (only for films nobody sells or advertises with)'))),

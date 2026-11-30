@@ -264,6 +264,10 @@ page draws, in the live preview and in the render alike (no ffmpeg burn-in), rig
 - **Settings → Voice:** the default provider, a default voice per language, the word-timing model, the ElevenLabs key
   (sent once, never shown again) and what this computer has. Details: [docs/PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md) §11.
 
+![Review page of a live film paused at 2.27 s: the caption "the voice-over reads it aloud" drawn on the frame by the film's page with the current word highlighted, and the Captions row on the timeline listing the three caption lines](docs/screenshots/voice-captions.png)
+
+![Settings → Voice: provider, default voice per language, language, word-timing model, ElevenLabs key field and what this computer has](docs/screenshots/settings-voice.png)
+
 ### Sound
 Free sounds with their licences kept, automatic sound effects, music beats and a finished mix, all on this computer
 apart from the Openverse search.
@@ -271,7 +275,8 @@ apart from the Openverse search.
   attribution record, NC/ND hidden unless Settings → Sound → *non-commercial project* is on; only the search words are
   sent, with a generic User-Agent, rate-limited and cached), your **local sound folders** (Settings → Sound; a
   `library.json` index is read when a folder has one, else its audio files), your own sound folder and earlier
-  downloads, and **Earshot** when it is installed (detected only; TakeLoop never installs it). A download goes once to
+  downloads. **Earshot** is detected only, not searched: when it is installed, generate an effect with it and save the
+  file in a local sound folder (TakeLoop only checks that it is there; it never generates sounds with it or installs it). A download goes once to
   `<workspace>/sounds/downloads/` with a licence record in `<workspace>/sounds/licences.json` (source, url, creator,
   licence, credit line, downloaded at); a film that uses it lists it in its export pack's `CREDITS.md`. Downloads are
   https only, checked to be audio and at most 60 MB. An NC/ND sound (or a licence TakeLoop does not recognise) is never
@@ -281,8 +286,8 @@ apart from the Openverse search.
 - **With your agent:** `tl_sound`: `search` → `fetch` → `autosfx` → `beats` → `mix` → `tl_live`. *autosfx* puts a
   whoosh on every scene cut, a pop on keyword captions (numbers, words in capitals, "!" words, or a keyword list), a riser
   into the call to action, a hit when a button appears and a soft impact on the logo, at the preset's levels. The cues
-  land on the timeline's **Added effects** row, where you nudge or delete them like any clip; a new run replaces only
-  the automatic ones.
+  land on the timeline's **Added effects** row, where you nudge or delete them like any clip; a new run keeps every
+  cue you moved, muted, re-levelled or deleted as you left it and places only the untouched automatic ones again.
 - **Presets:** *Punchy social* (whoosh −9, pop −12, riser −10 dBFS, music −7, duck 5 dB under speech with 30/300 ms,
   final −14 LUFS) and *Calm*. A brand's `"sound": {"preset": "…"}` picks the default, else Settings → Sound.
 - **Beats:** the music's tempo and beats are found locally (ffmpeg + an onset detector in Node); for the music placed
@@ -338,13 +343,13 @@ People without TakeLoop can comment on a film, while TakeLoop itself stays reach
 ### Time and cost
 Film details shows a **Time and cost** card: agent time (the turns of agent sessions working on the film, from the same
 derived facts as the Now page, never prompt text), render minutes from finished renders, disk use of the film folder and
-its videos, the number of assets and sounds, notes (open, closed, from reviewers), review rounds (each Send to agent)
+its videos, the number of assets and sounds, notes (open, with the agent, fixed but not yet approved, closed, from reviewers; the parts add up to the total), review rounds (each Send to agent)
 and versions. **CSV** downloads one film's row; **Time and cost CSV** on the Films page downloads every film. Agent time
 counts the turns TakeLoop saw while *Show agent activity* was on and a TakeLoop window was open; earlier work is not in it.
 The time a turn spent in `tl_wait` (the agent waiting while you watch the film and write notes) or in a question tool is
 left out; turns recorded before this, and a `tl_wait` run from a shell through `cli.js`, still count whole.
 
-![Film details: Share for review… and Import comments… in the action row, two imported reviewer notes among the film's notes, and the Time and cost card with agent time, render time, disk, assets and review rounds](docs/screenshots/time-and-cost.png)
+![Film details: Share for review… and Import comments… in the action row, the versions list with each video's version number (v1), the notes with two imported reviewer notes, one with the agent and one fixed, and the Time and cost card with agent time, render time, disk, assets and the review count by status](docs/screenshots/time-and-cost.png)
 
 ### Style memory
 TakeLoop learns your taste from your own notes. Every note you close (approve) is kept with the agent's fix reply in
@@ -463,6 +468,7 @@ Both keep the workspace, settings, queue, films and notes. Restart your agent se
 - **The page is blank** — open it in a browser and look at the console; a missing Node 22 or a broken update are the usual causes. Restart with the Desktop shortcut.
 - **"This folder is not a project TakeLoop knows"** — put the film inside a watched folder or add its parent folder in Settings → Watched folders.
 - **"The live preview could not open"** — the page lacks `window.renderOut(t)` / `window.READY`; see [PROJECT-CONTRACT.md](docs/PROJECT-CONTRACT.md). The message says what is missing.
+- **An Openverse sound download is refused** — many Openverse sounds are hosted by Freesound, whose file host can refuse direct downloads (HTTP 403). TakeLoop names the refusing host in the error and saves nothing. Download the sound from its page in a browser, put it in your sounds folder and use it from the library; its licence still shows on the result. Image downloads are not affected.
 - **Partial renders refused** — the render script is not chunked (family A) or the film length is unknown: `tl_project({set:{render:{env:{DUR:"…"}}}})`.
 - **Renders fail at once** — ffmpeg or a native Chrome/Chromium/Edge browser is missing (Settings → *Optional parts on this computer*), or `puppeteer-core` is missing for a film's render script (TakeLoop ships one; run `npm ci` in TakeLoop's folder).
 - **macOS Trash permission** — Finder may ask for Automation permission the first time TakeLoop moves a file to Trash. Allow it in System Settings → Privacy & Security → Automation. If denied, TakeLoop refuses the operation and keeps the source; it never falls back to permanent deletion.

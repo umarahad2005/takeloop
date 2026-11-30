@@ -81,6 +81,11 @@ test('"Looks good" records the version looked at; "Render this" picks partial on
   assert.equal(ch.renderMode(pa, [{ status: 'fixed', file: '~live' }]), 'full');
   assert.equal(ch.renderMode({ ...pa, render: {} }, [{ status: 'fixed', file: 'render/film_v3.mp4' }]), 'full', 'no chunks: full');
   assert.equal(ch.versionOf({ ...p, latest: null }, 'out/film_v7.mp4').version, 7, 'a version-named file');
+  // a file registered again (overwritten in place): its newest entry stands for it, whatever the slashes or case
+  const reLog = [{ v: 2, file: 'render\\vtest_v2.mp4' }, { v: 3, file: 'Out/Final.mp4' }, { v: 10, file: 'render\\vtest_v2.mp4' }];
+  assert.equal(ch.versionOf({ ...p, versionsLog: reLog }, 'render\\vtest_v2.mp4').version, 10, 'the newest entry, not the first');
+  assert.equal(ch.versionOf({ ...p, versionsLog: reLog }, 'render/VTEST_v2.mp4').version, 10, 'slashes and case do not matter');
+  assert.equal(ch.versionOf({ ...p, versionsLog: reLog }, 'out\\final.mp4').version, 3);
   ch.say(p, { action: 'render', mode: 'partial' });
   assert.equal(ch.deliver(p)[0].mode, 'partial');
   // a fixed note on the rendered version: partial, with its id for tl_render

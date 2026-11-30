@@ -110,8 +110,9 @@ export function createFilmStats({ file, now = () => Date.now() }) {
       render: { sec: renderSec, count: renders.length + extra.length },
       disk: { film: +(p.sizes?.total || 0), videos: outputs },
       assets, sounds,
-      notes: { total: notes.length, open: notes.filter(n => n.status === 'open' || n.status === 'reopened').length, closed: notes.filter(n => n.status === 'approved').length, external: notes.filter(n => n.external).length },
-      rounds, versions: (ctx.versions || []).length || (p.outputs || []).filter(o => o.role === 'final').length,
+      notes: noteCounts(notes),
+      // versions: the videos registered (a file registered again counts once, as the Versions list shows it)
+      rounds, versions: new Set((ctx.versions || []).map((x, i) => (x?.file ? String(x.file).replaceAll('\\', '/').toLowerCase() : '#' + i))).size || (p.outputs || []).filter(o => o.role === 'final').length,
       at: new Date(now()).toISOString(),
     };
     cache.set(p.id, { at: now(), v });
@@ -120,8 +121,17 @@ export function createFilmStats({ file, now = () => Date.now() }) {
   return { noteSessions, noteJob, stats, flush, ledger: load };
 }
 
+// the notes by where they stand; open + withAgent + fixed + closed always adds up to total: closed = approved by the
+// user, fixed = the agent says it is fixed and the user has not approved it yet, withAgent = sent and being worked on,
+// open = everything else (open, reopened, a status TakeLoop does not know)
+export function noteCounts(notes = []) {
+  const n = st => notes.filter(x => x?.status === st).length;
+  const withAgent = n('claude'), fixed = n('fixed'), closed = n('approved');
+  return { total: notes.length, open: notes.length - withAgent - fixed - closed, withAgent, fixed, closed, external: notes.filter(x => x?.external).length };
+}
+
 // ---------- CSV
-export const CSV_HEAD = ['film', 'title', 'brand', 'agent_minutes', 'agent_turns', 'agent_sessions', 'render_minutes', 'renders', 'film_folder_mb', 'videos_mb', 'assets', 'sounds', 'notes', 'notes_open', 'notes_closed', 'notes_external', 'review_rounds', 'versions'];
+export const CSV_HEAD = ['film', 'title', 'brand', 'agent_minutes', 'agent_turns', 'agent_sessions', 'render_minutes', 'renders', 'film_folder_mb', 'videos_mb', 'assets', 'sounds', 'notes', 'notes_open', 'notes_closed', 'notes_external', 'review_rounds', 'versions', 'notes_with_agent', 'notes_fixed'];
 // a cell: quoted when needed; a value starting with = + - @ (or a tab / return) gets a leading ' so a spreadsheet never runs it as a formula
 export function csvCell(v) {
   let s = v == null ? '' : String(v);
@@ -129,5 +139,5 @@ export function csvCell(v) {
   return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 const mb = b => (b / 1048576).toFixed(1), min = s => (s / 60).toFixed(1);
-export const csvRow = st => [st.film, st.title, st.brand || '', min(st.agent.sec), st.agent.turns, st.agent.sessions || 0, min(st.render.sec), st.render.count, mb(st.disk.film), mb(st.disk.videos), st.assets, st.sounds, st.notes.total, st.notes.open, st.notes.closed, st.notes.external, st.rounds, st.versions];
+export const csvRow = st => [st.film, st.title, st.brand || '', min(st.agent.sec), st.agent.turns, st.agent.sessions || 0, min(st.render.sec), st.render.count, mb(st.disk.film), mb(st.disk.videos), st.assets, st.sounds, st.notes.total, st.notes.open, st.notes.closed, st.notes.external, st.rounds, st.versions, st.notes.withAgent || 0, st.notes.fixed || 0];
 export const toCsv = list => [CSV_HEAD, ...list.map(csvRow)].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n';

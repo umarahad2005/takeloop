@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createSoundSources, AUDIO_RE, LICENCES } from './sound-sources.js';
 import { PRESETS, DEFAULT_PRESET, presetOf, SFX_KINDS } from './sound-settings.js';
-import { planCues, pickSounds, kindScore, placement, gainFor, laneFor } from './autosfx.js';
+import { planCues, pickSounds, kindScore, placement, gainFor, laneFor, autoState, cueFates, autoRecord, cueFingerprint, layLanes } from './autosfx.js';
 import { decodeMono, detectBeats } from './beats.js';
 import { buildMaster, gatherInputs, enableStamp, readStamp, isMastered, stampFile, MIX_REL } from './soundmix.js';
 import { runProcess, clipTree } from './hfaudio.js';
@@ -33,12 +33,12 @@ const TYPES = { '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', 
 
 export function createSoundHub({
   project, config, baseDir, dataDir, brandsDir = () => null, tools = {}, run = runProcess, fetch: fetchFn = globalThis.fetch, decode = decodeMono,
-  broadcast = () => { }, addNote = null, env = process.env, now = () => new Date(), sfxDir = null,
+  broadcast = () => { }, addNote = null, env = process.env, now = () => new Date(), sfxDir = null, lookup = null,
 } = {}) {
   const ffmpeg = () => tools.ffmpeg || 'ffmpeg', ffprobe = () => tools.ffprobe || 'ffprobe';
   const soundsDir = () => path.join(baseDir(), 'sounds');
   const runOpts = (cmd, args, o = {}) => run(cmd, args, o);
-  const sources = createSoundSources({ fetch: fetchFn, run: runOpts, settings: () => config().sound, soundsDir, cacheDir: path.join(dataDir, 'sound-cache'), libDir: () => config().soundLibDir, sfxDir, env, now });
+  const sources = createSoundSources({ fetch: fetchFn, run: runOpts, settings: () => config().sound, soundsDir, cacheDir: path.join(dataDir, 'sound-cache'), libDir: () => config().soundLibDir, sfxDir, env, now, ...(lookup ? { lookup } : {}) });
   soundEdit.setExtraSoundRoots(f => sources.knownFile(f));
   // the timeline's sound picker and its "add from library" obey the same licence rule as tl_sound (an NC download
   // is not offered once "non-commercial project" is off)
@@ -67,7 +67,12 @@ export function createSoundHub({
     const f = path.join(p.path, t.file); return fs.existsSync(f) ? { file: f, offset: +t.offset || 0, name } : null;
   }
   const tweaksFile = p => path.join(p.path, 'tweaks.json');
+  // the last autosfx run: which cues it placed (server/autosfx.js autoState), so a new run keeps the user's changes
+  const autoRecordFile = p => path.join(filmMetaDir(p.path), 'autosfx.json');
+  function writeRecord(f, rec) { fs.mkdirSync(path.dirname(f), { recursive: true }); const t = f + '.tmp'; fs.writeFileSync(t, JSON.stringify(rec, null, 1)); fs.renameSync(t, f); }
   const clipsOf = p => { try { return readTweaksStrict(tweaksFile(p)).audio?.clips || []; } catch { return []; } };
+  // tweaks.json gone or without a clip list: the clips cannot say which recorded cues the user deleted (autoState clipsLost)
+  const clipsLost = p => { try { return !Array.isArray(readTweaksStrict(tweaksFile(p)).audio?.clips); } catch { return true; } };
   function writeClips(p, clips) {
     const f = tweaksFile(p);
     const out = mergeTweaks(readTweaksStrict(f), { audio: { clips } }, { cleanAudio: soundEdit.cleanAudio });
@@ -91,7 +96,7 @@ export function createSoundHub({
   function creditFilm(p, src, rec, title) {
     if (!rec || !(rec.licence || rec.creator)) return false;
     recordSource(p.path, { file: src, title: rec.title || title, creator: rec.creator || null, url: rec.url || null, license: rec.licence ? (LICENCES[rec.licence] ? LICENCES[rec.licence].label + (rec.licenceVersion && !['cc0', 'pdm'].includes(rec.licence) ? ' ' + rec.licenceVersion : '') : rec.licence) : null,
-      licenseUrl: rec.licenceUrl || null, attribution: rec.attribution || null, source: rec.source || 'sound', kind: 'sound', addedAt: now().toISOString() });
+      licenseUrl: rec.licenceUrl || LICENCES[rec.licence]?.url || null, attribution: rec.attribution || null, source: rec.source || 'sound', kind: 'sound', addedAt: now().toISOString() });
     return true;
   }
   // a sound file → copied into <film>/vhaudio/ (reused when it is there), its peak level measured
@@ -179,23 +184,43 @@ export function createSoundHub({
     // bring each picked sound into the film once
     const brought = {};
     for (const k of SFX_KINDS) if (picks[k] && cues.some(c => c.kind === k)) { step(`copying the ${k} sound`); const got = await sources.fetchItem(picks[k].id); brought[k] = { ...(await bring(p, got.file)), record: got.record, title: picks[k].title }; }
-    // the user's own clips stay; earlier automatic cues are replaced
-    const keep = clipsOf(p).filter(c => !c.auto), clips = [...keep], placed = [];
-    for (const c of cues) {
-      const b = brought[c.kind]; if (!b) continue;
+    // the user's own clips stay, and so do the automatic cues the user moved, muted, re-levelled or deleted (the record of
+    // the last run, .takeloop/autosfx.json); only untouched automatic cues are placed again (reset: all of them)
+    const recF = autoRecordFile(p), state = autoState(clipsOf(p), a.reset ? null : readJ(recF, null), { reset: !!a.reset, clipsLost: clipsLost(p) });
+    if (state.stale) notes.push('the record of the last run (.takeloop/autosfx.json) does not match the clips in tweaks.json (restored, rewritten or not saved after a run): it was ignored, so the automatic cues were placed afresh and no cue counts as deleted by the user');
+    const placed = [], made = [], keptUser = [], skippedDeleted = [], plan = [];
+    // every planned cue meets its own recorded cue in one match (a neighbour's tombstone never takes it)
+    const placeable = cues.filter(c => brought[c.kind]), fates = cueFates(state, placeable);
+    for (const [ci, c] of placeable.entries()) {
+      const b = brought[c.kind], fate = fates[ci];
+      if (fate.fate === 'deleted') { skippedDeleted.push({ kind: c.kind, at: c.t, why: c.why }); continue; }
+      if (fate.fate === 'touched') { keptUser.push({ kind: c.kind, at: c.t, why: c.why, id: fate.id }); continue; }
       const pl = placement(c.kind, c.t, b.dur);
       const len = pl.len ?? Math.max(0.05, (b.dur || 0.5) - pl.trim);
-      const clip = { id: 'a' + Math.random().toString(36).slice(2, 8), name: `${c.kind} · ${c.why}`.slice(0, 80), src: b.src, kind: 'sfx', t: r3(pl.t), gain: r3(gainFor(preset.levels[c.kind], b.peak)), fin: 0, fout: c.kind === 'riser' ? 0 : 0.02,
-        trim: r3(pl.trim), len: pl.len != null ? r3(pl.len) : null, loop: false, mute: false, dur: r3(b.dur || 0), auto: c.rule, lane: laneFor(clips, pl.t, len) };
+      const name = `${c.kind} · ${c.why}`.slice(0, 80);
+      let clip = { id: 'a' + Math.random().toString(36).slice(2, 8), name, src: b.src, kind: 'sfx', t: r3(pl.t), gain: r3(gainFor(preset.levels[c.kind], b.peak)), fin: 0, fout: c.kind === 'riser' ? 0 : 0.02,
+        trim: r3(pl.trim), len: pl.len != null ? r3(pl.len) : null, loop: false, mute: false, dur: r3(b.dur || 0), auto: c.rule };
+      // the same cue placed the same way as last time: the clip stays as it was (its id and lane too, so an open timeline
+      // sees no change; a lane shared with a cue the user moved onto it is the user's doing, not a reason to move this one).
+      // Its name follows the word or scene it belongs to now (the name is not in the fingerprint).
+      const same = !!fate.old && cueFingerprint({ ...fate.old, lane: null }) === cueFingerprint({ ...clip, lane: null });
+      if (same) clip = fate.old.name === name ? fate.old : { ...fate.old, name };
+      plan.push({ c, b, clip, len, same, old: fate.old || null });
+    }
+    const clips = layLanes(state.keep, plan);
+    for (const { c, b, clip, same, old } of plan) {
       // a sound too quiet for the level even at the clip's ×4 gain: say where it really peaks
       const reach = Number.isFinite(b.peak) ? b.peak + 20 * Math.log10(clip.gain) : null;
-      clips.push(clip); placed.push({ ...clip, at: c.t, levelDb: preset.levels[c.kind], ...(reach != null && reach < preset.levels[c.kind] - 0.5 ? { reachDb: +reach.toFixed(1) } : {}), sound: b.title });
+      made.push({ id: clip.id, cue: c });
+      placed.push({ ...clip, at: c.t, levelDb: preset.levels[c.kind], ...(reach != null && reach < preset.levels[c.kind] - 0.5 ? { reachDb: +reach.toFixed(1) } : {}), sound: b.title, ...(same && clip === old ? { unchanged: true } : {}) });
     }
-    writeClips(p, clips);
+    // the record is written from the clips as stored (tweaks.json cleans them), so the next run compares like with like
+    const stored = new Map(writeClips(p, clips).map(c => [c.id, c]));
+    writeRecord(recF, autoRecord(state, made.filter(m => stored.has(m.id)).map(m => ({ clip: stored.get(m.id), cue: m.cue })), now().toISOString()));
     for (const k of Object.keys(brought)) creditFilm(p, brought[k].src, brought[k].record, brought[k].title);
     let mix = null;
     if (isMastered(p.path)) { step('rebuilding the mix'); mix = await mixFilm(p, a.preset ? { preset: a.preset } : {}, step); }
-    return { placed, cues, preset: preset.label, presetFrom: from, levels: preset.levels, missing, notes, sceneSource, kept: keep.length, mix };
+    return { placed, cues, preset: preset.label, presetFrom: from, levels: preset.levels, missing, notes, sceneSource, kept: state.userKept, keptUser, skippedDeleted, reset: !!a.reset, mix };
   }
 
   async function doBeats(p, a, step, signal) {

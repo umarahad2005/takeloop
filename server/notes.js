@@ -26,7 +26,11 @@ export const list = p => readNotes(notesFile(p)).map(n => {
   if (n.images) for (const [k, f] of Object.entries(n.images)) if (!f || !fs.existsSync(f)) delete n.images[k];   // removed from Disk page
   return n;
 });
-export const versions = p => readJson(path.join(vhDir(p), 'versions.json'), []);
+// an entry written before v0.1 could name itself as its parent (an existing file registered as a version): read as none
+export const versions = p => { const v = readJson(path.join(vhDir(p), 'versions.json'), []);
+  return Array.isArray(v) ? v.map(e => (e && e.parent && relKey(e.parent) === relKey(e.file) ? { ...e, parent: null } : e)) : []; };
+// a path whatever the slashes or case (ui/review/compare.js relKey)
+const relKey = r => String(r || '').replaceAll('\\', '/').toLowerCase();
 const save = (p, notes) => writeJson(notesFile(p), notes);
 
 // Pictures are cut after the answer, one job at a time for the whole hub (ffmpeg is heavy);
