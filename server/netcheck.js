@@ -52,7 +52,7 @@ export async function resolvesPrivate(host, lookup, { timeoutMs = 4000 } = {}) {
   const h = String(host || '').replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!lookup || net.isIP(h)) return false;   // literals are judged by privateHost
   let timer = null;
-  const late = new Promise(res => { timer = setTimeout(() => res(undefined), timeoutMs); timer.unref?.(); });
+  const late = new Promise(res => { timer = setTimeout(() => res(undefined), timeoutMs); });   // kept referenced (cleared below): a lookup that never answers must not let the event loop end first
   let list; try { list = await Promise.race([lookup(h, { all: true, verbatim: true }), late]); } catch { return null; } finally { clearTimeout(timer); }
   if (list === undefined) return null;
   list = Array.isArray(list) ? list : [list];

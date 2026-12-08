@@ -130,12 +130,19 @@ export function checkCsvUrl(u) {
   return { url: url.href, kind: 'csv' };
 }
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
+// a time limit for one fetch: a timer that keeps the process alive while it waits (AbortSignal.timeout does not, so an
+// answer that never comes could end the event loop before the limit), cleared when the fetch is done
+function timeLimit(ms) {
+  const c = new AbortController();
+  const timer = setTimeout(() => c.abort(new DOMException('The operation timed out.', 'TimeoutError')), ms);
+  return { signal: c.signal, clear: () => clearTimeout(timer) };
+}
 // the CSV behind a link: redirects followed by hand (each hop https and public again), no cookies or credentials, a
 // time limit for the whole fetch and at most maxBytes read
 export async function fetchCsv(u, { fetch: f = deps.fetch, lookup = lookupFor(f), timeoutMs = FETCH_MS, maxBytes = MAX_BYTES } = {}) {
   const first = checkCsvUrl(u);
   let url = first.url;
-  const signal = AbortSignal.timeout(timeoutMs);
+  const { signal, clear } = timeLimit(timeoutMs);
   try {
     for (let hop = 0; hop < 6; hop++) {
       if (await resolvesPrivate(new URL(url).hostname, lookup)) throw err('Only addresses on the public internet are read, never this computer or the local network (the name leads there).');
@@ -157,7 +164,7 @@ export async function fetchCsv(u, { fetch: f = deps.fetch, lookup = lookupFor(f)
   } catch (e) {
     if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw err(`The link did not answer within ${Math.round(timeoutMs / 1000)} s.`);
     throw e;
-  }
+  } finally { clear(); }
 }
 async function readCapped(r, maxBytes) {
   const chunks = []; let n = 0;
@@ -261,7 +268,7 @@ export async function urlAnswers(u, { fetch: f = deps.fetch, lookup = lookupFor(
   let url; try { url = new URL(u); } catch { return 'not a valid URL'; }
   const refused = x => !/^https?:$/.test(x.protocol) || privateHost(x.hostname) || x.username || x.password;
   if (refused(url)) return 'not an address on the public internet';
-  const signal = AbortSignal.timeout(timeoutMs);
+  const { signal, clear } = timeLimit(timeoutMs);
   try {
     let method = 'HEAD';
     for (let hop = 0; hop < 6; hop++) {
@@ -277,6 +284,7 @@ export async function urlAnswers(u, { fetch: f = deps.fetch, lookup = lookupFor(
     }
     return 'it redirected too many times';
   } catch (e) { return e?.name === 'TimeoutError' || e?.name === 'AbortError' ? `no answer within ${timeoutMs / 1000} s` : String(e?.message || e); }
+  finally { clear(); }
 }
 // many links at once: URL_CONCURRENCY at a time, all within deadlineMs; what is left is "not checked" (not a row
 // problem: a warning). A link that answered is remembered URL_CACHE_MS, one that did not for URL_FAIL_CACHE_MS (the
@@ -291,7 +299,7 @@ export async function checkUrls(urls, { fetch: f = null, lookup, concurrency = U
   for (const u of list) { const c = cached && urlCache.get(u); if (c && now() - c.at < (c.ok === true ? URL_CACHE_MS : URL_FAIL_CACHE_MS)) results.set(u, c.ok); else todo.push(u); }
   let next = 0, timer = null;
   const worker = async () => { while (next < todo.length) { const u = todo[next++]; const ok = await urlAnswers(u, opts); results.set(u, ok); if (cached) { if (urlCache.size > 5000) urlCache.clear(); urlCache.set(u, { at: now(), ok }); } } };
-  const deadline = new Promise(res => { timer = setTimeout(res, deadlineMs); timer.unref?.(); });
+  const deadline = new Promise(res => { timer = setTimeout(res, deadlineMs); });   // referenced, cleared below
   try { await Promise.race([Promise.all(Array.from({ length: Math.min(concurrency, todo.length) }, worker)), deadline]); }
   finally { clearTimeout(timer); next = todo.length; }
   return { results: new Map(results), unchecked: list.filter(u => !results.has(u)) };

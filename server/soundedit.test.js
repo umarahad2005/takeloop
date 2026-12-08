@@ -3,6 +3,7 @@ import './test-env.js';   // first: keeps a lone `node --test` run out of the in
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { writeWav, readWav, mixClips, clipsOf, mixKey, soundKey } from './vhsound.mjs';
@@ -12,6 +13,8 @@ import { cleanItems, cleanActors } from './edit2d.js';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vh-soundedit-'));
 test.after(() => { try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { } });
 const sr = 8000;
+// mixClips decodes the clip with ffmpeg; a machine without it (a bare CI runner) skips that case
+const hasFfmpeg = spawnSync('ffmpeg', ['-version'], { stdio: 'ignore', windowsHide: true }).status === 0;
 function tone(sec, amp, f = 440) { const n = Math.round(sec * sr), c = new Float32Array(n); for (let i = 0; i < n; i++) c[i] = amp * Math.sin(2 * Math.PI * f * i / sr); return c; }
 
 test('cleanAudio keeps only vhaudio/ files and clamps numbers', () => {
@@ -26,7 +29,7 @@ test('cleanAudio keeps only vhaudio/ files and clamps numbers', () => {
   assert.equal(a.clips[1].kind, 'music'); assert.equal(a.clips[1].len, null); assert.equal(a.clips[1].loop, true);
 });
 
-test('mixClips puts a clip at its time with its gain; loop fills to the end; mute is skipped', () => {
+test('mixClips puts a clip at its time with its gain; loop fills to the end; mute is skipped', { skip: !hasFfmpeg && 'ffmpeg not on PATH' }, () => {
   fs.mkdirSync(path.join(tmp, 'vhaudio'), { recursive: true });
   writeWav(path.join(tmp, 'vhaudio', 'beep.wav'), { sr, ch: [tone(0.5, 0.5), tone(0.5, 0.5)], bits: 16 });
   const mix = { sr, ch: [new Float32Array(sr * 3), new Float32Array(sr * 3)], bits: 16 };
