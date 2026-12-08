@@ -13,7 +13,9 @@ When you are happy, render once. Later fixes re-render only the 2-second chunks 
 
 ![The Review page: a HyperFrames film playing live from its code at 9:16 with Instagram Reels safe zones, a note drawn on the frame, two open notes and Send to Claude](docs/screenshots/notes.png)
 
-<!-- DEMO-VIDEO -->
+<p align="center"><img src="docs/media/demo.gif" alt="TakeLoop in 20 seconds: a note is typed on the wrong frame, sent to Claude, the code is fixed and the live preview updates without a render" width="800"></p>
+
+<p align="center"><b>Watch the full 90-second promo:</b> <a href="https://github.com/umarahad2005/takeloop/releases/download/v0.1.0/takeloop-promo-16x9.mp4">16:9</a> · <a href="https://github.com/umarahad2005/takeloop/releases/download/v0.1.0/takeloop-promo-9x16.mp4">9:16 vertical</a> · <a href="https://github.com/umarahad2005/takeloop/releases/download/v0.1.0/takeloop-teaser-35s-9x16.mp4">35-second teaser</a></p>
 
 TakeLoop is a local review studio and protected render queue for Claude Code, Codex and OpenCode. It runs on your computer, listens on `127.0.0.1` only, and works with Node 22+, ffmpeg and a Chrome, Chromium or Edge browser. **Windows 10/11 is the established platform. Linux and macOS support is new and not yet tested on real machines** (see [platform support](docs/PLATFORMS.md)).
 
