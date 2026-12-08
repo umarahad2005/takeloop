@@ -20,7 +20,10 @@ function harness({ projects, versions, jobs = [] }) {
 
 test('Recent renders: a file registered again shows its newest number and time, whatever the slashes or case', () => {
   const dir = path.resolve('.test-tmp', 'outputs-fixture', 'vt2');
-  const out = rel => ({ rel, name: path.basename(rel), path: path.join(dir, rel), role: 'final', mtime: 1 });
+  // the scan names a file with this system's separator (render\x.mp4 on Windows, render/x.mp4 elsewhere); versions.json
+  // may hold either slash, in any case
+  const nat = rel => path.join(...rel.split('\\'));
+  const out = r => { const rel = nat(r); return { rel, name: path.basename(rel), path: path.join(dir, rel), role: 'final', mtime: 1 }; };
   const p = { id: 'vt2', name: 'vt2', path: dir, outputs: [out('render\\vt2_v1.mp4'), out('render\\vt2_v2.mp4'), out('out\\Final.mp4')] };
   const at = n => new Date(Date.UTC(2026, 10, 1, 10, n)).toISOString();
   const versions = [
@@ -31,9 +34,9 @@ test('Recent renders: a file registered again shows its newest number and time, 
     { v: 5, file: 'render/vt2_v1.mp4', created: at(5), job: 'manual', session: { title: 'Claude Code' } },
   ];
   // the queue still lists the first render of render/vt2_v1.mp4 (v1, its own finish time)
-  const jobs = [{ id: 'j1', state: 'done', outputPath: path.join(dir, 'render', 'vt2_v1.mp4'), output: 'render\\vt2_v1.mp4', log: 'j1.log', durationSec: 30, project: 'vt2', projectName: 'vt2', version: 1, finishedAt: at(1) }];
+  const jobs = [{ id: 'j1', state: 'done', outputPath: path.join(dir, 'render', 'vt2_v1.mp4'), output: nat('render\\vt2_v1.mp4'), log: 'j1.log', durationSec: 30, project: 'vt2', projectName: 'vt2', version: 1, finishedAt: at(1) }];
   const { items } = harness({ projects: [p], versions, jobs }).outputs();
-  const by = rel => items.find(it => it.rel === rel);
+  const by = rel => items.find(it => it.rel === nat(rel));
   assert.equal(items.length, 3, 'one row per file');
   assert.deepEqual([by('out\\Final.mp4').version, by('out\\Final.mp4').finishedAt], [4, at(4)]);
   assert.deepEqual([by('render\\vt2_v1.mp4').version, by('render\\vt2_v1.mp4').finishedAt, by('render\\vt2_v1.mp4').session], [5, at(5), 'Claude Code']);
