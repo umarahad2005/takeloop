@@ -21,7 +21,7 @@ export function excludedFromUpload(rel) {
 // make-upload.mjs stops when one is missing (for example, not committed yet).
 export const REQUIRED_IN_UPLOAD = [
   'desktop/package.json', 'desktop/package-lock.json', 'desktop/main.js', 'desktop/hub-link.js', 'desktop/hub-link.test.js',
-  'README.md', 'CLAUDE.md', 'AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/MIGRATING.md', 'docs/AGENT-WAIT.md', 'docs/GUIDE.md',
+  'README.md', 'CLAUDE.md', 'AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/MIGRATING.md', 'docs/AGENT-WAIT.md', 'docs/GUIDE.md', 'docs/REFERENCE.md',
 ];
 // pictures README.md shows (docs/screenshots/…): they must be in the upload too
 export const readmeImages = text => [...String(text).matchAll(/\]\((docs\/screenshots\/[^)\s]+)\)/g)].map(m => m[1]);

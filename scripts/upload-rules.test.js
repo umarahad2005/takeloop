@@ -9,7 +9,7 @@ import { droppedByBrowser, ALLOWED_DOT_FILES, excludedFromUpload, missingFromUpl
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // .github is optional CI; browser uploads must add it separately. .claude: agent-local settings and worktrees (gitignored, never shipped).
-const LOCAL = new Set(['.git', '.github', '.test-tmp', 'node_modules', 'data', '.claude']);
+const LOCAL = new Set(['.git', '.github', '.test-tmp', 'node_modules', 'data', '.claude', '.env']);   // .env: a local, gitignored secrets file
 
 test('the browser-upload rule', () => {
   assert.equal(droppedByBrowser('examples/hello-film/.takeloop/project.json'), true);

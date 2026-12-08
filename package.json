@@ -4,6 +4,15 @@
   "private": true,
   "description": "TakeLoop: a local review studio and protected render queue for videos your coding agent (Claude Code, Codex, OpenCode) writes as code. Watch, note on the frame, the agent fixes, next take.",
   "license": "MIT",
+  "author": "umarahad2005",
+  "homepage": "https://github.com/umarahad2005/takeloop#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/umarahad2005/takeloop.git"
+  },
+  "bugs": {
+    "url": "https://github.com/umarahad2005/takeloop/issues"
+  },
   "keywords": [
     "claude",
     "claude-code",
